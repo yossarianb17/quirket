@@ -139,7 +139,8 @@ class Engine:
             dx = np.abs(x_new - x)
             tol = self.opt.reltol * np.maximum(np.abs(x_new), np.abs(x)) + self.opt.abstol_v
             x = x_new
-            if it > 0 and np.all(dx <= tol):
+            if it > 0 and np.all(dx <= tol) and not any(getattr(e, "limited", False)
+                                                        for e in self.nl):
                 return x
         raise ConvergenceError(f"Newton did not converge at t={t:.6g}")
 
@@ -171,6 +172,49 @@ class Engine:
         if self.dense:
             self.G0d = self.G0.toarray()
         self.opt.gmin = g
+
+    # AC (small-signal, frequency domain) -----------------------------------------------------
+    def operating_point(self):
+        """Settle the digital side at t = 0 and solve the DC operating point."""
+        self.kernel.run_until(0.0)
+        for e in self.tv:
+            if hasattr(e, "started"):
+                e.started = True
+        return self.dc()
+
+    def ac(self, freqs, rhs, extra: Acc | None = None, x_op=None):
+        """Solve ``(G + G_nl(x_op) + j w C + stamp_ac(w) + extra) x = rhs`` at each frequency.
+
+        ``rhs`` is (n, k) for k excitations; returns (n_freq, n, k) complex and the operating
+        point. Sources are zero (small-signal); nonlinear elements are linearised at ``x_op``.
+        Decision: vault/Milestones/M6-rf/Decisions/RF - AC and S-parameter analysis.md.
+        """
+        if x_op is None:
+            x_op = self.operating_point()
+        gn = Acc()
+        f_dummy = np.zeros(self.n)
+        for e in self.nl:
+            e.stamp_nl(x_op, gn, f_dummy)
+        base = self.G0 + sp.csr_matrix((gn.v, (gn.r, gn.c)), shape=(self.n, self.n))
+        if extra is not None and extra.v:
+            base = base + sp.csr_matrix((extra.v, (extra.r, extra.c)), shape=(self.n, self.n))
+        base = base.astype(complex)
+        rhs = np.asarray(rhs, dtype=complex)
+        out = np.empty((len(freqs), self.n, rhs.shape[1]), dtype=complex)
+        for k, fr in enumerate(freqs):
+            w = 2.0 * math.pi * float(fr)
+            y = Acc()
+            for e in self.el:
+                e.stamp_ac(w, y)
+            a = base + 1j * w * self.C0
+            if y.v:
+                a = a + sp.csr_matrix((np.asarray(y.v, dtype=complex), (y.r, y.c)),
+                                      shape=(self.n, self.n))
+            if self.dense:
+                out[k] = np.linalg.solve(a.toarray(), rhs)
+            else:
+                out[k] = spla.splu(a.tocsc()).solve(rhs)
+        return out, x_op
 
     # breakpoints ---------------------------------------------------------------------------------
     def _next_bp(self, t):

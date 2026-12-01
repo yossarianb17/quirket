@@ -1,0 +1,110 @@
+{
+ "commit": "dfe3d8b64b",
+ "scikit_rf": "2.2.0",
+ "ngspice": "ngspice-42",
+ "checks": [
+  {
+   "check": "A1 conversions vs scikit-rf (relative to the largest entry)",
+   "worst": 1.1157603309187458e-15,
+   "tol": 1e-09,
+   "pass": true
+  },
+  {
+   "check": "A2 Touchstone read, 19 scikit-rf files",
+   "worst": 4.0993684141676923e-16,
+   "tol": 1e-12,
+   "pass": true
+  },
+  {
+   "check": "A2 Touchstone write (RI/MA/DB, v1 and v2) read by scikit-rf",
+   "worst": 9.587549792487785e-13,
+   "tol": 1e-09,
+   "pass": true
+  },
+  {
+   "check": "A3 TLine element S vs closed-form lossless line",
+   "worst": 6.390490001193108e-11,
+   "tol": 1e-09,
+   "pass": true
+  },
+  {
+   "check": "A3 quarter-wave transformer S11 vs analytic (and |S11(f0)|)",
+   "worst": 6.758302539857753e-11,
+   "tol": 1e-09,
+   "pass": true
+  },
+  {
+   "check": "A4 AC node voltages vs ngspice ngspice-42 (relative to peak); diode bias 0.6766 V",
+   "worst": 2.4155065240491542e-05,
+   "tol": 0.0001,
+   "pass": true
+  },
+  {
+   "check": "A5 RLGC line vs scikit-rf DistributedCircuit",
+   "worst": 1.1906470675202206e-14,
+   "tol": 1e-09,
+   "pass": true
+  },
+  {
+   "check": "A5 LossyLine block in a circuit vs RLGC model (skin effect, tan d)",
+   "worst": 4.999730417334397e-11,
+   "tol": 1e-09,
+   "pass": true
+  },
+  {
+   "check": "A6 microstrip Z0 and ereff vs scikit-rf MLine, Qucs mode (relative)",
+   "worst": 5.692810667312642e-10,
+   "tol": 1e-06,
+   "pass": true
+  },
+  {
+   "check": "A6 microstrip lossless S, 50 mm, Qucs mode",
+   "worst": 4.6103662114240573e-10,
+   "tol": 1e-06,
+   "pass": true
+  },
+  {
+   "check": "A6 microstrip conductor and dielectric attenuation (relative)",
+   "worst": 0.012742222667691205,
+   "tol": 0.03,
+   "pass": true
+  },
+  {
+   "check": "A6 microstrip Z0 and ereff vs scikit-rf default mode (reported)",
+   "worst": 0.0008892389114124599,
+   "tol": null,
+   "pass": true
+  },
+  {
+   "check": "A6 microstrip lossy S, 50 mm (reported, not gated)",
+   "worst": 0.020632254448140694,
+   "tol": null,
+   "pass": true
+  },
+  {
+   "check": "A7 Pozar Ex. 3.7: Z0 50.019 ohm (50), ereff 1.8812 (1.87)",
+   "worst": 0.005991566020392192,
+   "tol": 0.01,
+   "pass": true
+  },
+  {
+   "check": "A8 SParams block reproduces ntwk1.s2p",
+   "worst": 9.104505742017336e-16,
+   "tol": 1e-12,
+   "pass": true
+  },
+  {
+   "check": "A8 two SParams blocks in cascade vs scikit-rf cascade",
+   "worst": 2.3603665272841412e-15,
+   "tol": 1e-09,
+   "pass": true
+  },
+  {
+   "check": "A8 3-port SParams block (tee.s3p)",
+   "worst": 4.440892098500626e-16,
+   "tol": 1e-12,
+   "pass": true
+  }
+ ],
+ "pass": true
+}
