@@ -23,7 +23,7 @@ complex envelope on the same timeline as the digital and analog parts.
 | Stage | Scope | Gate (reference, tolerance) | Status |
 |---|---|---|---|
 | A | Network algebra, Touchstone, `Circuit.ac` / `sparams`, ideal / RLGC / microstrip lines | scikit-rf, ngspice .ac, closed forms, Pozar Ex. 3.7; tolerances in [[Run 20261201-m6a-checks]] | pass |
-| B1 | Circuit envelope, quasi-static: RF nets re-solved at the carrier as switch / bias states change; snapshots at a time | demodulated ngspice transient (steady state) and stage A AC; tolerances in [[Run 20261201-m6b1-checks]] | pass |
+| B1 | Circuit envelope, quasi-static: RF nets re-solved at the carrier as switch / bias states change; snapshots at a time | demodulated ngspice transient (steady state) and stage A AC; tolerances in [[Run 20261201-m6b1-checks-2]] | pass |
 | B2 | Viewer RF mode (envelope traces, snapshot plots at the cursor) | renders the B1 example | not started |
 | B3 | Envelope dynamics (group delay of filters and lines) | demodulated ngspice transient through the step | not started |
 | C | Nonlinear RF blocks (amplifier P1dB / IP3, mixer) on the shared timeline | datasheet curves of a named part | not started |
@@ -47,5 +47,5 @@ Plan and order: [[RF - stage plan]].
 - [ ] Coupled microstrip, CPW, stripline, discontinuities (bends, tees, steps)
 
 ## Links
-- Runs: [[Run 20261201-m6a-checks]], [[Run 20261201-m6b1-checks]]
+- Runs: [[Run 20261201-m6a-checks]], [[Run 20261201-m6b1-checks-2]]
 - Lessons applied: [[ngspice T line needs a small max step]] (AC has no step; noted for B)

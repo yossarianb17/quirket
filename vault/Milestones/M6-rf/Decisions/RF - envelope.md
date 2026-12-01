@@ -18,7 +18,10 @@
     default to the source and load blocks).
   - *Blocks.* `RFSource` (carrier, available power PWL in dBm, sqrt(P) linear between
     points). `RFLoad`. `SPnT` (logic controls, truth table, flat il / iso / rl or per-state
-    Networks, linear S blend over `t_switch` from the control edge). `RFAmp` (S from data,
+    Networks, linear S blend over `t_switch` from the control edge). Passive by construction:
+    on-path reflections in quadrature with transmission; isolation and off-port reflections
+    scaled down only if the largest singular value would exceed 1 (the first version put
+    all entries in phase, which gave S11 of +0.9 dB on an off-band filter). `RFAmp` (S from data,
     S21 blended from `s21_off_db` to on between `v_off` and `v_on` of its supply; supply
     draws `idd` at `v_on` as a resistor).
   - *Limits.* One carrier per circuit. Gmin 1e-12 S on RF nodes.
@@ -28,7 +31,7 @@
   - Envelope dynamics (B3) need fitted models of every RF block.
   - The RF side never feeds back into the transient yet, so solving it after the transient
     is exact for B1 and keeps the transient engine unchanged.
-- **Evidence:** [[Run 20261201-m6b1-checks]] (B1 within 1.7e-4 of demodulated ngspice in
+- **Evidence:** [[Run 20261201-m6b1-checks-2]] (B1 within 1.7e-4 of demodulated ngspice in
   steady state; band-pass settles 6 ns after a step that B1 shows as instant, group delay
   2.6 ns); `examples/rf_front_end_envelope.py`; `tests/test_rf_envelope.py`.
 - **Who decided:** Sam chose the envelope ("lets get option A going"). Rules, block models and

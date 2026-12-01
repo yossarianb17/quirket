@@ -9,6 +9,7 @@ Blocks with an ``rf_update(t, probe)`` method change their S-parameters with the
 from __future__ import annotations
 
 import bisect
+import functools
 import math
 from pathlib import Path
 
@@ -156,20 +157,50 @@ class RFLoad(Block):
 
 # switches -------------------------------------------------------------------------------------
 def throw_matrix(n_throws, on, il_db, iso_db, rl_db, absorptive=True, phase_deg=0.0):
-    """(n+1)-port S of an SPnT (port 0 the common) with throw ``on`` (1..n, 0 for all off)."""
+    """(n+1)-port S of an SPnT (port 0 the common) with throw ``on`` (1..n, 0 for all off).
+
+    Passive by construction. The on path's reflections are in quadrature with its transmission
+    (as in a symmetric two-port), so |t|^2 + |g|^2 <= 1 keeps that path passive. Isolation
+    entries and the reflections of the other ports (absorptive: the on-path return loss;
+    reflective: -1) are scaled down together if needed, until the largest singular value of S
+    is 1; the result is a copy of a cached array.
+    """
+    return _throw_matrix(int(n_throws), int(on), float(il_db), float(iso_db), float(rl_db),
+                         bool(absorptive), float(phase_deg)).copy()
+
+
+@functools.lru_cache(maxsize=512)
+def _throw_matrix(n_throws, on, il_db, iso_db, rl_db, absorptive, phase_deg):
     m = n_throws + 1
-    t_on = 10 ** (-il_db / 20.0) * np.exp(-1j * np.radians(phase_deg))
-    t_iso = 10 ** (-iso_db / 20.0)
+    u = np.exp(-1j * np.radians(phase_deg))
+    t_on = 10 ** (-il_db / 20.0)
     g_on = 10 ** (-rl_db / 20.0)
-    g_off = g_on if absorptive else math.sqrt(max(1.0 - m * t_iso ** 2, 0.0))
-    s = np.full((m, m), t_iso, dtype=complex)
+    if t_on ** 2 + g_on ** 2 > 1.0 + 1e-12:
+        raise ValueError(f"il {il_db} dB with return loss {rl_db} dB is not passive")
+    path = np.zeros((m, m), dtype=complex)
+    rest = np.full((m, m), 10 ** (-iso_db / 20.0) * u, dtype=complex)
     for k in range(m):
-        s[k, k] = g_on if k in (0, on) else g_off
+        rest[k, k] = g_on if absorptive else -1.0
     if on:
-        s[0, on] = s[on, 0] = t_on
-    elif not absorptive:
-        s[0, 0] = g_off
-    return s
+        for a in (0, on):
+            for b in (0, on):
+                rest[a, b] = 0.0
+        path[0, 0] = path[on, on] = 1j * g_on * u
+        path[0, on] = path[on, 0] = t_on * u
+
+    def sv(a):
+        return np.linalg.svd(path + a * rest, compute_uv=False)[0]
+
+    lo, hi = 0.0, 1.0
+    if sv(1.0) > 1.0:
+        for _ in range(50):
+            mid = 0.5 * (lo + hi)
+            lo, hi = (mid, hi) if sv(mid) <= 1.0 else (lo, mid)
+    else:
+        lo = 1.0
+    out = path + lo * rest
+    out.setflags(write=False)
+    return out
 
 
 class SPnT(Block):
