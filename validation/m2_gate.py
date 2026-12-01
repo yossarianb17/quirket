@@ -16,12 +16,14 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
 import time
 from pathlib import Path
 
-import matplotlib
+# before numpy loads (matplotlib imports it): see lesson "Threaded BLAS stalls small solves"
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 
-import quirket  # noqa: F401  (sets single-thread BLAS before numpy loads)
+import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -180,8 +182,9 @@ def write_note(out, run_id, res):
                else "Gate not passed; see FAIL lines.")]
     text = "\n".join(lines) + "\n"
     (out / "run.md").write_text(text)
-    VAULT_RUNS.mkdir(parents=True, exist_ok=True)
-    (VAULT_RUNS / f"Run {run_id}.md").write_text(text)
+    if not run_id.startswith("scratch"):
+        VAULT_RUNS.mkdir(parents=True, exist_ok=True)
+        (VAULT_RUNS / f"Run {run_id}.md").write_text(text)
     print(text)
 
 

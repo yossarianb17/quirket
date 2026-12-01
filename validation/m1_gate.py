@@ -24,10 +24,14 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+# before numpy loads (matplotlib imports it): see lesson "Threaded BLAS stalls small solves"
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 
 import matplotlib
 
@@ -343,8 +347,9 @@ def report(out: Path, run_id: str):
                "pass." if ok else "Gate not passed; see the rows marked NO / FAIL.")]
     text = "\n".join(lines) + "\n"
     (out / "run.md").write_text(text)
-    VAULT_RUNS.mkdir(parents=True, exist_ok=True)
-    (VAULT_RUNS / f"Run {run_id}.md").write_text(text)
+    if not run_id.startswith("scratch"):
+        VAULT_RUNS.mkdir(parents=True, exist_ok=True)
+        (VAULT_RUNS / f"Run {run_id}.md").write_text(text)
     print(text)
     return ok
 
