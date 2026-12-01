@@ -205,7 +205,7 @@ def test_viewer_html_export_holds_the_run(tmp_path):
     data = ViewerData(saved, read_pcb(saved.meta["pcb"]), title="rev C")
     html = export_html(data, tmp_path / "v.html").read_text()
     payload = json.loads(re.search(r"window.__QUIRKET_STATIC=(.*?);</script>", html,
-                                   re.DOTALL).group(1).replace("<\\/", "</"))
+                                   re.DOTALL).group(1))
     unpack = lambda s: np.frombuffer(gzip.decompress(base64.b64decode(s)), "<f8")
     t, y = unpack(payload["t"]), unpack(payload["y"]).reshape(len(payload["cols"]), -1)
     assert np.array_equal(t, saved.t)
@@ -254,6 +254,12 @@ def test_viewer_session_opens_projects_and_results(tmp_path):
                 return {"http": e.code}
 
         assert post(str(q), header=False) == {"http": 404}  # other pages cannot load things
+        for bad in ("..%5c..%5cpyproject.toml", "..%2f..%2fpyproject.toml", "data.py"):
+            with pytest.raises(urllib.error.HTTPError):  # only the page's own three files
+                urllib.request.urlopen(url + bad)
+        req = urllib.request.Request(url + "api/info", headers={"Host": "evil.example"})
+        with pytest.raises(urllib.error.HTTPError):  # DNS rebinding: wrong Host is refused
+            urllib.request.urlopen(req)
         req = urllib.request.Request(url + "api/ls", headers={"X-Quirket": "1", "Host": "evil.example"})
         with pytest.raises(urllib.error.HTTPError):  # DNS rebinding: wrong Host is refused
             urllib.request.urlopen(req)

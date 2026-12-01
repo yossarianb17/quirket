@@ -34,6 +34,12 @@
   marking projects and results, with drive buttons on Windows. Board value labels can be dragged
   (offset per net, kept in the browser; double-click resets). Digital nets are coloured by logic
   level (low, high, Z, X) with their own key, not on the voltage scale.
+- **Security review before going public (2026-12-01):** names from design files are escaped
+  before any HTML; the server serves only `index.html`, `app.js` and `style.css` by name (a
+  Windows `..\\` path could read other files before); every `/api/` request needs Host
+  127.0.0.1 or localhost (DNS rebinding); load and folder listing also need the `X-Quirket`
+  header; the exported page escapes `<` in its embedded data. `.qres` loads with
+  `np.load` (no pickle); CI has read-only permissions.
 - **Why:** no install beyond Quirket, works offline, shareable later as a static export; canvas
   keeps redraws in a few ms on the rev C board.
 - **Evidence:** [[Run 20261201-m4-checks]] on the real rev C: every pad of each of 52 nets drawn

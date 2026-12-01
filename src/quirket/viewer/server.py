@@ -13,6 +13,7 @@ _TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=
           ".css": "text/css; charset=utf-8"}
 
 
+STATIC_FILES = ("index.html", "app.js", "style.css")
 EMPTY_INFO = {"empty": True, "title": "", "t0": 0.0, "t1": 1.0, "nets": [], "currents": [],
               "has_pcb": False, "board_to_sim": {}, "meta": {}, "pcb_name": ""}
 
@@ -41,11 +42,15 @@ def make_handler(session):
         def _json(self, obj, code=200):
             self._send(json.dumps(obj, separators=(",", ":")).encode(), "application/json", code)
 
+        def _host_ok(self) -> bool:
+            # a Host other than 127.0.0.1 or localhost means a DNS-rebinding page: refuse
+            host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
+            return host in ("127.0.0.1", "localhost")
+
         def _local(self) -> bool:
             # only this page: a custom header (which forces a CORS preflight this server never
-            # grants) and a Host of 127.0.0.1 or localhost (which stops DNS rebinding)
-            host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
-            return self.headers.get("X-Quirket") == "1" and host in ("127.0.0.1", "localhost")
+            # grants) and the right Host
+            return self.headers.get("X-Quirket") == "1" and self._host_ok()
 
         def do_POST(self):
             # a custom header forces a CORS preflight, which this server never grants, so
@@ -62,6 +67,8 @@ def make_handler(session):
             u = urlparse(self.path)
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
             data = session.data
+            if u.path.startswith("/api/") and not self._host_ok():
+                return self._send(b"not found", "text/plain", 404)
             try:
                 if u.path == "/api/status":
                     return self._json(session.status())
@@ -89,9 +96,9 @@ def make_handler(session):
             except (KeyError, ValueError) as e:
                 return self._json({"error": str(e)}, 400)
             name = "index.html" if u.path in ("/", "") else u.path.lstrip("/")
-            f = static / name
-            if "/" in name or not f.is_file():
+            if name not in STATIC_FILES:  # a fixed list: no paths, so no way out of static/
                 return self._send(b"not found", "text/plain", 404)
+            f = static / name
             ext = name[name.rfind("."):]
             return self._send(f.read_bytes(), _TYPES.get(ext, "application/octet-stream"))
 
