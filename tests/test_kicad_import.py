@@ -214,3 +214,56 @@ def test_viewer_html_export_holds_the_run(tmp_path):
     assert set(payload["digital"]) == set(saved.info["digital"]) - set(payload["cols"])
     assert payload["board"]["footprints"]
     assert "app.js" not in html and "style.css" not in html
+
+
+def test_viewer_session_opens_projects_and_results(tmp_path):
+    """The page's project field: resolve paths, refuse what it cannot run, load a result."""
+    import json
+    import time
+    import urllib.request
+
+    from quirket.viewer import serve
+    from quirket.viewer.session import resolve
+
+    board = Path(__file__).parent.parent / "boards" / "rs422_uart_revC"
+    assert resolve(str(board)) == ("project", board / "quirket.toml")
+    assert resolve(str(board / "kicad")) == ("project", board / "quirket.toml")
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    (bare / "x.kicad_pro").write_text("{}")
+    with pytest.raises(ValueError, match="without a quirket.toml"):
+        resolve(str(bare))
+    with pytest.raises(ValueError, match="does not exist"):
+        resolve(str(tmp_path / "nope"))
+
+    from quirket.project import load as load_project
+
+    q = tmp_path / "revc.qres"
+    load_project(board).run(save_to=q)
+    srv, url = serve(None, open_browser=False, block=False)
+    try:
+        get = lambda p: json.loads(urllib.request.urlopen(url + p).read())
+        assert get("api/info")["empty"]
+
+        def post(path, header=True):
+            req = urllib.request.Request(url + "api/load", data=json.dumps({"path": path}).encode(),
+                                         headers={"X-Quirket": "1"} if header else {})
+            try:
+                return json.loads(urllib.request.urlopen(req).read())
+            except urllib.error.HTTPError as e:
+                return {"http": e.code}
+
+        assert post(str(q), header=False) == {"http": 404}  # other pages cannot load things
+        assert "error" in post(str(tmp_path / "nope"))
+        st = post(str(q))
+        for _ in range(100):
+            st = get("api/status")
+            if st["state"] != "running":
+                break
+            time.sleep(0.1)
+        assert st["state"] == "ready" and st["version"] == 1
+        info = get("api/info")
+        assert not info.get("empty") and info["has_pcb"] and info["source"] == str(q)
+        assert any(n["name"] == "TX1_P" and n["vmax"] > 3 for n in info["nets"])
+    finally:
+        srv.shutdown()

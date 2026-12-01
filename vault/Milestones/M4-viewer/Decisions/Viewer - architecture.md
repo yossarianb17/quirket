@@ -25,6 +25,13 @@
   whole-run min/max of the nets being coloured (`vmin`/`vmax` in `/api/info`), so a colour means
   the same voltage at every cursor position and during Play. Selected nets get a live value
   label on the board.
+- **Projects and labels (Sam, 2026-12-01):** the app has a project field. It opens a folder with
+  a `quirket.toml` (or the KiCad subfolder beside one), a `.toml` or a `.qres`; projects run on
+  a background thread, save to `<project>/runs/`, and the page reloads keeping the open
+  signals. `POST /api/load` needs an `X-Quirket` header so other web pages cannot trigger runs.
+  The saved single-file page cannot run projects and says so. Board value labels can be dragged
+  (offset per net, kept in the browser; double-click resets). Digital nets are coloured by logic
+  level (low, high, Z, X) with their own key, not on the voltage scale.
 - **Why:** no install beyond Quirket, works offline, shareable later as a static export; canvas
   keeps redraws in a few ms on the rev C board.
 - **Evidence:** [[Run 20261201-m4-checks]] on the real rev C: every pad of each of 52 nets drawn
@@ -38,3 +45,4 @@
 | 2026-12-01 | added the self-contained HTML export | Sam asked to view a run without installing | Claude |
 | 2026-12-01 | added the controls and the Analysis tab above | Sam's review of the first page | Claude |
 | 2026-12-01 | board colour modes and only-selected view | voltage colouring was hidden by selection colours | Claude |
+| 2026-12-01 | project field, movable labels, digital level colours | Sam's review | Claude |

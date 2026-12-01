@@ -92,3 +92,12 @@ body.dragging, body.dragging * { user-select: none; }
 @media (max-width: 900px) { .split { display: none; } #board { flex: none !important; } }
 #bmode { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 4px;
   font: inherit; padding: 2px 4px; }
+#projform { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 560px; }
+#proj { flex: 1; min-width: 120px; background: var(--bg); color: var(--text); border: 1px solid var(--line);
+  border-radius: 4px; font: inherit; padding: 3px 8px; }
+#projstatus { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; max-width: 360px; }
+#projstatus.err { color: #ff8a7a; white-space: normal; }
+#projform.static #proj, #projform.static button { opacity: 0.5; }
+#empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  color: var(--muted); text-align: center; padding: 24px; pointer-events: none; }

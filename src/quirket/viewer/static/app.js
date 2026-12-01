@@ -10,6 +10,7 @@ const S = {
   info: null, t0: 0, t1: 1, full: [0, 1], rows: [], sel: -1, cursorA: null, cursorB: null,
   colorIdx: 0, board: null, values: null, vcolor: false, vsel: false, onlySel: false, layersOn: {}, flip: false,
   view: null, sim2board: {}, hover: null, showRefs: true, open: new Set(), zsel: null,
+  showLabels: true, labelOff: {}, labelRects: [],
 };
 // per-viewer conveniences (pane sizes, open groups); the page works without them
 const store = {
@@ -696,17 +697,21 @@ function netStyle(boardNet) {
   const row = sn !== undefined ? S.rows.find((r) => r.net === sn) : null;
   if (S.onlySel && !row) return { color: null, alpha: 0, lit: false, hidden: true };
   const v = S.values && sn !== undefined ? S.values.v[sn] : undefined;
-  if (S.vcolor && (row || !S.vsel)) {
+  if (S.vcolor && (row || !S.vsel) && v !== undefined) {
+    // digital nets have their own colours: their levels are logic states, not volts
+    if (isDigitalNet(sn)) return { color: digitalColor(v), alpha: 0.95, lit: true };
     if (typeof v === "number") return { color: voltColor(v), alpha: 0.95, lit: true };
-    if (v !== undefined) return { color: voltColor(digitalVolts(v, sn)), alpha: 0.95, lit: true };
   }
   if (row && !S.vcolor) return { color: row.color, alpha: 1, lit: true };
   return { color: null, alpha: S.rows.length || S.vcolor ? 0.22 : 0.6, lit: false };
 }
-function digitalVolts(level, net) {  // a digital level drawn as its rail, so 1 reads as high
-  const [lo, hi] = S.vrange || [0, 5];
-  return level === "1" || level === "H" || level === 1 ? hi : level === "0" || level === "L" || level === 0 ? lo : (lo + hi) / 2;
+const DIGITAL_COLORS = { "0": "#1d6b5a", "1": "#8ef0a0", Z: "#a58bff", X: "#ff5c8a" };
+const DIGITAL_NAMES = { "0": "low", "1": "high", Z: "Z (floating)", X: "X (unknown)" };
+function isDigitalNet(sn) { const e = netEntry(sn); return !!e && e.kind === "digital"; }
+function digitalLevel(v) {
+  return v === 1 || v === "1" || v === "H" ? "1" : v === 0 || v === "0" || v === "L" ? "0" : v === "Z" ? "Z" : "X";
 }
+function digitalColor(v) { return DIGITAL_COLORS[digitalLevel(v)]; }
 
 function voltColor(v) {
   const [lo, hi] = S.vrange || [0, 1];
@@ -865,10 +870,25 @@ function drawVoltLegend(ctx, w, h) {
   ctx.textAlign = "right"; ctx.fillText(fmtV(hi, "V"), x + bw, y + 19);
   ctx.textAlign = "center";
   ctx.fillText(S.values ? `at A = ${fmtT(S.values.t)}` + (S.vsel ? ", selected nets" : "") : "place cursor A", x + bw / 2, y - 5);
+  const digital = S.vsel ? S.rows.some((r) => r.kind === "digital")
+    : S.info.nets.some((n) => n.kind === "digital" && n.board);
+  if (digital) {  // logic levels, on their own key beside the voltage bar
+    let dx = x + bw + 18;
+    ctx.fillStyle = "#101214cc"; ctx.fillRect(dx - 6, y - 18, 236, 36);
+    ctx.fillStyle = "#c4c9d0"; ctx.textAlign = "left"; ctx.fillText("digital", dx, y - 5);
+    for (const k of ["0", "1", "Z", "X"]) {
+      ctx.fillStyle = DIGITAL_COLORS[k]; ctx.fillRect(dx, y, 12, 8);
+      ctx.fillStyle = "#c4c9d0"; ctx.fillText(k === "0" ? "low" : k === "1" ? "high" : k, dx + 15, y + 8);
+      dx += k === "0" || k === "1" ? 58 : 34;
+    }
+  }
 }
 
 function drawVoltLabels(ctx, P) {
-  // each selected net's voltage, written once beside its pad nearest the board centre
+  // each selected net's voltage beside its pad nearest the board centre; drag to move (the
+  // offset is kept per net, in screen pixels from the pad), double-click to put it back
+  S.labelRects = [];
+  if (!S.showLabels) return;
   const [x0, y0, x1, y1] = S.board.bbox, mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
   ctx.font = "600 11px system-ui"; ctx.textAlign = "left";
   const placed = [];
@@ -885,17 +905,34 @@ function drawVoltLabels(ctx, P) {
     const dig = r.kind === "digital";
     const lvl = dig ? (v === 1 || v === "1" || v === "H" ? "1 (high)" : v === 0 || v === "0" || v === "L" ? "0 (low)" : String(v)) : null;
     const txt = `${r.net} ${dig ? lvl : typeof v === "number" ? fmtV(v, "V") : v}`;
-    const tw = ctx.measureText(txt).width;
-    const [a, b0] = P(best.x, best.y);
-    let b = b0;  // stack labels that would overlap
-    const hit = (yy) => placed.some((q) => a + 7 < q[0] + q[2] && q[0] < a + 15 + tw && yy - 9 < q[1] + 16 && q[1] < yy + 7);
-    for (let k = 0; k < 20 && hit(b); k++) b += 17;
-    placed.push([a + 7, b - 9, tw + 8]);
-    if (b !== b0) { ctx.strokeStyle = r.color; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(a, b0); ctx.lineTo(a + 7, b - 1); ctx.stroke(); }
-    ctx.globalAlpha = 0.85; ctx.fillStyle = "#0c0e10"; ctx.fillRect(a + 7, b - 9, tw + 8, 16);
-    ctx.globalAlpha = 1; ctx.fillStyle = r.color; ctx.fillRect(a + 7, b - 9, 3, 16);
-    ctx.fillStyle = "#e6e9ee"; ctx.fillText(txt, a + 13, b + 3);
+    const tw = ctx.measureText(txt).width, lw = tw + 8, lh = 16;
+    const [ax, ay] = P(best.x, best.y);
+    let lx, ly;
+    const off = S.labelOff[r.net];
+    if (off) { lx = ax + off[0]; ly = ay + off[1]; }
+    else {  // automatic: right of the pad, stacked below any label already there
+      lx = ax + 7; ly = ay - 9;
+      const hit = (yy) => placed.some((q) => lx < q[0] + q[2] && q[0] < lx + lw && yy < q[1] + lh && q[1] < yy + lh);
+      for (let k = 0; k < 20 && hit(ly); k++) ly += 17;
+    }
+    placed.push([lx, ly, lw]);
+    if (off || ly !== ay - 9) {  // leader from the pad to the label
+      ctx.strokeStyle = r.color; ctx.lineWidth = 1; ctx.globalAlpha = 0.9;
+      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(Math.max(lx, Math.min(lx + lw, ax)), Math.max(ly, Math.min(ly + lh, ay))); ctx.stroke();
+      ctx.fillStyle = r.color; ctx.beginPath(); ctx.arc(ax, ay, 2.5, 0, 2 * Math.PI); ctx.fill();
+    }
+    ctx.globalAlpha = 0.88; ctx.fillStyle = "#0c0e10"; ctx.fillRect(lx, ly, lw, lh);
+    ctx.globalAlpha = 1; ctx.fillStyle = r.color; ctx.fillRect(lx, ly, 3, lh);
+    ctx.fillStyle = "#e6e9ee"; ctx.fillText(txt, lx + 6, ly + 12);
+    S.labelRects.push({ net: r.net, x: lx, y: ly, w: lw, h: lh, ax, ay });
   }
+}
+function labelAt(x, y) {
+  for (let i = S.labelRects.length - 1; i >= 0; i--) {
+    const q = S.labelRects[i];
+    if (x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h) return q;
+  }
+  return null;
 }
 
 function arcThrough(ctx, x1, y1, x2, y2, x3, y3) {
@@ -981,8 +1018,24 @@ function setupBoardEvents() {
     S.view.cx += bx - nx; S.view.cy += by - ny;
     drawBoard();
   }, { passive: false });
-  cv.addEventListener("mousedown", (e) => { drag = { x: e.offsetX, y: e.offsetY, cx: S.view.cx, cy: S.view.cy, moved: false }; });
+  cv.addEventListener("mousedown", (e) => {
+    const lab = labelAt(e.offsetX, e.offsetY);
+    drag = { x: e.offsetX, y: e.offsetY, cx: S.view.cx, cy: S.view.cy, moved: false,
+      label: lab ? { net: lab.net, ox: lab.x - lab.ax, oy: lab.y - lab.ay } : null };
+  });
+  cv.addEventListener("dblclick", (e) => {
+    const lab = labelAt(e.offsetX, e.offsetY);
+    if (lab) { delete S.labelOff[lab.net]; store.set("labels", S.labelOff); drawBoard(); }
+  });
   cv.addEventListener("mousemove", (e) => {
+    if (drag && drag.label) {
+      const dx = e.offsetX - drag.x, dy = e.offsetY - drag.y;
+      if (Math.abs(dx) + Math.abs(dy) > 2) drag.moved = true;
+      S.labelOff[drag.label.net] = [drag.label.ox + dx, drag.label.oy + dy];
+      tip.hidden = true; drawBoard(); return;
+    }
+    if (!drag && labelAt(e.offsetX, e.offsetY)) { cv.style.cursor = "move"; tip.hidden = true; return; }
+    cv.style.cursor = "";
     if (drag) {
       const dx = e.offsetX - drag.x, dy = e.offsetY - drag.y;
       if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
@@ -1004,16 +1057,21 @@ function setupBoardEvents() {
   window.addEventListener("mouseup", (e) => {
     if (!drag) return;
     const d = drag; drag = null;
+    if (d.label) { if (d.moved) store.set("labels", S.labelOff); return; }
     if (d.moved || e.target !== cv) return;
     const hit = hitTest(d.x, d.y);
     if (hit && simNet(hit.net) !== undefined) addRow(simNet(hit.net));
   });
 }
 
+let boardEventsReady = false;
 async function initBoard() {
   S.board = await api("/api/board");
+  S.view = null;
   $("board").hidden = false;
   const box = $("layers");
+  box.textContent = "";
+  for (const old of document.querySelectorAll(".pcbname")) old.remove();
   const nm = document.createElement("span");
   nm.className = "pcbname"; nm.textContent = S.info.pcb_name; nm.title = "PCB file shown";
   $("boardbar").insertBefore(nm, $("boardbar").firstChild);
@@ -1032,8 +1090,9 @@ async function initBoard() {
   $("flip").onchange = (e) => { S.flip = e.target.checked; drawBoard(); };
   $("refs").onchange = (e) => { S.showRefs = e.target.checked; drawBoard(); };
   $("onlysel").onchange = (e) => { S.onlySel = e.target.checked; drawBoard(); };
+  $("vlabels").onchange = (e) => { S.showLabels = e.target.checked; drawBoard(); };
   $("bfit").onclick = fitBoard;
-  setupBoardEvents();
+  if (!boardEventsReady) { setupBoardEvents(); boardEventsReady = true; }
   requestAnimationFrame(fitBoard);
 }
 
@@ -1064,6 +1123,7 @@ function fmtSI(v, unit, digits = 3) {
 }
 
 function anSignals() {
+  if (!S.info) return [];
   const nets = S.info.nets.filter((n) => n.kind !== "digital" || true).map((n) => n.name)
     .concat(S.info.currents.map((c) => "i:" + c));
   return nets;
@@ -1398,27 +1458,105 @@ function togglePlay() {
   playing = requestAnimationFrame(tick);
 }
 
-async function main() {
+// Load (or reload) whatever the server is showing. keep: rows to bring back, by net name.
+async function openData(keep = []) {
   S.info = await api("/api/info");
   S.full = [S.info.t0, S.info.t1];
   S.t0 = S.full[0]; S.t1 = S.full[1];
-  document.title = `Quirket: ${S.info.title}`;
+  S.rows = []; S.sel = -1; S.cursorA = null; S.cursorB = null; S.values = null; S.colorIdx = 0;
+  AN.cache.clear();
+  document.title = S.info.empty ? "Quirket" : `Quirket: ${S.info.title}`;
   $("title").textContent = S.info.title || "Quirket";
+  if (S.info.source) $("proj").value = S.info.source;
   updateRange();
   renderNetList();
+  if (S.info.has_pcb) await initBoard();
+  else { S.board = null; $("board").hidden = true; }
+  $("split-board").classList.toggle("off", $("board").hidden);
+  for (const k of keep) {
+    if (!netEntry(k.net) && !(k.net.startsWith("i:") && S.info.currents.includes(k.net.slice(2)))) continue;
+    await addRow(k.net);
+    const r = S.rows.find((q) => q.net === k.net);
+    if (r) { r.color = k.color; r.h = k.h; }
+  }
+  if (S.vcolor) await loadValues();
+  showEmpty();
+  relayout();
+}
+
+function showEmpty() {
+  let el = $("empty");
+  if (!S.info.empty) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement("div"); el.id = "empty"; $("wavewrap").append(el); }
+  el.textContent = STATIC_PAGE ? "This page has no run in it."
+    : "Nothing open yet. Type a project folder (with a quirket.toml) or a .qres file above and press Open.";
+}
+
+// ------------------------------------------------------------------------- project loading
+const STATIC_PAGE = !!window.__QUIRKET_STATIC;
+function recentList() { return store.get("recent", []); }
+function rememberRecent(path) {
+  const r = [path, ...recentList().filter((x) => x !== path)].slice(0, 12);
+  store.set("recent", r);
+  const dl = $("recent"); dl.textContent = "";
+  for (const x of r) { const o = document.createElement("option"); o.value = x; dl.append(o); }
+}
+function projStatus(text, err) {
+  const el = $("projstatus");
+  el.textContent = text; el.className = err ? "err" : ""; el.title = text;
+}
+async function openProject(path) {
+  path = path.trim();
+  if (!path) return;
+  const keep = S.rows.map((r) => ({ net: r.net, color: r.color, h: r.h }));
+  let st;
+  try {
+    st = await fetch("/api/load", { method: "POST", headers: { "Content-Type": "application/json", "X-Quirket": "1" },
+      body: JSON.stringify({ path }) }).then((r) => r.json());
+  } catch (e) { return projStatus(`Could not reach the viewer: ${e}`, true); }
+  if (st.error) return projStatus(st.error, true);
+  rememberRecent(path);
+  $("projopen").disabled = $("projrerun").disabled = true;
+  const v0 = st.version;
+  for (;;) {
+    await new Promise((res) => setTimeout(res, 700));
+    st = await api("/api/status");
+    if (st.state === "running") { projStatus(`${st.message}… ${st.elapsed} s`); continue; }
+    break;
+  }
+  $("projopen").disabled = $("projrerun").disabled = false;
+  if (st.state === "error") return projStatus(st.message, true);
+  if (st.version !== v0) { projStatus(""); await openData(keep); }
+}
+function setupProject() {
+  const form = $("projform");
+  if (STATIC_PAGE) {
+    form.classList.add("static");
+    for (const id of ["proj", "projopen", "projrerun"]) $(id).disabled = true;
+    $("proj").placeholder = "Saved page: open projects in the app (quirket view)";
+    form.title = "This is a saved page with one run in it. To open or run other projects, start the app with: quirket view";
+    return;
+  }
+  rememberRecent(recentList()[0] || "");
+  form.onsubmit = (e) => { e.preventDefault(); openProject($("proj").value); };
+  $("projrerun").onclick = () => openProject($("proj").value);
+}
+
+async function main() {
   $("search").oninput = renderNetList;
   $("fit").onclick = fitTime;
   $("bmode").onchange = (e) => setBoardMode(e.target.value);
   $("play").onclick = togglePlay;
   S.open = new Set(store.get("open", []));
-  renderNetList();
+  S.labelOff = store.get("labels", {});
   setupWaveEvents();
   setupOverviewEvents();
   setupAnalysis();
+  setupProject();
   window.addEventListener("resize", () => { relayout(); refetch(); });
-  if (S.info.has_pcb) await initBoard();
+  await openData();
   setupSplitters();
-  window.__quirket = { S, addRow, drawWaves, drawBoard, toScreen, fitTime, setTime, drawAnalysis, AN };
+  window.__quirket = { S, addRow, drawWaves, drawBoard, toScreen, fitTime, setTime, drawAnalysis, AN, openData, openProject };
   const params = new URLSearchParams(location.search);
   for (const n of (params.get("nets") || "").split(",").filter(Boolean)) await addRow(n);
   if (params.has("a")) S.cursorA = parseFloat(params.get("a"));

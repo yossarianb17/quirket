@@ -10,6 +10,15 @@
 <header>
   <span id="title">Quirket</span>
   <span id="range"></span>
+  <form id="projform" autocomplete="off">
+    <input id="proj" list="recent" spellcheck="false"
+      placeholder="Project folder, quirket.toml or .qres file"
+      title="A folder with a quirket.toml (it is run, then shown), a .toml file, or a saved .qres result">
+    <datalist id="recent"></datalist>
+    <button id="projopen" type="submit">Open</button>
+    <button id="projrerun" type="button" title="Run this project again, keeping the signals you have open">Run again</button>
+    <span id="projstatus" role="status"></span>
+  </form>
   <span class="spacer"></span>
   <button id="fit" title="Show the whole run (F)">Fit</button>
   <label class="tog" title="How the board's copper is coloured">Board
@@ -70,6 +79,7 @@
       <span id="layers"></span>
       <span class="spacer"></span>
       <label class="tog" title="Hide the copper of every net that is not in the waveforms"><input type="checkbox" id="onlysel"> Only selected nets</label>
+      <label class="tog" title="Voltage labels beside the selected nets; drag one to move it, double-click to put it back"><input type="checkbox" id="vlabels" checked> Labels</label>
       <label class="tog"><input type="checkbox" id="refs" checked> Refs</label>
       <label class="tog"><input type="checkbox" id="flip"> Bottom view</label>
       <button id="bfit">Fit board</button>
