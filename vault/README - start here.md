@@ -18,12 +18,15 @@ is a **release of record** (git tag + commit hash).
 | [[M2-board]] | 2 | Whole rev C board: KiCad import, ATmega2560 USART, 8 channels, supply current | gate passed (reconstructed netlist) | Every part mapped or flagged; 5 V draw vs ~300 mA |
 | [[M3-kicad-import]] | 3 | KiCad project in, simulation out; parts from schematic fields; PCB file read; CLI + CI | gate passed (real rev C) | Real rev C imports with no board Python; M2 gate reruns on it |
 | [[M4-viewer]] | 4 | Waveform viewer linked to a board view with net highlighting | gate passed | Highlight exact per PCB file; values match results |
+| [[M5-layout]] | 5 | Layout-aware simulation: PCB copper as R, L, C, delay, vias and coupling between pins | stage A gate passed | Each stage vs a stated reference (pair skews, Cohn stripline, ngspice, a measurement) |
 | [[M6-rf]] | RF bridge | S-parameters, lines, AC analysis; then transient and nonlinear RF | stage A gate passed | Each stage vs scikit-rf / ngspice / datasheet at stated tolerances |
 
-Layout-aware simulation (M5) follows M4 ([[Roadmap - priorities after M2]]); the RF bridge started early as M6 ([[RF - stage plan]]). Source: the project scope doc
+Layout-aware simulation (M5) follows M4 ([[Roadmap - priorities after M2]]), rev C first ([[Layout - plan and first target]]); the RF bridge started early as M6 ([[RF - stage plan]]). Source: the project scope doc
 (https://claude.ai/artifact/8LnsaTsQhJNTqCQaPp7thB).
 
 ## Where things go
+- **Board design files:** only the rev C example board lives in the repo; other boards' files and
+  results stay out of it ([[Engineering rules]], Sam).
 - **Decision** made or changed: milestone `Decisions/<subsystem>.md` + summary layer + one row
   appended to `Decision log.md`, all in the same turn.
 - **Branch** (another way to meet the same requirements): `Branches/`, with a verdict

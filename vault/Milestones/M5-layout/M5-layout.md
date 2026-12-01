@@ -1,0 +1,47 @@
+---
+milestone: M5-layout
+phase: 5
+status: in progress (stage A gate passed)
+release_of_record: none yet
+---
+# M5-layout
+
+> Summary layer, 3.5 KB max.
+
+## Goal
+Layout-aware simulation: the copper in `.kicad_pcb` becomes circuit elements between the pins
+of each net (trace R, L, C, delay, vias, coupling, plane resistance), so a run sees the board
+instead of ideal wires. Off by default; existing runs and gates do not change.
+
+## Requirements (Sam's words, dated)
+- 2026-12-01: "yeah lets look at M5"
+- 2026-12-01: first target, chosen on the decision card: "Rev C RS422 first"
+
+## Stages and gate (proposed, confirmed: no)
+| Stage | Scope | Gate (reference, tolerance) | Status |
+|---|---|---|---|
+| A | `quirket.layout`: per-net graph, routed lengths | G1: DRC 0 unconnected; `build/pair_skew.txt`, 0.01 mm | pass ([[Run 20261201-m5a-checks]]) |
+| B | Cross-sections: R, L, C, G per metre; 2D field solver; plane resistance | G2: Cohn stripline, M6 microstrip, Z0 2 % / delay 1 %; G3: rho L/(wt), FEM, 1 % | not started |
+| C | Pins split per net, pi sections and `TLine`, `[layout]` option, rev C report | G5: ngspice on the same extracted netlist, 1 % / 50 ps | not started |
+| D | Coupling (new mutual element), vias, return-path findings | G4: via closed forms vs EM, 20 %; G6: measured 5 V at a VCC pin, 10 mV (if a board exists) | not started |
+
+Plan: [[Layout - plan and first target]], plan doc
+https://claude.ai/artifact/EeiYoCmdPocSQP5zq2AH12.
+
+## Design today
+Per-net copper graph: [[Layout - net graph]]. Expected effect on rev C is small (longest signal route 48.6 mm, about 0.3 ns,
+against a 31 ns bit); rev C proves the plumbing and gives 5 V droop and crosstalk numbers.
+
+## Split with M6 stage D (proposed, confirmed: no)
+M5 owns geometry (`Stackup`, per-net `Segment` records), non-RF cross-sections and the
+transient circuit. M6-D uses the segments for RF networks, dispersion and discontinuities,
+gated on the SP4T and LNA boards (results outside the public repo). M5 does not edit M6 files.
+
+## Open items
+- [ ] Sam: approve the M5 / M6-D split
+- [ ] Sam: a built rev C and a meter, for G6?
+- [ ] Sam: own 2D field solver as the offset-stripline reference, or a tool he trusts?
+- [ ] Sam: can the rev C EM results in the SP4T note be M6-D's reference?
+
+## Links
+- Lessons applied: none yet
