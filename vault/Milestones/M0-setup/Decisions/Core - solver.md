@@ -22,6 +22,19 @@
   he replied "lets do it".
 - **Supersedes:** none
 
+## 2026-12-01: LTE tolerance scales with the largest unknown of each kind
+
+- **What:** The step-size test compares each node's truncation error with reltol times the
+  largest node voltage (and each inductor current with reltol times the largest inductor
+  current), plus the absolute tolerance, instead of reltol times that unknown's own size.
+- **Why:** Internal nodes of the cable loss ladders sit at millivolts; per-unknown relative
+  tolerance held the lossy 100 m run at 0.1 ns steps (77 % of steps under 1 ns). With the
+  change steps halve and the reference benches still pass; the M1 gate measures the result.
+- **Evidence:** `src/quirket/core/engine.py` (LTE block, `Engine.limiter` counts which unknown
+  forces rejections); M1 run 20261201-m1-gate.
+- **Who decided:** Claude, confirmed: no. Refines Sam's option B decision; does not replace it.
+- **Supersedes:** none
+
 ## History
 | date | decision | replaced because | who |
 |---|---|---|---|

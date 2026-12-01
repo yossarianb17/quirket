@@ -27,3 +27,5 @@ One row per decision, appended, never rewritten. Detail lives in the milestone's
 | 2026-12-01 | M2-board | parts | ATmega2560 behavioral model, 14 mA ICC, U2X at 115.2k (ICC and pins unverified) | [[Parts - ATmega2560]] | Claude, confirmed: no |
 | 2026-12-01 | M2-board | validation | M2 gate: far-end fixtures, traffic-window average within +/-20 % of 300 mA | [[Validation - M2 gate]] | Claude, confirmed: no |
 | 2026-12-01 | all | tooling | Lesson: threaded BLAS stalls small solves; quirket defaults BLAS to one thread | [[Threaded BLAS stalls small solves]] | Claude, confirmed: no |
+| 2026-12-01 | M0-setup | core | LTE tolerance scales with the largest node voltage / inductor current, not each unknown's own size | [[Core - solver]] | Claude, confirmed: no |
+| 2026-12-01 | M1-RS422-channel | validation | Gate runs Quirket at reltol 1e-5 (was 1e-4) after a self-convergence check on lossy 100 m | [[Validation - gate method]] | Claude, confirmed: no |

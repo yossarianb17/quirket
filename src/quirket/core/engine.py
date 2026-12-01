@@ -85,6 +85,7 @@ class Engine:
         self.dense = self.n <= DENSE_LIMIT
         if self.dense:
             self.G0d, self.C0d = self.G0.toarray(), self.C0.toarray()
+        self.limiter: dict[int, int] = {}  # unknown index -> LTE rejections it caused
         self.stats = {"steps": 0, "rejected": 0, "newton": 0, "breakpoints": 0}
 
     # linear algebra -----------------------------------------------------------------------
@@ -269,10 +270,23 @@ class Engine:
                     p = 2
                 xc = x1[self.lte_idx]
                 lte = cfac * np.abs(xc - xp) * opt.lte_factor
-                tol = opt.reltol * np.maximum(np.abs(xc), np.abs(xs[-1])) + self.lte_abs
-                ratio = float(np.max(lte / tol))
+                # Relative part scales with the largest value of the same kind (node voltages,
+                # inductor currents), not each unknown's own size: internal nodes of a loss
+                # ladder sit at millivolts and would otherwise force 0.1 ns steps (vault lesson
+                # "Per-node relative LTE tolerance starves small nodes").
+                mag = np.maximum(np.abs(xc), np.abs(xs[-1]))
+                nv = self.n_nodes
+                scale = np.empty_like(mag)
+                scale[:nv] = mag[:nv].max() if nv else 0.0
+                if len(mag) > nv:
+                    scale[nv:] = mag[nv:].max()
+                tol = opt.reltol * scale + self.lte_abs
+                q = lte / tol
+                ratio = float(np.max(q))
                 if ratio > 1.0 and h > opt.first_step * 1e-3:
                     self.stats["rejected"] += 1
+                    k = int(self.lte_idx[int(np.argmax(q))])
+                    self.limiter[k] = self.limiter.get(k, 0) + 1
                     h = h * max(0.2, 0.9 * ratio ** (-1.0 / p))
                     continue
             # accept --------------------------------------------------------------------------

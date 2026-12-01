@@ -52,7 +52,7 @@ VAULT_RUNS = ROOT / "vault" / "Milestones" / "M1-RS422-channel" / "Runs"
 V_TOL = 0.01
 T_TOL = 50e-12
 NG_OPTIONS = "reltol=1e-5 abstol=1e-12 vntol=1e-8 rshunt=1e12"
-Q_RELTOL = 1e-4
+Q_RELTOL = 1e-5
 CASES = [(10.0, 115_200), (10.0, 1_000_000), (100.0, 115_200), (100.0, 1_000_000)]
 MODELS = ["lossless", "lossy"]
 N_BYTES = 16
