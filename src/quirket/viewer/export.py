@@ -46,6 +46,11 @@ def static_payload(data) -> dict:
                      "state": [int(x) for x in rf.state], "f": rf.f.tolist(), "ports": rf.ports,
                      "fc": rf.fc, "carriers": list(rf.carriers), "shape": list(s.shape), "re": _pack(s.real),
                      "im": _pack(s.imag)}
+    series = getattr(res, "series", {})
+    if series:
+        out["series"] = {"nets": ["bb:" + n for n in series],
+                         "t": [_pack(w.t) for w, _u in series.values()],
+                         "y": [_pack(w.y) for w, _u in series.values()]}
     return out
 
 

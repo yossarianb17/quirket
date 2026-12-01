@@ -1,0 +1,31 @@
+"""Communication figures of merit through a board (M6 stage E1): bit patterns, BPSK / QPSK
+modems with root-raised-cosine shaping, complex-baseband channels from RF networks, noise from
+noise figure, and BER versus Eb/N0 by Monte Carlo and by a semi-analytic method.
+
+Decision: vault/Milestones/M6-rf/Decisions/RF - comms.md.
+"""
+
+from quirket.comms.ber import Link, LinkResult, ber_theory, q_func
+from quirket.comms.channel import Channel, network_channel, switched
+from quirket.comms.modem import Modem, bits, prbs, rrc
+from quirket.comms.noise import K_B, T0, available_gain_db, cascade, n0_from_nf, passive_nf_db
+
+__all__ = [
+    "K_B",
+    "T0",
+    "Channel",
+    "Link",
+    "LinkResult",
+    "Modem",
+    "available_gain_db",
+    "ber_theory",
+    "bits",
+    "cascade",
+    "n0_from_nf",
+    "network_channel",
+    "passive_nf_db",
+    "prbs",
+    "q_func",
+    "rrc",
+    "switched",
+]

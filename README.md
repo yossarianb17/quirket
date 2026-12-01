@@ -71,6 +71,25 @@ change. Quasi-static for now: the RF network settles instantly, so envelope chan
 group delay are not resolved. Example: `python examples/rf_front_end_envelope.py plot.png run.qres`;
 checks against demodulated ngspice transients: `python validation/m6b_checks.py`.
 
+### Bit error rate through a board (M6 stage E1)
+
+`quirket.comms` sends BPSK or QPSK (RRC shaped, PRBS or random bits) through a channel taken
+from S21 of an RF path, with noise from the chain's noise figure, and gives BER against Eb/N0
+at the antenna (N0 = k 290 K) by Monte Carlo or a semi-analytic method that reaches 1e-9:
+
+```python
+from quirket.comms import Link, Modem, network_channel
+ch = network_channel(net, fc=1.8e9)                 # S21 of a Network or a res.rf.snapshot
+link = Link(Modem("qpsk"), rs=5e6, channel=ch, nf_db=2.5)
+r = link.semi_analytic(np.arange(0, 16, 0.25))      # r.ber, r.ideal, r.at_ber(1e-6), r.evm_db
+```
+
+The reference receiver (matched filter, timing and carrier from known symbols, no equaliser)
+leaves the board's own penalty: noise figure plus intersymbol interference from ripple and
+group delay. Signals computed after a run can be saved with `save(..., series=...)` and appear
+in the viewer as `bb:` rows. Example: `python examples/comms_ber.py plot.png`; checks against
+the theory curves: `python validation/m6e_checks.py`.
+
 ## Direction
 
 - Our own modified-nodal-analysis (MNA) core with implicit, variable-step integration and

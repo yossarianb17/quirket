@@ -32,6 +32,8 @@ class ViewerData:
         self._rf_base = {}
         for name, (n, _f) in self._rf_rows.items():
             self._rf_base.setdefault(n, []).append(name)
+        # extra signals saved with the run (bb:NAME rows, own time base)
+        self._series = {"bb:" + n: w for n, w in getattr(result, "series", {}).items()}
         if pcb is not None:
             sim = set(self._analog) | self._digital | {"GND"} | set(self._rf_base)
             for bn in set(pcb.nets.values()):
@@ -74,6 +76,9 @@ class ViewerData:
                        "z0": list(rf.z0), "f0": float(rf.f[0]), "f1": float(rf.f[-1]),
                        "states": int(rf.s.shape[0]), "base": self._rf_base,
                        "prange": [_r(hi - 60.0, 3), _r(hi, 3)]}
+        for name, (w, unit) in self._series.items():
+            nets.append({"name": name, "kind": "series", "pins": [], "board": False,
+                         "unit": unit, "vmin": _r(w.y.min(), 4), "vmax": _r(w.y.max(), 4)})
         return {"rf": rf_info, "title": self.title, "t0": float(t[0]), "t1": float(t[-1]), "nets": nets,
                 "currents": currents, "has_pcb": self.pcb is not None,
                 "board_to_sim": self.board_to_sim, "meta": self.res.meta,
@@ -89,6 +94,9 @@ class ViewerData:
         if net in self._rf_rows:
             n, f = self._rf_rows[net]
             w = self.res.rf.dbm(n, f=f)
+            return self._analog_window(w.t, w.y, t0, t1, px, net)
+        if net in self._series:
+            w = self._series[net][0]
             return self._analog_window(w.t, w.y, t0, t1, px, net)
         if net in self._digital and net not in self._analog:
             ev = self.res.d(net).events
@@ -135,6 +143,8 @@ class ViewerData:
                 w = res.rf.dbm(n, f=f)
                 out[name] = _r(np.interp(t, w.t, w.y), 4)
                 rf_out[n] = max(rf_out.get(n, -np.inf), out[name])
+        for name, (w, _unit) in self._series.items():
+            out[name] = _r(np.interp(t, w.t, w.y), 4)
         return {"t": t, "v": out, "rf": rf_out}
 
     def snap(self, t: float) -> dict:
