@@ -35,6 +35,18 @@
 - **Who decided:** Claude, confirmed: no. Refines Sam's option B decision; does not replace it.
 - **Supersedes:** none
 
+## 2026-12-01: Newton converges only when no element is still limiting
+
+- **What:** Elements that limit their controlling voltage (Diode via pnjlim) report
+  `limited`; `Engine._newton` accepts a solution only when the change in x is within tolerance
+  and no element is limited.
+- **Why:** A forward-biased diode settled at the open-circuit voltage at DC: x did not change
+  between two limited iterates. Found by the M6 AC check against ngspice.
+- **Evidence:** [[Run 20261201-m6a-checks]] A4; [[Newton must not converge while a junction is
+  limited]]; full test suite unchanged otherwise.
+- **Who decided:** Claude, confirmed: no
+- **Supersedes:** none (adds to the Newton description above)
+
 ## History
 | date | decision | replaced because | who |
 |---|---|---|---|

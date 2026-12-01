@@ -26,6 +26,28 @@ quirket import my_board.kicad_pro            # how each part maps to a model
 quirket check my_board                       # schematic against .kicad_pcb
 ```
 
+### RF and microwave (M6 stage A: frequency domain)
+
+```python
+import numpy as np
+from quirket import Circuit
+from quirket.blocks import Resistor
+from quirket.rf import MicrostripLine, SParams, touchstone
+
+c = Circuit("rf")
+c.add(SParams("LNA1", "amp.s2p", port1="RF_IN", port2="M"))
+c.add(MicrostripLine("TL1", p1="M", n1="GND", p2="RF_OUT", n2="GND", length=0.02,
+                     w=1.1e-3, h=0.5e-3, er=4.3, tan_d=0.02))
+net = c.sparams(np.linspace(0.1e9, 6e9, 301), ["RF_IN", "RF_OUT"])   # S at the DC bias
+touchstone.write(net, "chain.s2p")
+```
+
+`Circuit.ac` gives small-signal node voltages; `quirket.rf.Network` does S/Z/Y/ABCD, cascade
+and renormalisation; `quirket.rf.lines` has ideal, RLGC and microstrip lines. S-parameter and
+lossy-line blocks are frequency-domain only for now (transient is stage B). Checks against
+scikit-rf, ngspice `.ac` and textbook results: `python validation/m6_checks.py`
+(`pip install -e ".[rf]"`).
+
 ## Direction
 
 - Our own modified-nodal-analysis (MNA) core with implicit, variable-step integration and

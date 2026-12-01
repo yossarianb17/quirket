@@ -5,6 +5,7 @@ from `_templates/Lesson.md`, titled with the lesson as one sentence.
 
 ## Numerics
 - [[Floating common mode stalls the step control]]
+- [[Newton must not converge while a junction is limited]]
 
 ## Modeling
 none yet

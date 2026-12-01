@@ -54,3 +54,19 @@ def run(netlist: str) -> dict[str, Waveform]:
             continue
         out[name.lower()] = Waveform(t, np.real(np.asarray(vec._data)), name)
     return out
+
+
+def run_ac(netlist: str) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+    """Run ``netlist`` (must contain an .ac line); return frequencies and complex vectors."""
+    ng = _instance()
+    ng.destroy()
+    ng.load_circuit(netlist)
+    ng.run()
+    plot = ng.plot(None, ng.last_plot)
+    f = np.real(np.asarray(plot["frequency"]._data))
+    out = {}
+    for name, vec in plot.items():
+        if name == "frequency":
+            continue
+        out[name.lower()] = np.asarray(vec._data, dtype=complex)
+    return f, out

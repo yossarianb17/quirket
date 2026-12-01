@@ -79,6 +79,7 @@ class Element:
     time_varying = False
     has_rhs = False
     has_history = False
+    ac_only = False  # frequency-domain element: AC / S-parameter analysis only, no transient
     lte_branches: tuple = ()
 
     def __init__(self, name: str, nodes: list[str]):
@@ -108,6 +109,14 @@ class Element:
 
     def stamp_nl(self, x, G: Acc, f: np.ndarray, x_old=None):
         pass
+
+    def stamp_ac(self, w: float, Y: Acc):
+        """Frequency-dependent small-signal stamps at angular frequency ``w`` (AC analysis).
+
+        Static ``G`` and ``j w C`` are added by the engine; this adds what neither holds. The
+        default is the time-varying stamp at t = 0 (driver stages at their initial state).
+        """
+        self.stamp_tv(0.0, Y)
 
     def breakpoints(self):
         return []
@@ -275,8 +284,10 @@ class Diode(Element):
 
     def stamp_nl(self, x, G, f, x_old=None):
         a, k = self.ix
-        vd = _v(x, a) - _v(x, k)
-        vd = pnjlim(vd, self.vd, self.nvt, self.vcrit)
+        v_raw = _v(x, a) - _v(x, k)
+        vd = pnjlim(v_raw, self.vd, self.nvt, self.vcrit)
+        # Newton has not converged while the junction voltage is being limited (SPICE "noncon").
+        self.limited = abs(vd - v_raw) > 1e-9 + 1e-6 * abs(v_raw)
         self.vd = vd
         e = math.exp(min(vd / self.nvt, 200.0))
         i = self.i_s * (e - 1.0)
@@ -475,6 +486,107 @@ class TLine(Element):
     def max_step(self):
         return self.td
 
+    def _ac_line(self, w):
+        """(characteristic impedance, exp(-gamma l)) at angular frequency ``w``."""
+        return self.z0, np.exp(-1j * w * self.td)
+
+    def stamp_ac(self, w, Y):
+        # Rows k1, k2 already hold v1 and v2 (static stamp). Characteristic equations:
+        #   v1 - Zc i1 = D (v2 + Zc i2),  v2 - Zc i2 = D (v1 + Zc i1),  D = exp(-gamma l).
+        # Finite at every frequency, unlike the Z or Y matrix of a lossless line.
+        zc, d = self._ac_line(w)
+        p1, n1, p2, n2 = self.ix
+        k1, k2 = self.br
+        Y.add(k1, k1, -zc)
+        Y.add(k1, p2, -d)
+        Y.add(k1, n2, d)
+        Y.add(k1, k2, -d * zc)
+        Y.add(k2, k2, -zc)
+        Y.add(k2, p1, -d)
+        Y.add(k2, n1, d)
+        Y.add(k2, k1, -d * zc)
+
     def spice(self, nm):
         n = [nm(v) for v in self.nodes]
         return [f"T{self.name} {n[0]} {n[1]} {n[2]} {n[3]} Z0={self.z0:.15g} TD={self.td:.15g}"]
+
+
+class ACLine(TLine):
+    """Two-port line given by ``zc(f)`` and ``gamma(f)`` per metre (lossy, dispersive).
+
+    Frequency domain only (``ac_only``). At DC it is the series resistance ``r_dc`` (ohm) with no
+    shunt path, so a bias network through the line has the right operating point.
+    """
+
+    ac_only = True
+
+    def __init__(self, name, p1, n1, p2, n2, model, length):
+        super().__init__(name, p1, n1, p2, n2, 50.0, 1e-12)
+        self.model, self.length = model, float(length)
+
+    def stamp_tv(self, t, G):
+        if self.dc:
+            super().stamp_tv(t, G)
+            G.add(self.br[0], self.br[0], -self.model.r_dc() * self.length)
+
+    def _ac_line(self, w):
+        f = np.array([max(w, 1e-3) / (2 * np.pi)])
+        zc = complex(self.model.zc(f)[0])
+        gl = complex(self.model.gamma(f)[0]) * self.length
+        return zc, np.exp(-gl)
+
+    def spice(self, nm):
+        raise NotImplementedError(f"{self.name}: frequency-domain line has no SPICE form yet")
+
+
+class SParamElement(Element):
+    """N-port from a Network's S-parameters (frequency domain only).
+
+    Port k is (``nodes[2k]``, ``nodes[2k+1]``) with a branch current flowing into the + node.
+    Branch row k is ``(F - S F) v - (F Zr + S F Zr) i = 0``, F = diag(1 / (2 sqrt(z0))): the wave
+    relation b = S a written so it never needs Z or Y (an ideal thru or short is fine).
+    At DC (operating point) S is the real part at the lowest frequency in the data.
+    """
+
+    ac_only = True
+    time_varying = True
+    has_history = True
+
+    def __init__(self, name, nodes, network):
+        super().__init__(name, nodes)
+        self.net = network
+        self.n_branch = network.n_ports
+        self.dc = False
+
+    def _stamp_s(self, s, Y):
+        n = self.n_branch
+        z0 = self.net.z0
+        fdiag = 1.0 / (2.0 * np.sqrt(z0))
+        a_v = np.diag(fdiag) - s * fdiag[None, :]
+        a_i = -(np.diag(fdiag * z0) + s * (fdiag * z0)[None, :])
+        for r in range(n):
+            row = self.br[r]
+            for m in range(n):
+                p, q = self.ix[2 * m], self.ix[2 * m + 1]
+                Y.add(row, p, a_v[r, m])
+                Y.add(row, q, -a_v[r, m])
+                Y.add(row, self.br[m], a_i[r, m])
+
+    def stamp_static(self, G, C):
+        for k in range(self.n_branch):
+            G.add(self.ix[2 * k], self.br[k], 1.0)
+            G.add(self.ix[2 * k + 1], self.br[k], -1.0)
+
+    def stamp_tv(self, t, G):
+        if self.dc:
+            self._stamp_s(self.net.s[0].real, G)
+
+    def stamp_ac(self, w, Y):
+        s = self.net.interp([w / (2 * np.pi)]).s[0]
+        self._stamp_s(s, Y)
+
+    def init_history(self, x):
+        pass
+
+    def spice(self, nm):
+        raise NotImplementedError(f"{self.name}: S-parameter block has no SPICE form yet")
