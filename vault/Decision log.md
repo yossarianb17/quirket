@@ -11,3 +11,13 @@ One row per decision, appended, never rewritten. Detail lives in the milestone's
 | 2026-12-01 | M0-setup | process | Milestones M0-setup and M1-RS422-channel created | Scope doc roadmap | Claude, confirmed: no |
 | 2026-12-01 | M0-setup | pin API | Pin API sketch v0.1 drafted for review (not adopted) | [[Pin API sketch]] | Claude, confirmed: no |
 | 2026-12-01 | M0-setup | pin API | Pin API sketch v0.1 adopted as the phase 1 baseline, with the recommended defaults for the six review questions; M0 gate passed | [[Pin API]] | Sam ("Signed off") |
+| 2026-12-01 | M1-RS422-channel | test cases | Gate cases: 10 m and 100 m at 115.2 kbit/s and 1 Mbit/s | [[Test cases]] | Sam ("Go") |
+| 2026-12-01 | M1-RS422-channel | test cases | Eye sweep adds 300 m, 1000 m and 10 Mbit/s; data is PRBS-7 | [[Test cases]] | Claude, confirmed: no |
+| 2026-12-01 | M1-RS422-channel | test cases | Cable is a generic 24 AWG 120 ohm PE pair, vf 0.66 | [[Test cases]] | Claude, confirmed: no |
+| 2026-12-01 | M1-RS422-channel | parts | AM26C31 push-pull model fitted to VOL and VOD, edge calibrated to 5 ns | [[Parts - driver and receiver]] | Claude, confirmed: no |
+| 2026-12-01 | M1-RS422-channel | parts | AM26C32 model: 17 k to mid bias, 5 pF assumed, +/-30 mV hysteresis, fail-safe high | [[Parts - driver and receiver]] | Claude, confirmed: no |
+| 2026-12-01 | M1-RS422-channel | bridges | Lossy cable = lossless sections + skin ladders; dielectric loss off | [[Bridges - cable]] | Claude, confirmed: no |
+| 2026-12-01 | M1-RS422-channel | validation | Gate measured as tube error (1 % p-p, +/-50 ps) and crossing times (50 ps); ngspice max step 1 ns | [[Validation - gate method]] | Claude, confirmed: no |
+| 2026-12-01 | M1-RS422-channel | process | CI: ruff (pinned 0.16.9), pytest with ngspice, vault size check | [[Process - CI]] | Claude, confirmed: no |
+| 2026-12-01 | all | numerics | Lesson: floating common mode stalls step control; give every node a DC path | [[Floating common mode stalls the step control]] | Claude, confirmed: no |
+| 2026-12-01 | all | tooling | Lesson: ngspice T line needs max step <= 1 ns for 50 ps work | [[ngspice T line needs a small max step]] | Claude, confirmed: no |

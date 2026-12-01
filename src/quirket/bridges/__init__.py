@@ -1,1 +1,5 @@
-"""Domain bridges: analog/digital converters, transmission lines (phase 1 onward)."""
+"""Domain bridges: cables and transmission lines (RF ports arrive in phase 3)."""
+
+from quirket.bridges.cable import TwistedPair
+
+__all__ = ["TwistedPair"]

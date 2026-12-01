@@ -3,12 +3,11 @@
 Source of truth for the API: vault/Milestones/M0-setup/Baselines/Pin API sketch.md
 """
 
-from quirket.digital import UartRx, UartTx
-from quirket.parts.ti import AM26C31, AM26C32
-
 from quirket import Circuit
 from quirket.blocks import Resistor, VSource
 from quirket.bridges import TwistedPair
+from quirket.digital import UartRx, UartTx
+from quirket.parts.ti import AM26C31, AM26C32
 
 
 def make_channel(length_m=10.0, baud=115_200, terminated=True):

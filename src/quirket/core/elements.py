@@ -1,0 +1,452 @@
+"""Primitive circuit elements and their MNA stamps.
+
+Every block's ``build()`` turns into these primitives. The unknown vector holds the node voltages
+followed by branch currents (voltage sources, inductors, transmission-line ports).
+
+The circuit equation solved at each time point is::
+
+    C x' + G x + f(x) = b(t)
+
+``G``/``C`` are the static linear stamps, ``f`` the nonlinear currents (diodes), and ``b`` the
+sources. Time-varying conductances (driver output stages) are restamped every step.
+Every element also writes itself as SPICE so the same netlist runs in ngspice.
+"""
+
+from __future__ import annotations
+
+import bisect
+import math
+
+import numpy as np
+
+GROUND = {"0", "GND", "gnd"}
+VT = 0.025852  # thermal voltage at 300 K
+
+
+class Acc:
+    """COO accumulator that drops ground (-1) rows/cols."""
+
+    __slots__ = ("c", "r", "v")
+
+    def __init__(self):
+        self.r, self.c, self.v = [], [], []
+
+    def add(self, i, j, val):
+        if i >= 0 and j >= 0 and val != 0.0:
+            self.r.append(i)
+            self.c.append(j)
+            self.v.append(val)
+
+    def conductance(self, a, b, g):
+        self.add(a, a, g)
+        self.add(b, b, g)
+        self.add(a, b, -g)
+        self.add(b, a, -g)
+
+
+class PWL:
+    """Piecewise-linear function of time; ``corners()`` are breakpoints."""
+
+    def __init__(self, points):
+        pts = sorted((float(t), float(v)) for t, v in points)
+        self.t = [p[0] for p in pts]
+        self.v = [p[1] for p in pts]
+
+    def __call__(self, t):
+        if not self.t:
+            return 0.0
+        if t <= self.t[0]:
+            return self.v[0]
+        if t >= self.t[-1]:
+            return self.v[-1]
+        k = bisect.bisect_right(self.t, t)
+        t0, t1, v0, v1 = self.t[k - 1], self.t[k], self.v[k - 1], self.v[k]
+        return v0 + (v1 - v0) * (t - t0) / (t1 - t0) if t1 > t0 else v1
+
+    def corners(self):
+        return list(self.t)
+
+    def spice(self):
+        pts = list(zip(self.t, self.v))
+        if not pts or pts[0][0] > 0:
+            pts.insert(0, (0.0, self.v[0] if self.v else 0.0))
+        return "PWL(" + " ".join(f"{t:.15g} {v:.15g}" for t, v in pts) + ")"
+
+
+class Element:
+    n_branch = 0
+    nonlinear = False
+    time_varying = False
+    has_rhs = False
+    has_history = False
+    lte_branches: tuple = ()
+
+    def __init__(self, name: str, nodes: list[str]):
+        self.name = name
+        self.nodes = list(nodes)
+        self.ix: list[int] = []
+        self.br: list[int] = []
+
+    def bind(self, index: dict[str, int], first_branch: int):
+        self.ix = [-1 if n in GROUND else index[n] for n in self.nodes]
+        self.br = list(range(first_branch, first_branch + self.n_branch))
+
+    def stamp_static(self, G: Acc, C: Acc):
+        pass
+
+    def stamp_dc(self, G: Acc):
+        """Extra stamps used only for the DC operating point (default none)."""
+
+    def stamp_tv(self, t: float, G: Acc):
+        pass
+
+    def rhs(self, t: float, b: np.ndarray):
+        pass
+
+    def rhs_dc(self, b: np.ndarray):
+        self.rhs(0.0, b)
+
+    def stamp_nl(self, x, G: Acc, f: np.ndarray, x_old=None):
+        pass
+
+    def breakpoints(self):
+        return []
+
+    def next_breakpoint(self, t: float) -> float:
+        return math.inf
+
+    def max_step(self) -> float:
+        return math.inf
+
+    def accept(self, t: float, x: np.ndarray):
+        pass
+
+    def init_history(self, x: np.ndarray):
+        pass
+
+    def spice(self, nm) -> list[str]:
+        raise NotImplementedError(f"{type(self).__name__} has no SPICE form")
+
+    def spice_models(self) -> list[str]:
+        return []
+
+
+def _v(x, i):
+    return x[i] if i >= 0 else 0.0
+
+
+class Resistor(Element):
+    def __init__(self, name, a, b, r):
+        super().__init__(name, [a, b])
+        if r <= 0:
+            raise ValueError(f"{name}: resistance must be > 0")
+        self.r = float(r)
+
+    def stamp_static(self, G, C):
+        G.conductance(self.ix[0], self.ix[1], 1.0 / self.r)
+
+    def spice(self, nm):
+        return [f"R{self.name} {nm(self.nodes[0])} {nm(self.nodes[1])} {self.r:.15g}"]
+
+
+class Capacitor(Element):
+    def __init__(self, name, a, b, c):
+        super().__init__(name, [a, b])
+        self.c = float(c)
+
+    def stamp_static(self, G, C):
+        C.conductance(self.ix[0], self.ix[1], self.c)
+
+    def spice(self, nm):
+        return [f"C{self.name} {nm(self.nodes[0])} {nm(self.nodes[1])} {self.c:.15g}"]
+
+
+class Inductor(Element):
+    n_branch = 1
+
+    def __init__(self, name, a, b, ind):
+        super().__init__(name, [a, b])
+        self.l = float(ind)
+
+    def bind(self, index, first_branch):
+        super().bind(index, first_branch)
+        self.lte_branches = (self.br[0],)
+
+    def stamp_static(self, G, C):
+        a, b, k = self.ix[0], self.ix[1], self.br[0]
+        G.add(a, k, 1.0)
+        G.add(b, k, -1.0)
+        G.add(k, a, 1.0)
+        G.add(k, b, -1.0)
+        C.add(k, k, -self.l)
+
+    def spice(self, nm):
+        return [f"L{self.name} {nm(self.nodes[0])} {nm(self.nodes[1])} {self.l:.15g}"]
+
+
+class VSource(Element):
+    """Voltage source p-n; value is a float, a PWL, or a callable of t."""
+
+    n_branch = 1
+    has_rhs = True
+
+    def __init__(self, name, p, n, value):
+        super().__init__(name, [p, n])
+        self.value = value
+
+    def v(self, t):
+        val = self.value
+        return val(t) if callable(val) else float(val)
+
+    def stamp_static(self, G, C):
+        a, b, k = self.ix[0], self.ix[1], self.br[0]
+        G.add(a, k, 1.0)
+        G.add(b, k, -1.0)
+        G.add(k, a, 1.0)
+        G.add(k, b, -1.0)
+
+    def rhs(self, t, b):
+        b[self.br[0]] += self.v(t)
+
+    def breakpoints(self):
+        return self.value.corners() if isinstance(self.value, PWL) else []
+
+    def spice(self, nm):
+        val = self.value
+        src = val.spice() if isinstance(val, PWL) else f"DC {float(val):.15g}"
+        return [f"V{self.name} {nm(self.nodes[0])} {nm(self.nodes[1])} {src}"]
+
+
+class ISource(Element):
+    """Current ``value`` flows from p through the source to n (out of node p)."""
+
+    has_rhs = True
+
+    def __init__(self, name, p, n, value):
+        super().__init__(name, [p, n])
+        self.value = value
+
+    def i(self, t):
+        val = self.value
+        return val(t) if callable(val) else float(val)
+
+    def rhs(self, t, b):
+        i = self.i(t)
+        if self.ix[0] >= 0:
+            b[self.ix[0]] -= i
+        if self.ix[1] >= 0:
+            b[self.ix[1]] += i
+
+    def breakpoints(self):
+        return self.value.corners() if isinstance(self.value, PWL) else []
+
+    def spice(self, nm):
+        val = self.value
+        src = val.spice() if isinstance(val, PWL) else f"DC {float(val):.15g}"
+        return [f"I{self.name} {nm(self.nodes[0])} {nm(self.nodes[1])} {src}"]
+
+
+def pnjlim(vnew, vold, vt, vcrit):
+    """SPICE junction voltage limiting."""
+    if vnew > vcrit and abs(vnew - vold) > 2 * vt:
+        if vold > 0:
+            arg = 1 + (vnew - vold) / vt
+            vnew = vold + vt * math.log(arg) if arg > 0 else vcrit
+        else:
+            vnew = vt * math.log(vnew / vt)
+    return vnew
+
+
+class Diode(Element):
+    """Shockley diode with constant junction capacitance (SPICE level 1, rs = 0)."""
+
+    nonlinear = True
+
+    def __init__(self, name, a, k, i_s=1e-14, n=1.0, cj=0.0):
+        super().__init__(name, [a, k])
+        self.i_s, self.n, self.cj = float(i_s), float(n), float(cj)
+        self.nvt = self.n * VT
+        self.vcrit = self.nvt * math.log(self.nvt / (math.sqrt(2) * self.i_s))
+        self.vd = 0.0
+
+    def stamp_static(self, G, C):
+        if self.cj:
+            C.conductance(self.ix[0], self.ix[1], self.cj)
+
+    def stamp_nl(self, x, G, f, x_old=None):
+        a, k = self.ix
+        vd = _v(x, a) - _v(x, k)
+        vd = pnjlim(vd, self.vd, self.nvt, self.vcrit)
+        self.vd = vd
+        e = math.exp(min(vd / self.nvt, 200.0))
+        i = self.i_s * (e - 1.0)
+        g = self.i_s * e / self.nvt + 1e-12
+        i += 1e-12 * vd
+        # linearised current about vd: i(v) ~ i + g (v - vd) -> Norton equivalent
+        ieq = i - g * vd
+        G.conductance(a, k, g)
+        if a >= 0:
+            f[a] += ieq
+        if k >= 0:
+            f[k] -= ieq
+
+    def _model(self):
+        return "D_" + "".join(ch if ch.isalnum() else "_" for ch in self.name)
+
+    def spice(self, nm):
+        return [f"D{self.name} {nm(self.nodes[0])} {nm(self.nodes[1])} {self._model()}"]
+
+    def spice_models(self):
+        return [f".model {self._model()} D(IS={self.i_s:.6g} N={self.n:.6g} CJO={self.cj:.6g})"]
+
+
+class SwitchedStage(Element):
+    """CMOS push-pull output stage: out to hi through r_up/s(t), out to lo through r_dn/(1-s(t)).
+
+    ``s(t)`` is a piecewise-linear control (0 = low, 1 = high) built at run time from the digital
+    input. Supply current really flows through the ``hi``/``lo`` pins. In SPICE it is two B
+    sources controlled by a PWL voltage on an auxiliary node.
+    """
+
+    time_varying = True
+
+    def __init__(self, name, hi, out, lo, r_up, r_dn, t_ramp, s0=0.0):
+        super().__init__(name, [hi, out, lo])
+        self.g_up, self.g_dn = 1.0 / r_up, 1.0 / r_dn
+        self.t_ramp = float(t_ramp)
+        self.s = PWL([(0.0, s0)])
+        self.started = False
+
+    def command(self, level: float, t_start: float):
+        """Ramp s(t) to ``level`` starting at ``t_start``; mid-ramp commands start from now."""
+        level = float(level)
+        if not self.started:
+            self.s = PWL([(0.0, level)])
+            return
+        s_now = self.s(t_start)
+        k = bisect.bisect_right(self.s.t, t_start)
+        del self.s.t[k:]
+        del self.s.v[k:]
+        if self.s.t[-1] < t_start:
+            self.s.t.append(t_start)
+            self.s.v.append(s_now)
+        dur = self.t_ramp * abs(level - s_now)
+        if dur > 0:
+            self.s.t.append(t_start + dur)
+            self.s.v.append(level)
+
+    def stamp_tv(self, t, G):
+        s = self.s(t)
+        hi, out, lo = self.ix
+        G.conductance(hi, out, self.g_up * s)
+        G.conductance(out, lo, self.g_dn * (1.0 - s))
+
+    def next_breakpoint(self, t):
+        k = bisect.bisect_right(self.s.t, t * (1 + 1e-12) + 1e-21)
+        return self.s.t[k] if k < len(self.s.t) else math.inf
+
+    def spice(self, nm):
+        hi, out, lo = (nm(n) for n in self.nodes)
+        ctl = "s_" + "".join(ch if ch.isalnum() else "_" for ch in self.name)
+        return [
+            f"V{self.name}_s {ctl} 0 {self.s.spice()}",
+            f"B{self.name}_up {hi} {out} I=V({hi},{out})*V({ctl})*{self.g_up:.15g}",
+            f"B{self.name}_dn {out} {lo} I=V({out},{lo})*(1-V({ctl}))*{self.g_dn:.15g}",
+        ]
+
+
+class TLine(Element):
+    """Lossless two-port transmission line, method of characteristics (Branin).
+
+    Port 1 is (p1, n1), port 2 is (p2, n2). Branch currents flow into the line at p1 and p2.
+    The step is limited to the delay, so the history term is always known.
+    """
+
+    n_branch = 2
+    has_rhs = True
+    has_history = True
+
+    def __init__(self, name, p1, n1, p2, n2, z0, td):
+        super().__init__(name, [p1, n1, p2, n2])
+        self.z0, self.td = float(z0), float(td)
+        self.h_t: list[float] = []
+        self.h_e1: list[float] = []  # v2 + z0 i2, seen at port 1 after td
+        self.h_e2: list[float] = []  # v1 + z0 i1, seen at port 2 after td
+        self.dc = False
+
+    def stamp_static(self, G, C):
+        p1, n1, p2, n2 = self.ix
+        k1, k2 = self.br
+        for node, sign, k in ((p1, 1, k1), (n1, -1, k1), (p2, 1, k2), (n2, -1, k2)):
+            G.add(node, k, sign)
+            G.add(k, node, sign)
+        # transient rows: v_port - z0 i = E(t); DC rows are replaced in stamp_dc
+        self._static_z = True
+
+    def stamp_tv(self, t, G):
+        k1, k2 = self.br
+        if self.dc:
+            # DC: v1 - v2 = 0 and i1 + i2 = 0 (row k1: v1 - v2; row k2: i1 + i2)
+            _p1, _n1, p2, n2 = self.ix
+            G.add(k1, p2, -1.0)
+            G.add(k1, n2, 1.0)
+            # row k2 currently holds v2; cancel it and write i1 + i2
+            G.add(k2, p2, -1.0)
+            G.add(k2, n2, 1.0)
+            G.add(k2, k1, 1.0)
+            G.add(k2, k2, 1.0)
+        else:
+            G.add(k1, k1, -self.z0)
+            G.add(k2, k2, -self.z0)
+
+    time_varying = True
+
+    def _interp(self, arr, t):
+        ts = self.h_t
+        if t <= ts[0]:
+            return arr[0]
+        k = bisect.bisect_right(ts, t)
+        if k >= len(ts):
+            return arr[-1]
+        t0, t1 = ts[k - 1], ts[k]
+        return arr[k - 1] + (arr[k] - arr[k - 1]) * (t - t0) / (t1 - t0)
+
+    def rhs(self, t, b):
+        if self.dc:
+            return
+        k1, k2 = self.br
+        b[k1] += self._interp(self.h_e1, t - self.td)
+        b[k2] += self._interp(self.h_e2, t - self.td)
+
+    def _ports(self, x):
+        p1, n1, p2, n2 = self.ix
+        k1, k2 = self.br
+        v1 = _v(x, p1) - _v(x, n1)
+        v2 = _v(x, p2) - _v(x, n2)
+        return v1, x[k1], v2, x[k2]
+
+    def init_history(self, x):
+        v1, i1, v2, i2 = self._ports(x)
+        self.h_t = [-self.td, 0.0]
+        e1, e2 = v2 + self.z0 * i2, v1 + self.z0 * i1
+        self.h_e1 = [e1, e1]
+        self.h_e2 = [e2, e2]
+
+    def accept(self, t, x):
+        v1, i1, v2, i2 = self._ports(x)
+        if t <= self.h_t[-1]:
+            return
+        self.h_t.append(t)
+        self.h_e1.append(v2 + self.z0 * i2)
+        self.h_e2.append(v1 + self.z0 * i1)
+        if len(self.h_t) > 4096:
+            cut = bisect.bisect_left(self.h_t, t - 2 * self.td) - 2
+            if cut > 0:
+                del self.h_t[:cut], self.h_e1[:cut], self.h_e2[:cut]
+
+    def max_step(self):
+        return self.td
+
+    def spice(self, nm):
+        n = [nm(v) for v in self.nodes]
+        return [f"T{self.name} {n[0]} {n[1]} {n[2]} {n[3]} Z0={self.z0:.15g} TD={self.td:.15g}"]

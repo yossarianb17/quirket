@@ -1,0 +1,23 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: ngspice (reference oracle)
+        run: sudo apt-get update && sudo apt-get install -y ngspice libngspice0
+      - name: install
+        run: pip install -e ".[dev,plot,reference]" "ruff==0.16.9"
+      - name: ruff
+        run: ruff check .
+      - name: pytest
+        run: pytest -q
+      - name: vault sizes
+        run: python tools/vault_sizes.py

@@ -1,1 +1,1 @@
-"""Netlist, MNA solver, scheduler and waveform store (phase 1)."""
+"""Core: blocks and pins, MNA engine, digital kernel, waveforms."""

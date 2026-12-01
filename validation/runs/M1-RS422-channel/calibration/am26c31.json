@@ -1,0 +1,8 @@
+{
+  "t_ramp_s": 5.667521249808973e-09,
+  "tr_od_s": 4.9999479952478954e-09,
+  "vod_100ohm_V": 3.099814011052807,
+  "voh_at_20mA_V": 3.973999999796134,
+  "vol_at_20mA_V": 0.19999999999799997,
+  "datasheet": "TI SLLS103P: tr(OD) 5 ns typ; |VOD| 3.1 V typ; VOH 3.4 V typ; VOL 0.2 V typ"
+}
