@@ -51,10 +51,58 @@ def save(result, path, meta: dict | None = None) -> Path:
             "stats": {k: (float(v) if isinstance(v, (int, float)) else str(v))
                       for k, v in result.stats.items()},
             "blocks": blocks, "meta": meta or {}}
+    rf = getattr(result, "rf", None)
+    if rf is not None and rf.fc is not None:
+        info["rf"] = _save_rf(rf, arrays)
     arrays["info"] = np.frombuffer(json.dumps(info).encode(), dtype=np.uint8)
     with open(path, "wb") as f:
         np.savez_compressed(f, **arrays)
     return path
+
+
+def _save_rf(rf, arrays, freqs=None) -> dict:
+    """Envelopes plus one S-parameter snapshot per distinct RF state (what the viewer needs)."""
+    nets = sorted(rf.index, key=rf.index.get)
+    state, first = rf.states()
+    freqs = rf.default_freqs() if freqs is None else np.asarray(freqs, dtype=float)
+    snaps = [rf.snapshot(t, freqs) for t in first]
+    rf.set_state(float(rf.t[-1]))
+    arrays["rf_t"] = np.asarray(rf.t, dtype=float)
+    arrays["rf_x"] = np.asarray(rf.x, dtype=complex)
+    arrays["rf_state"] = state
+    arrays["rf_f"] = freqs
+    arrays["rf_s"] = np.stack([n.s for n in snaps]) if snaps else np.zeros((0, freqs.size, 0, 0))
+    ports = [e.block for e in rf.ports]
+    return {"nets": nets, "fc": rf.fc, "ports": ports, "z0": [e.z0 for e in rf.ports],
+            "sources": [e.block for e in rf.sources]}
+
+
+class SavedRF:
+    """The envelope part of a saved run: ``dbm(net)``, ``phasor(net)``, ``snapshot(t)``."""
+
+    def __init__(self, z, info):
+        self.info = info
+        self.fc, self.ports, self.z0 = info["fc"], info["ports"], info["z0"]
+        self.nets = info["nets"]
+        self.t, self.x = z["rf_t"], z["rf_x"]
+        self.state, self.f, self.s = z["rf_state"], z["rf_f"], z["rf_s"]
+        self._col = {n: i for i, n in enumerate(self.nets)}
+
+    def phasor(self, net):
+        return self.x[:, self._col[net]]
+
+    def dbm(self, net, z=50.0) -> Waveform:
+        p = np.abs(self.phasor(net)) ** 2 / (2.0 * z)
+        return Waveform(self.t, 10.0 * np.log10(np.maximum(p, 1e-30) / 1e-3), f"P({net})")
+
+    def state_at(self, t) -> int:
+        k = int(np.clip(np.searchsorted(self.t, t, "right") - 1, 0, self.t.size - 1))
+        return int(self.state[k])
+
+    def snapshot(self, t):
+        from quirket.rf.network import Network
+
+        return Network(self.f, self.s[self.state_at(t)], self.z0, name=f"@ {t:g} s")
 
 
 class SavedResult:
@@ -76,6 +124,7 @@ class SavedResult:
         self.meta = self.info.get("meta", {})
         self.blocks = self.info.get("blocks", {})
         self.stop = self.info.get("stop")
+        self.rf = SavedRF(z, self.info["rf"]) if "rf" in self.info else None
 
     def nets(self) -> list[str]:
         """Analog node voltages (no source currents), then digital nets."""

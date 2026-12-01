@@ -39,6 +39,12 @@ async function staticData() {
   const col = {};
   P.cols.forEach((n, k) => { col[n] = y.subarray(k * P.n, (k + 1) * P.n); });
   STATIC_DATA = { P, t, col, zero: new Float64Array(P.n) };
+  if (P.rf) {  // envelope power traces (dBm) on their own time base, and S per RF state
+    const R = P.rf, rt = await unpackF64(R.t), ry = await unpackF64(R.y);
+    const rcol = {};
+    R.nets.forEach((n, k) => { rcol[n] = ry.subarray(k * R.n, (k + 1) * R.n); });
+    STATIC_DATA.rf = { t: rt, col: rcol, re: await unpackF64(R.re), im: await unpackF64(R.im) };
+  }
   return STATIC_DATA;
 }
 function bisect(a, x, right) {  // numpy searchsorted, side "left" or "right"
@@ -70,10 +76,40 @@ async function staticApi(path) {
       return { net, kind: "digital", start: String(before.length ? before[before.length - 1][1] : "Z"),
         events: ev.filter((e) => t0 < e[0] && e[0] <= t1).map((e) => [e[0], String(e[1])]) };
     }
+    if (net.startsWith("rf:")) {
+      const y = D.rf && D.rf.col[net];
+      if (!y) return { error: `RF net '${net}' was not recorded` };
+      return windowed(D.rf.t, y, t0, t1, px, net);
+    }
     const key = net.startsWith("i:") ? "#i:" + net.slice(2) : net;
     const y = key === "GND" ? D.zero : D.col[key];
     if (!y) return { error: `net '${net}' was not recorded` };
-    const T = D.t;
+    return windowed(D.t, y, t0, t1, px, net);
+  }
+  if (u.pathname === "/api/snap") return staticSnap(D, parseFloat(q.t));
+  return { error: "not found" };
+}
+function staticSnap(D, t) {
+  const R = D.P.rf;
+  if (!R) return { error: "no RF in this run" };
+  const k = Math.min(Math.max(bisect(D.rf.t, t, true) - 1, 0), D.rf.t.length - 1);
+  const st = R.state[k], [, nf, n] = R.shape, db = [], deg = [];
+  for (let i = 0; i < n; i++) {
+    db.push([]); deg.push([]);
+    for (let j = 0; j < n; j++) {
+      const a = [], b = [];
+      for (let f = 0; f < nf; f++) {
+        const x = ((st * nf + f) * n + i) * n + j, re = D.rf.re[x], im = D.rf.im[x];
+        a.push(20 * Math.log10(Math.max(Math.hypot(re, im), 1e-15)));
+        b.push(Math.atan2(im, re) * 180 / Math.PI);
+      }
+      db[i].push(a); deg[i].push(b);
+    }
+  }
+  return { t, state: st, f: R.f, ports: R.ports, fc: R.fc, db, deg };
+}
+function windowed(T, y, t0, t1, px, net) {
+  {
     const i0 = Math.max(0, bisect(T, t0, true) - 1), i1 = Math.min(T.length, bisect(T, t1, false) + 1);
     const tt = T.subarray(i0, i1), yy = y.subarray(i0, i1);
     if (tt.length <= 3 * px) return { net, kind: "analog", t: Array.from(tt), y: Array.from(yy) };
@@ -91,7 +127,6 @@ async function staticApi(path) {
     });
     return { net, kind: "minmax", t: tc, lo, hi };
   }
-  return { error: "not found" };
 }
 
 // ---------------------------------------------------------------------------------- units
@@ -106,6 +141,7 @@ function fmtT(t) {
 }
 function fmtV(v, unit) {
   if (typeof v !== "number") return String(v);
+  if (unit === "dBm" || unit === "dB") return v.toFixed(2) + " " + unit;
   const a = Math.abs(v);
   if (a !== 0 && a < 1e-3) return (v * 1e6).toFixed(1) + " µ" + unit;
   if (a !== 0 && a < 1) return (v * 1e3).toFixed(1) + " m" + unit;
@@ -124,10 +160,11 @@ function netEntry(name) { return S.info.nets.find((n) => n.name === name); }
 // name stem (the first "_"-separated word without trailing digits: RX1_P -> RX, TXD3 -> TXD).
 function netCategory(n) {
   if (n.kind === "current") return "Supply currents";
+  if (n.kind === "rf") return "RF power";
   return n.board ? "On the board" : "Off the board";
 }
 function netStem(name) {
-  name = name.replace(/^i:/, "");
+  name = name.replace(/^(i|rf):/, "");
   if (/^[+-]?\d|^(GND|VCC|VDD|VSS|VBUS|VIN)/i.test(name)) return "Power and ground";
   const w = name.replace(/^[/~]+/, "").split(/[_.\/]/)[0].replace(/\d+$/, "");
   return w || name;
@@ -154,7 +191,7 @@ function netLi(n, added) {
   li.className = "net" + (added ? " added" : "");
   const k = document.createElement("span");
   k.className = "k";
-  k.textContent = n.kind === "digital" ? "D" : n.kind === "current" ? "I" : "V";
+  k.textContent = n.kind === "digital" ? "D" : n.kind === "current" ? "I" : n.kind === "rf" ? "P" : "V";
   const nm = document.createElement("span");
   nm.textContent = n.name;
   li.append(k, nm);
@@ -240,7 +277,7 @@ async function addRow(net) {
   const e = netEntry(net);
   const kind = net.startsWith("i:") ? "analog" : e ? e.kind : "analog";
   const row = { net, kind, color: PALETTE[S.colorIdx++ % PALETTE.length], data: null,
-    lo: null, hi: null, unit: net.startsWith("i:") ? "A" : "V", full: null,
+    lo: null, hi: null, unit: net.startsWith("i:") ? "A" : kind === "rf" ? "dBm" : "V", full: null,
     h: kind === "digital" ? DIG_H : ROW_H };
   S.rows.push(row);
   S.sel = S.rows.length - 1;
@@ -516,6 +553,7 @@ function setupWaveEvents() {
       S[drag.mode] = t;
       drawWaves();
       if (drag.mode === "cursorA" && S.vcolor) loadValues();
+      if (drag.mode === "cursorA") drawSnap();
     } else if (drag.mode === "rowh") {
       const r = S.rows[drag.row];
       r.h = Math.max(r.kind === "digital" ? 18 : 28, Math.min(600, drag.h0 + dy));
@@ -559,7 +597,7 @@ function clickWaves(x, y, shift) {
   }
   if (idx >= 0) S.sel = idx;
   const t = xt(x, w);
-  if (shift) S.cursorB = t; else { S.cursorA = t; if (S.vcolor) loadValues(); }
+  if (shift) S.cursorB = t; else { S.cursorA = t; if (S.vcolor) loadValues(); drawSnap(); }
   drawWaves(); drawBoard();
 }
 
@@ -641,19 +679,24 @@ function setupOverviewEvents() {
 
 // ------------------------------------------------------------------------- pane splitters
 function setupSplitters() {
-  const side = $("side"), board = $("board");
-  const sw = store.get("sideW", null), bw = store.get("boardW", null);
+  const side = $("side"), board = $("board"), rfp = $("rfsnap");
+  const sw = store.get("sideW", null), bw = store.get("boardW", null), rw = store.get("rfW", null);
   if (sw) side.style.width = sw + "px";
   if (bw && !board.hidden) board.style.flex = `0 0 ${bw}px`;
+  if (rw && !rfp.hidden) rfp.style.flex = `0 0 ${rw}px`;
   $("split-board").classList.toggle("off", board.hidden);
+  $("split-rf").classList.toggle("off", rfp.hidden);
+  const pane = { "split-side": side, "split-board": board, "split-rf": rfp };
+  const key = { "split-side": "sideW", "split-board": "boardW", "split-rf": "rfW" };
   for (const [id, apply] of [
     ["split-side", (x0, w0, dx) => { const v = Math.max(140, Math.min(innerWidth * 0.5, w0 + dx)); side.style.width = v + "px"; return v; }],
     ["split-board", (x0, w0, dx) => { const v = Math.max(220, Math.min(innerWidth * 0.75, w0 - dx)); board.style.flex = `0 0 ${v}px`; return v; }],
+    ["split-rf", (x0, w0, dx) => { const v = Math.max(260, Math.min(innerWidth * 0.75, w0 - dx)); rfp.style.flex = `0 0 ${v}px`; return v; }],
   ]) {
     const el = $(id);
     let drag = null;
     el.addEventListener("pointerdown", (e) => {
-      drag = { x: e.clientX, w0: (id === "split-side" ? side : board).getBoundingClientRect().width };
+      drag = { x: e.clientX, w0: pane[id].getBoundingClientRect().width };
       el.setPointerCapture(e.pointerId); el.classList.add("drag"); document.body.classList.add("dragging");
       e.preventDefault();
     });
@@ -664,7 +707,7 @@ function setupSplitters() {
     });
     const end = () => {
       if (!drag) return;
-      if (drag.v) store.set(id === "split-side" ? "sideW" : "boardW", Math.round(drag.v));
+      if (drag.v) store.set(key[id], Math.round(drag.v));
       drag = null; el.classList.remove("drag"); document.body.classList.remove("dragging");
       refetch(); if (S.board) fitBoard();
     };
@@ -678,7 +721,7 @@ function relayout() {
   relayoutQueued = true;
   requestAnimationFrame(() => {
     relayoutQueued = false;
-    drawWaves(); drawBoard(); if (AN.on) drawAnalysis();
+    drawWaves(); drawBoard(); if (AN.on) drawAnalysis(); drawSnap();
   });
 }
 
@@ -1453,7 +1496,7 @@ function togglePlay() {
   const tick = async (now) => {
     const f = ((now - t0) % dur) / dur;
     S.cursorA = S.t0 + f * span;
-    drawWaves();
+    drawWaves(); drawSnap();
     if (!busy && S.board) { busy = true; await loadValues(); busy = false; }
     if (playing) playing = requestAnimationFrame(tick);
   };
@@ -1475,15 +1518,104 @@ async function openData(keep = []) {
   if (S.info.has_pcb) await initBoard();
   else { S.board = null; $("board").hidden = true; }
   $("split-board").classList.toggle("off", $("board").hidden);
+  $("rfsnap").hidden = !S.info.rf;
+  $("split-rf").classList.toggle("off", !S.info.rf);
+  if (S.info.rf) setupSnapControls();
+  const view = (S.info.meta && S.info.meta.view) || {};
+  if (!keep.length && view.nets) keep = view.nets.map((net) => ({ net }));
+  if (!keep.length && S.info.rf) keep = S.info.nets.filter((n) => n.kind === "rf" && n.pins.some((p) => S.info.rf.ports.includes(p.split(".")[0]))).map((n) => ({ net: n.name }));
+  if (typeof view.a === "number") S.cursorA = view.a;
   for (const k of keep) {
     if (!netEntry(k.net) && !(k.net.startsWith("i:") && S.info.currents.includes(k.net.slice(2)))) continue;
     await addRow(k.net);
     const r = S.rows.find((q) => q.net === k.net);
-    if (r) { r.color = k.color; r.h = k.h; }
+    if (r && k.color) { r.color = k.color; r.h = k.h; }
   }
   if (S.vcolor) await loadValues();
   showEmpty();
   relayout();
+  drawSnap();
+}
+
+// ------------------------------------------------------------------------ RF snapshot pane
+// S-parameters of the RF network in the state it is in at cursor A (one snapshot per state,
+// computed when the run was saved). Ports are the run's RF sources and loads.
+const SNAP = { data: null, t: null, busy: false, again: false, show: new Set() };
+function setupSnapControls() {
+  const box = $("snapsel"); box.textContent = "";
+  const P = S.info.rf.ports, n = P.length;
+  const prev = SNAP.show.size ? SNAP.show : null;
+  SNAP.show = new Set();
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+    const id = `S${i + 1}${j + 1}`;
+    const on = prev ? prev.has(id) : j === 0;  // default: everything seen from port 1
+    if (on) SNAP.show.add(id);
+    const lab = document.createElement("label"); lab.className = "tog";
+    lab.title = i === j ? `match at ${P[i]}` : `${P[j]} to ${P[i]}`;
+    const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = on;
+    cb.onchange = () => { if (cb.checked) SNAP.show.add(id); else SNAP.show.delete(id); drawSnapNow(); };
+    lab.append(cb, ` ${id}`);
+    box.append(lab);
+  }
+  $("snapdeg").onchange = () => drawSnapNow();
+}
+async function drawSnap() {
+  if (!S.info || !S.info.rf || $("rfsnap").hidden) return;
+  if (SNAP.busy) { SNAP.again = true; return; }
+  SNAP.busy = true;
+  try {
+    const t = S.cursorA !== null ? S.cursorA : S.full[0];
+    if (!SNAP.data || SNAP.t !== t) { SNAP.data = await api(`/api/snap?t=${t}`); SNAP.t = t; }
+    drawSnapNow();
+  } finally {
+    SNAP.busy = false;
+    if (SNAP.again) { SNAP.again = false; drawSnap(); }
+  }
+}
+function drawSnapNow() {
+  const d = SNAP.data, cv = $("snapcanvas");
+  if (!d || d.error) return;
+  const [ctx, w, h] = layoutCanvas(cv, $("snapwrap").clientHeight);
+  ctx.clearRect(0, 0, w, h);
+  const deg = $("snapdeg").checked, src = deg ? d.deg : d.db;
+  const L = 52, R = 12, T = 14, B = 30, pw = w - L - R, ph = h - T - B;
+  const f0 = d.f[0], f1 = d.f[d.f.length - 1];
+  const ids = [...SNAP.show].sort();
+  let lo = Infinity, hi = -Infinity;
+  for (const id of ids) { const ys = src[+id[1] - 1][+id[2] - 1]; for (const y of ys) { if (y < lo) lo = y; if (y > hi) hi = y; } }
+  if (deg) { lo = -180; hi = 180; } else { lo = Math.max(lo, hi - 80); lo = Math.floor(lo / 10) * 10; hi = Math.ceil(hi / 10) * 10 + (hi % 10 === 0 ? 5 : 0); }
+  if (!(hi > lo)) { lo = -1; hi = 1; }
+  const X = (f) => L + (f - f0) / (f1 - f0) * pw, Y = (y) => T + (hi - y) / (hi - lo) * ph;
+  ctx.font = "11px system-ui, sans-serif"; ctx.fillStyle = "#9aa4b2"; ctx.strokeStyle = "#2a3340"; ctx.lineWidth = 1;
+  const fs = niceStep((f1 - f0) / 1e9, 6);
+  for (let g = Math.ceil(f0 / 1e9 / fs) * fs; g <= f1 / 1e9 + 1e-9; g += fs) {
+    const x = X(g * 1e9); ctx.beginPath(); ctx.moveTo(x, T); ctx.lineTo(x, T + ph); ctx.stroke();
+    ctx.textAlign = "center"; ctx.fillText(g.toFixed(fs < 0.1 ? 2 : fs < 1 ? 1 : 0), x, T + ph + 14);
+  }
+  ctx.fillText("GHz", L + pw / 2, T + ph + 27);
+  const ys = niceStep(hi - lo, 6);
+  for (let g = Math.ceil(lo / ys) * ys; g <= hi + 1e-9; g += ys) {
+    const y = Y(g); ctx.beginPath(); ctx.moveTo(L, y); ctx.lineTo(L + pw, y); ctx.stroke();
+    ctx.textAlign = "right"; ctx.fillText(String(Math.round(g * 10) / 10), L - 6, y + 4);
+  }
+  ctx.save(); ctx.translate(12, T + ph / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center";
+  ctx.fillText(deg ? "degrees" : "dB", 0, 0); ctx.restore();
+  const xc = X(d.fc);  // carrier
+  ctx.strokeStyle = "#f2c94c"; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(xc, T); ctx.lineTo(xc, T + ph); ctx.stroke(); ctx.setLineDash([]);
+  ctx.fillStyle = "#f2c94c"; ctx.textAlign = "left"; ctx.fillText(`carrier ${(d.fc / 1e9).toFixed(3)} GHz`, xc + 4, T + 10);
+  ctx.save(); ctx.beginPath(); ctx.rect(L, T, pw, ph); ctx.clip();
+  const leg = [];
+  ids.forEach((id, k) => {
+    const yv = src[+id[1] - 1][+id[2] - 1], col = PALETTE[k % PALETTE.length];
+    ctx.strokeStyle = col; ctx.lineWidth = 1.6; ctx.beginPath();
+    yv.forEach((y, m) => { const x = X(d.f[m]), yy = Y(y); if (m) ctx.lineTo(x, yy); else ctx.moveTo(x, yy); });
+    ctx.stroke();
+    let m = 0; while (m + 1 < d.f.length && d.f[m + 1] <= d.fc) m++;
+    leg.push(`<span style="color:${col}">${id}</span> ${yv[m].toFixed(2)}${deg ? "°" : " dB"}`);
+  });
+  ctx.restore();
+  $("snapinfo").innerHTML = `At ${fmtT(d.t)} (RF state ${d.state + 1} of ${S.info.rf.states}). Ports: `
+    + d.ports.map((p, i) => `${i + 1} ${esc(p)}`).join(", ") + `<br>At the carrier: ${leg.join(" &nbsp; ")}`;
 }
 
 function showEmpty() {
