@@ -56,6 +56,9 @@ Q_RELTOL = 1e-5
 CASES = [(10.0, 115_200), (10.0, 1_000_000), (100.0, 115_200), (100.0, 1_000_000)]
 MODELS = ["lossless", "lossy"]
 N_BYTES = 16
+# ngspice's T line keeps its whole history; with 20 sections and a 1 ns step a 16-byte
+# lossy 100 m run at 115.2 kbit/s ran over 2 h without finishing, so that case compares 4 bytes.
+N_BYTES_LONG_LOSSY = 4
 NETS = ["TXA", "TXB", "RXA", "RXB"]
 
 
@@ -85,12 +88,17 @@ def run_case(length, baud, model, n_bytes=N_BYTES, **kw):
 def compare(out: Path, quick=False):
     from quirket.io import ngspice
 
-    rows = []
+    path = out / "compare.json"
+    rows = json.loads(path.read_text()) if path.exists() else []
+    done = {(r_["model"], r_["length_m"], r_["baud"]) for r_ in rows}
     cases = CASES[:1] if quick else CASES
     models = MODELS[:1] if quick else MODELS
     for model in models:
         for length, baud in cases:
-            c, r, stop, t_q = run_case(length, baud, model)
+            if (model, length, baud) in done:
+                continue  # resume: keep rows already written by this run id
+            nb = N_BYTES_LONG_LOSSY if (model == "lossy" and length >= 100) else N_BYTES
+            c, r, stop, t_q = run_case(length, baud, model, n_bytes=nb)
             net = c.spice(title=f"rs422 {model} {length} m {baud} bit/s", stop=stop,
                           options=NG_OPTIONS, maxstep=ng_maxstep(c), save=NETS)
             tag = f"{model}_{int(length)}m_{int(baud)}"
@@ -98,7 +106,8 @@ def compare(out: Path, quick=False):
             t0 = time.time()
             ref = ngspice.run(net)
             t_ng = time.time() - t0
-            row = {"model": model, "length_m": length, "baud": baud, "t_quirket_s": t_q,
+            row = {"model": model, "length_m": length, "baud": baud, "n_bytes": nb,
+                   "t_quirket_s": t_q,
                    "t_ngspice_s": t_ng, "steps": r.stats["steps"],
                    "late_events": r.stats["late_events"], "nets": {}}
             ok = True
@@ -135,10 +144,10 @@ def compare(out: Path, quick=False):
             row["bit_errors"], row["bits"] = errs, nbits
             row["pass"] = bool(ok)
             rows.append(row)
+            path.write_text(json.dumps(rows, indent=1))
             plot_compare(out / f"compare_{tag}.png", r, ref, baud, tag)
             print(json.dumps({k: row[k] for k in ("model", "length_m", "baud", "pass")}),
                   flush=True)
-    (out / "compare.json").write_text(json.dumps(rows, indent=1))
     return rows
 
 
@@ -329,7 +338,7 @@ def report(out: Path, run_id: str):
         ("- **Question:** Does Quirket match ngspice on the same channel netlist within 1 % and "
         "50 ps, and does the channel show the three expected behaviors?"),
         (f"- **Setup:** `validation/m1_gate.py`, data in `validation/runs/M1-RS422-channel/{run_id}/`."
-        f" {N_BYTES} PRBS-7 bytes, 8N1. Quirket reltol {Q_RELTOL:g}; ngspice `{NG_OPTIONS}`."),
+        f" {N_BYTES} PRBS-7 bytes, 8N1 ({N_BYTES_LONG_LOSSY} for lossy 100 m). Quirket reltol {Q_RELTOL:g}; ngspice `{NG_OPTIONS}`."),
         (f"- **Reference:** {meta['ngspice']} via InSpice, same netlist written by "
         "`Circuit.spice()` (driver as PWL-controlled B-source output stage, receiver as R/C)."),
         ("- **Tolerance (stated before the run):** tube error <= 1 % of ngspice p-p with a +/-50 ps "
@@ -341,7 +350,8 @@ def report(out: Path, run_id: str):
     for r in comp:
         v = max(x["tube_err_rel"] for x in r["nets"].values()) * 100
         e = max(x["max_dt_s"] for x in r["edges"].values()) * 1e12
-        lines.append(f"| {r['model']} | {r['length_m']:g} m | {r['baud']:g} | {v:.3f} | {e:.1f} | "
+        lines.append(f"| {r['model']} | {r['length_m']:g} m | {r['baud']:g} | "
+                     f"{r.get('n_bytes', N_BYTES)} | {v:.3f} | {e:.1f} | "
                      f"{r['bit_errors']}/{r['bits']} | {r['t_quirket_s']:.1f} | "
                      f"{r['t_ngspice_s']:.1f} | {'yes' if r['pass'] else 'NO'} |")
     lines += ["", "Plots: `compare_<cable>_<length>m_<baud>.png`.", ""]

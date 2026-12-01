@@ -12,6 +12,8 @@
 - **Why:** A plain point-by-point error on a 5 ns edge turns a 10 ps shift into a 1 % error;
   the tube separates timing from level. ngspice's T line drifts ~160 ps at a 25 ns step (see
   lesson [[ngspice T line needs a small max step]]).
+- **Run length:** 16 PRBS-7 bytes per case, except lossy 100 m (4 bytes): ngspice's T line
+  keeps its whole history and the 16-byte run did not finish in 2 h.
 - **Behavior criteria:** open cable: RXD always 1 and VID >= 200 mV; terminator: overshoot
   >= 10 % without, <= 5 % with; eye: height falls with length at each baud and the 1000 m,
   10 Mbit/s eye is closed (< 0.4 V or bit errors).
