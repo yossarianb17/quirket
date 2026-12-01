@@ -99,3 +99,41 @@ class Session:
             with self._lock:
                 self.state = "error"
                 self.message = f"{type(e).__name__}: {e}"
+
+
+def list_dir(path: str = "") -> dict:
+    """One folder for the page's Browse dialog: sub-folders (projects marked), .toml, .qres and
+    KiCad project files. An empty path starts in the home folder; on Windows the drives are
+    listed too."""
+    import os
+    import string
+
+    p = Path(path).expanduser() if path else Path.home()
+    if p.is_file():
+        p = p.parent
+    p = p.resolve()
+    if not p.is_dir():
+        raise ValueError(f"{p} is not a folder")
+    items = []
+    try:
+        entries = sorted(p.iterdir(), key=lambda e: e.name.lower())
+    except PermissionError as e:
+        raise ValueError(f"cannot read {p}: permission denied") from e
+    for e in entries:
+        if e.name.startswith((".", "$")) or e.name in ("__pycache__", "node_modules"):
+            continue
+        try:
+            if e.is_dir():
+                kind = "project" if (e / "quirket.toml").exists() else (
+                    "kicad" if any(e.glob("*.kicad_pro")) else "dir")
+                items.append({"name": e.name, "path": str(e), "kind": kind})
+            elif e.suffix in (".qres", ".toml", ".kicad_pro"):
+                items.append({"name": e.name, "path": str(e), "kind": e.suffix[1:]})
+        except OSError:
+            continue
+    drives = []
+    if os.name == "nt":
+        drives = [f"{d}:\\" for d in string.ascii_uppercase if Path(f"{d}:\\").exists()]
+    parent = str(p.parent) if p.parent != p else ""
+    return {"path": str(p), "parent": parent, "home": str(Path.home()), "drives": drives,
+            "is_project": (p / "quirket.toml").exists(), "items": items}

@@ -1528,17 +1528,70 @@ async function openProject(path) {
   if (st.state === "error") return projStatus(st.message, true);
   if (st.version !== v0) { projStatus(""); await openData(keep); }
 }
+// ------------------------------------------------------------------------- folder browser
+// Lists folders on this computer through the local server (the browser alone cannot give a
+// page real file paths). Projects (folders with a quirket.toml) and .qres results open.
+const BR = { path: "" };
+async function browseTo(path) {
+  let d;
+  try {
+    d = await fetch(`/api/ls?path=${encodeURIComponent(path || "")}`, { headers: { "X-Quirket": "1" } }).then((r) => r.json());
+  } catch (e) { $("br-msg").textContent = `Could not list folders: ${e}`; return; }
+  if (d.error) { $("br-msg").textContent = d.error; return; }
+  BR.path = d.path; store.set("browse", d.path);
+  $("br-path").textContent = d.path; $("br-path").title = d.path;
+  $("br-up").disabled = !d.parent; $("br-up").onclick = () => browseTo(d.parent);
+  $("br-home").onclick = () => browseTo(d.home);
+  const dr = $("br-drives"); dr.textContent = "";
+  for (const x of d.drives) { const b = document.createElement("button"); b.type = "button"; b.textContent = x.slice(0, 2); b.onclick = () => browseTo(x); dr.append(b); }
+  $("br-openhere").hidden = !d.is_project;
+  $("br-openhere").onclick = () => browseOpen(d.path);
+  $("br-msg").textContent = d.is_project ? "This folder is a project." : "Folders with a quirket.toml are projects. Double-click to open.";
+  const ul = $("br-list"); ul.textContent = "";
+  const ICON = { dir: "▸", project: "◆", kicad: "▸", qres: "≈", toml: "⚙", kicad_pro: "▦" };
+  const TAG = { project: "project", kicad: "KiCad", qres: "result", toml: "settings", kicad_pro: "KiCad project" };
+  if (!d.items.length) { const li = document.createElement("li"); li.textContent = "(empty)"; li.style.color = "var(--muted)"; ul.append(li); }
+  for (const it of d.items) {
+    const li = document.createElement("li");
+    li.className = it.kind; li.tabIndex = 0;
+    const ic = document.createElement("span"); ic.className = "ic"; ic.textContent = ICON[it.kind] || "·";
+    const nm = document.createElement("span"); nm.textContent = it.name;
+    li.append(ic, nm);
+    if (TAG[it.kind]) { const tg = document.createElement("span"); tg.className = "tag"; tg.textContent = TAG[it.kind]; li.append(tg); }
+    const isDir = it.kind === "dir" || it.kind === "project" || it.kind === "kicad";
+    const openable = it.kind === "project" || it.kind === "qres" || it.kind === "toml" || it.kind === "kicad_pro";
+    li.onclick = () => (isDir ? browseTo(it.path) : browseOpen(it.path));
+    li.ondblclick = () => { if (openable) browseOpen(it.path); };
+    li.onkeydown = (e) => { if (e.key === "Enter") li.onclick(); };
+    if (it.kind === "project") li.title = "Click to look inside, double-click to open";
+    ul.append(li);
+  }
+}
+function browseOpen(path) {
+  $("browse").close();
+  $("proj").value = path;
+  openProject(path);
+}
+function setupBrowse() {
+  $("projbrowse").onclick = () => {
+    $("browse").showModal();
+    browseTo($("proj").value.trim() || store.get("browse", ""));
+  };
+  $("br-close").onclick = () => $("browse").close();
+}
+
 function setupProject() {
   const form = $("projform");
   if (STATIC_PAGE) {
     form.classList.add("static");
-    for (const id of ["proj", "projopen", "projrerun"]) $(id).disabled = true;
+    for (const id of ["proj", "projopen", "projrerun", "projbrowse"]) $(id).disabled = true;
     $("proj").placeholder = "Saved page: open projects in the app (quirket view)";
     form.title = "This is a saved page with one run in it. To open or run other projects, start the app with: quirket view";
     return;
   }
   rememberRecent(recentList()[0] || "");
   form.onsubmit = (e) => { e.preventDefault(); openProject($("proj").value); };
+  setupBrowse();
   $("projrerun").onclick = () => openProject($("proj").value);
 }
 

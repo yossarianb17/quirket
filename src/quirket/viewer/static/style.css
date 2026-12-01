@@ -101,3 +101,21 @@ body.dragging, body.dragging * { user-select: none; }
 #projform.static #proj, #projform.static button { opacity: 0.5; }
 #empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   color: var(--muted); text-align: center; padding: 24px; pointer-events: none; }
+#browse { width: min(720px, 92vw); height: min(560px, 80vh); padding: 0; border: 1px solid var(--line);
+  border-radius: 6px; background: var(--panel); color: var(--text); flex-direction: column; }
+#browse[open] { display: flex; }
+#browse::backdrop { background: #0008; }
+#br-head, #br-foot { display: flex; align-items: center; gap: 6px; padding: 8px 10px; flex-wrap: wrap; }
+#br-head { border-bottom: 1px solid var(--line); }
+#br-foot { border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+#br-foot span { flex: 1; min-width: 0; }
+#br-path { flex: 1; min-width: 0; color: var(--muted); font-size: 12px; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+#br-drives button { padding: 2px 6px; }
+#br-list { list-style: none; margin: 0; padding: 4px 0; overflow-y: auto; flex: 1; }
+#br-list li { display: flex; align-items: center; gap: 8px; padding: 4px 12px; cursor: pointer; }
+#br-list li:hover, #br-list li:focus { background: #262a30; outline: none; }
+#br-list li .ic { width: 16px; text-align: center; color: var(--muted); }
+#br-list li .tag { margin-left: auto; font-size: 11px; color: var(--muted); }
+#br-list li.project .tag, #br-list li.qres .tag { color: var(--accent); }
+#br-list li.project { font-weight: 600; }

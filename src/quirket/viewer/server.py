@@ -59,6 +59,12 @@ def make_handler(session):
             try:
                 if u.path == "/api/status":
                     return self._json(session.status())
+                if u.path == "/api/ls":  # local file browser; same custom-header guard as load
+                    if self.headers.get("X-Quirket") != "1":
+                        return self._send(b"not found", "text/plain", 404)
+                    from quirket.viewer.session import list_dir
+
+                    return self._json(list_dir(q.get("path", "")))
                 if u.path.startswith("/api/") and data is None:
                     return self._json(EMPTY_INFO if u.path == "/api/info" else {"error": "nothing loaded"})
                 if u.path == "/api/info":

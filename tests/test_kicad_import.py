@@ -267,3 +267,21 @@ def test_viewer_session_opens_projects_and_results(tmp_path):
         assert any(n["name"] == "TX1_P" and n["vmax"] > 3 for n in info["nets"])
     finally:
         srv.shutdown()
+
+
+def test_viewer_folder_browser_lists_projects(tmp_path):
+    from quirket.viewer.session import list_dir
+
+    (tmp_path / "proj").mkdir()
+    (tmp_path / "proj" / "quirket.toml").write_text("")
+    (tmp_path / "plain").mkdir()
+    (tmp_path / ".hidden").mkdir()
+    (tmp_path / "run.qres").write_bytes(b"")
+    (tmp_path / "notes.txt").write_text("")
+    d = list_dir(str(tmp_path))
+    assert {(i["name"], i["kind"]) for i in d["items"]} == {
+        ("proj", "project"), ("plain", "dir"), ("run.qres", "qres")}
+    assert d["parent"] == str(tmp_path.resolve().parent) and not d["is_project"]
+    assert list_dir(str(tmp_path / "proj"))["is_project"]
+    with pytest.raises(ValueError):
+        list_dir(str(tmp_path / "missing"))
