@@ -4,7 +4,27 @@ A Python-native, pin-level circuit simulator. Every IC is a Python class defined
 a board is a netlist of those blocks, and one time-stepped engine runs digital, analog and
 (later) RF parts on the same timeline.
 
-**Status:** Phase 0 (setup and survey). Nothing simulates yet.
+**Status:** simulates a real board. A KiCad project plus a short `quirket.toml` (supplies,
+what plugs into each connector, the stimulus) runs end to end; the RS-422 rev C board in
+`boards/rs422_uart_revC/` is the worked example. A browser viewer shows any net's waveform and
+lights up its copper on the PCB.
+
+## Install and use
+
+```
+git clone https://github.com/yossarianb17/quirket.git
+cd quirket
+python -m venv .venv
+. .venv/bin/activate              # Windows: .venv\Scripts\activate
+pip install -e .
+
+quirket run boards/rs422_uart_revC          # simulate, save runs/rs422_uart_revC.qres
+quirket view                                 # open the viewer; type a project or .qres
+quirket view boards/rs422_uart_revC          # or run a project and open it directly
+quirket view run.qres --html run.html        # one self-contained page to share
+quirket import my_board.kicad_pro            # how each part maps to a model
+quirket check my_board                       # schematic against .kicad_pcb
+```
 
 ## Direction
 
@@ -35,3 +55,7 @@ pip install -e ".[dev]"
 pytest
 python tools/vault_sizes.py
 ```
+
+## License
+
+MIT, see `LICENSE`.

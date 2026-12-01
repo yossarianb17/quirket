@@ -44,7 +44,7 @@ def export_html(data, path) -> Path:
     css = (STATIC / "style.css").read_text()
     js = (STATIC / "app.js").read_text()
     payload = json.dumps(static_payload(data), separators=(",", ":"))
-    payload = payload.replace("</", "<\\/")  # never close the script tag early
+    payload = payload.replace("<", "\\u003c")  # no "</script>" or "<!--" inside the script
     html = html.replace('<link rel="stylesheet" href="style.css">', f"<style>\n{css}</style>")
     html = html.replace('<script src="app.js"></script>',
                         f"<script>window.__QUIRKET_STATIC={payload};</script>\n"

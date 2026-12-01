@@ -3,11 +3,12 @@
 # simulation in quirket.toml and keep the result file as a build artifact.
 #
 # Assumes the KiCad project and its quirket.toml sit in BOARD_DIR, and that the runner can
-# install Quirket from its repository (QUIRKET_REF picks the version). Quirket's repository is
-# private: give the job read access, for example a fine-grained token stored as the secret
-# QUIRKET_TOKEN, and install from https://x-access-token:${{ secrets.QUIRKET_TOKEN }}@github.com/...
+# install Quirket from its public repository (QUIRKET_REF picks the version; pin a tag or
+# commit for repeatable builds).
 name: quirket
 on: [push, pull_request]
+permissions:
+  contents: read
 env:
   BOARD_DIR: .
   QUIRKET_REF: main

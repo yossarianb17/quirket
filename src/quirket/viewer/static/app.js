@@ -19,6 +19,8 @@ const store = {
 };
 
 const $ = (id) => document.getElementById(id);
+// Net, part and file names come from design files; escape them before they go into HTML.
+const esc = (x) => String(x).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const api = (path) => (window.__QUIRKET_STATIC ? staticApi(path)
   : fetch(path).then((r) => r.json()));
 
@@ -423,10 +425,10 @@ function updateReadout() {
   const r = S.rows[S.sel];
   if (r && S.cursorA !== null) {
     const a = valueAt(r, S.cursorA);
-    parts.push(`<span style="color:${r.color}">${r.net}</span> @A <b>${fmtV(a, r.unit)}</b>`);
+    parts.push(`<span style="color:${esc(r.color)}">${esc(r.net)}</span> @A <b>${esc(fmtV(a, r.unit))}</b>`);
     if (S.cursorB !== null && r.kind !== "digital") {
       const b = valueAt(r, S.cursorB);
-      parts.push(`@B <b>${fmtV(b, r.unit)}</b> Δ <b>${fmtV(b - a, r.unit)}</b>`);
+      parts.push(`@B <b>${esc(fmtV(b, r.unit))}</b> Δ <b>${esc(fmtV(b - a, r.unit))}</b>`);
     }
   }
   el.innerHTML = parts.length ? parts.join(" &nbsp; ") : "Click on the waveforms to place cursor A (shift-click for B).";
@@ -1047,9 +1049,9 @@ function setupBoardEvents() {
     const hit = hitTest(e.offsetX, e.offsetY);
     if (!hit) { tip.hidden = true; return; }
     const sn = simNet(hit.net);
-    let txt = `${hit.label}${hit.part ? " (" + hit.part + ")" : ""}<br>net <b>${hit.net || "(none)"}</b>`;
+    let txt = `${esc(hit.label)}${hit.part ? " (" + esc(hit.part) + ")" : ""}<br>net <b>${esc(hit.net || "(none)")}</b>`;
     if (sn === undefined && hit.net) txt += "<br><i>not in this simulation</i>";
-    else if (S.values && sn !== undefined) txt += `<br>${fmtV(S.values.v[sn], "V")} at A`;
+    else if (S.values && sn !== undefined) txt += `<br>${esc(fmtV(S.values.v[sn], "V"))} at A`;
     tip.innerHTML = txt; tip.hidden = false;
     tip.style.left = e.offsetX + 14 + "px"; tip.style.top = e.offsetY + 10 + "px";
   });
@@ -1308,7 +1310,7 @@ async function drawAnalysisNow() {
     pct.forEach((p, i) => { const xa = f.X(lo + (i / bins) * (hi - lo)), xb = f.X(lo + ((i + 1) / bins) * (hi - lo)); ctx.fillRect(xa, f.Y(p), Math.max(1, xb - xa - 1), f.Y(0) - f.Y(p)); });
     ctx.globalAlpha = 1;
     const mean = sum / tot, rms = Math.sqrt(sq / tot), sd = Math.sqrt(Math.max(0, sq / tot - mean * mean));
-    stats.innerHTML = `${d.label}: min <b>${fv(lo)}</b> max <b>${fv(hi)}</b> mean <b>${fv(mean)}</b> rms <b>${fv(rms)}</b> std dev <b>${fv(sd)}</b> over <b>${fmtT(t1 - t0)}</b>${note}`;
+    stats.innerHTML = `${esc(d.label)}: min <b>${fv(lo)}</b> max <b>${fv(hi)}</b> mean <b>${fv(mean)}</b> rms <b>${fv(rms)}</b> std dev <b>${fv(sd)}</b> over <b>${fmtT(t1 - t0)}</b>${note}`;
   } else if (type === "fft") {
     const N = d.y.length, re = new Float64Array(N), im = new Float64Array(N);
     let wsum = 0, mean = 0;
@@ -1326,7 +1328,7 @@ async function drawAnalysisNow() {
     for (let k = 1; k < half; k++) { const x = f.X(k * df), y = f.Y(Math.max(yr[0], db[k])); k === 1 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); }
     ctx.stroke();
     let kp = 1; for (let k = 2; k < half; k++) if (db[k] > db[kp]) kp = k;
-    stats.innerHTML = `${d.label}: strongest component <b>${fmtSI(kp * df, "Hz")}</b> at <b>${db[kp].toFixed(1)} dB${d.unit}</b>; DC <b>${fv(mean)}</b>; resolution <b>${fmtSI(df, "Hz")}</b>, Hann window, ${N} points over <b>${fmtT(t1 - t0)}</b>${note}`;
+    stats.innerHTML = `${esc(d.label)}: strongest component <b>${fmtSI(kp * df, "Hz")}</b> at <b>${db[kp].toFixed(1)} dB${d.unit}</b>; DC <b>${fv(mean)}</b>; resolution <b>${fmtSI(df, "Hz")}</b>, Hann window, ${N} points over <b>${fmtT(t1 - t0)}</b>${note}`;
   } else if (type === "xy") {
     const xs = d.y, ys = d.yb;
     const rng = (a) => { let lo = Infinity, hi = -Infinity; for (const v of a) { if (v < lo) lo = v; if (v > hi) hi = v; } const p = (hi - lo || 1) * 0.05; return [lo - p, hi + p]; };
@@ -1339,7 +1341,7 @@ async function drawAnalysisNow() {
       if (gx >= 0 && gy >= 0 && gx < gw && gy < gh) grid[gy * gw + gx]++;
     }
     densityImage(ctx, grid, gw, gh, f.L, f.T, f.pw, f.ph, hexRgb(d.color));
-    stats.innerHTML = `${ylab} against ${$("an-sig").value} over <b>${fmtT(t1 - t0)}</b>, brightness is time spent${note}`;
+    stats.innerHTML = `${esc(ylab)} against ${esc($("an-sig").value)} over <b>${fmtT(t1 - t0)}</b>, brightness is time spent${note}`;
   }
 }
 
@@ -1395,7 +1397,7 @@ async function drawEye(ctx, w, h, stats) {
   const eh = up.length && dn.length ? Math.min(...up) - Math.max(...dn) : NaN;
   const ew = left.length && right.length ? Math.min(...right) - Math.max(...left) : NaN;
   const nUI = Math.floor((t1 - t0) / ui);
-  stats.innerHTML = `${d.label}: UI <b>${fmtSI(ui, "s", 4)}</b> (${fmtSI(1 / ui, "Bd", 4)}), <b>${nUI}</b> bits, <b>${cr.length}</b> crossings of <b>${fv(mid)}</b>; ` +
+  stats.innerHTML = `${esc(d.label)}: UI <b>${fmtSI(ui, "s", 4)}</b> (${fmtSI(1 / ui, "Bd", 4)}), <b>${nUI}</b> bits, <b>${cr.length}</b> crossings of <b>${fv(mid)}</b>; ` +
     `eye height at centre <b>${isFinite(eh) ? fv(eh) : "–"}</b>, eye width <b>${isFinite(ew) ? ew.toFixed(3) + " UI (" + fmtT(ew * ui) + ")" : "–"}</b>` +
     (d.decimated ? " (from per-pixel min/max: zoom in for raw samples)" : "");
 }
@@ -1528,17 +1530,70 @@ async function openProject(path) {
   if (st.state === "error") return projStatus(st.message, true);
   if (st.version !== v0) { projStatus(""); await openData(keep); }
 }
+// ------------------------------------------------------------------------- folder browser
+// Lists folders on this computer through the local server (the browser alone cannot give a
+// page real file paths). Projects (folders with a quirket.toml) and .qres results open.
+const BR = { path: "" };
+async function browseTo(path) {
+  let d;
+  try {
+    d = await fetch(`/api/ls?path=${encodeURIComponent(path || "")}`, { headers: { "X-Quirket": "1" } }).then((r) => r.json());
+  } catch (e) { $("br-msg").textContent = `Could not list folders: ${e}`; return; }
+  if (d.error) { $("br-msg").textContent = d.error; return; }
+  BR.path = d.path; store.set("browse", d.path);
+  $("br-path").textContent = d.path; $("br-path").title = d.path;
+  $("br-up").disabled = !d.parent; $("br-up").onclick = () => browseTo(d.parent);
+  $("br-home").onclick = () => browseTo(d.home);
+  const dr = $("br-drives"); dr.textContent = "";
+  for (const x of d.drives) { const b = document.createElement("button"); b.type = "button"; b.textContent = x.slice(0, 2); b.onclick = () => browseTo(x); dr.append(b); }
+  $("br-openhere").hidden = !d.is_project;
+  $("br-openhere").onclick = () => browseOpen(d.path);
+  $("br-msg").textContent = d.is_project ? "This folder is a project." : "Folders with a quirket.toml are projects. Double-click to open.";
+  const ul = $("br-list"); ul.textContent = "";
+  const ICON = { dir: "▸", project: "◆", kicad: "▸", qres: "≈", toml: "⚙", kicad_pro: "▦" };
+  const TAG = { project: "project", kicad: "KiCad", qres: "result", toml: "settings", kicad_pro: "KiCad project" };
+  if (!d.items.length) { const li = document.createElement("li"); li.textContent = "(empty)"; li.style.color = "var(--muted)"; ul.append(li); }
+  for (const it of d.items) {
+    const li = document.createElement("li");
+    li.className = it.kind; li.tabIndex = 0;
+    const ic = document.createElement("span"); ic.className = "ic"; ic.textContent = ICON[it.kind] || "·";
+    const nm = document.createElement("span"); nm.textContent = it.name;
+    li.append(ic, nm);
+    if (TAG[it.kind]) { const tg = document.createElement("span"); tg.className = "tag"; tg.textContent = TAG[it.kind]; li.append(tg); }
+    const isDir = it.kind === "dir" || it.kind === "project" || it.kind === "kicad";
+    const openable = it.kind === "project" || it.kind === "qres" || it.kind === "toml" || it.kind === "kicad_pro";
+    li.onclick = () => (isDir ? browseTo(it.path) : browseOpen(it.path));
+    li.ondblclick = () => { if (openable) browseOpen(it.path); };
+    li.onkeydown = (e) => { if (e.key === "Enter") li.onclick(); };
+    if (it.kind === "project") li.title = "Click to look inside, double-click to open";
+    ul.append(li);
+  }
+}
+function browseOpen(path) {
+  $("browse").close();
+  $("proj").value = path;
+  openProject(path);
+}
+function setupBrowse() {
+  $("projbrowse").onclick = () => {
+    $("browse").showModal();
+    browseTo($("proj").value.trim() || store.get("browse", ""));
+  };
+  $("br-close").onclick = () => $("browse").close();
+}
+
 function setupProject() {
   const form = $("projform");
   if (STATIC_PAGE) {
     form.classList.add("static");
-    for (const id of ["proj", "projopen", "projrerun"]) $(id).disabled = true;
+    for (const id of ["proj", "projopen", "projrerun", "projbrowse"]) $(id).disabled = true;
     $("proj").placeholder = "Saved page: open projects in the app (quirket view)";
     form.title = "This is a saved page with one run in it. To open or run other projects, start the app with: quirket view";
     return;
   }
   rememberRecent(recentList()[0] || "");
   form.onsubmit = (e) => { e.preventDefault(); openProject($("proj").value); };
+  setupBrowse();
   $("projrerun").onclick = () => openProject($("proj").value);
 }
 

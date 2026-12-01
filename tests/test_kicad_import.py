@@ -205,7 +205,7 @@ def test_viewer_html_export_holds_the_run(tmp_path):
     data = ViewerData(saved, read_pcb(saved.meta["pcb"]), title="rev C")
     html = export_html(data, tmp_path / "v.html").read_text()
     payload = json.loads(re.search(r"window.__QUIRKET_STATIC=(.*?);</script>", html,
-                                   re.DOTALL).group(1).replace("<\\/", "</"))
+                                   re.DOTALL).group(1))
     unpack = lambda s: np.frombuffer(gzip.decompress(base64.b64decode(s)), "<f8")
     t, y = unpack(payload["t"]), unpack(payload["y"]).reshape(len(payload["cols"]), -1)
     assert np.array_equal(t, saved.t)
@@ -254,6 +254,15 @@ def test_viewer_session_opens_projects_and_results(tmp_path):
                 return {"http": e.code}
 
         assert post(str(q), header=False) == {"http": 404}  # other pages cannot load things
+        for bad in ("..%5c..%5cpyproject.toml", "..%2f..%2fpyproject.toml", "data.py"):
+            with pytest.raises(urllib.error.HTTPError):  # only the page's own three files
+                urllib.request.urlopen(url + bad)
+        req = urllib.request.Request(url + "api/info", headers={"Host": "evil.example"})
+        with pytest.raises(urllib.error.HTTPError):  # DNS rebinding: wrong Host is refused
+            urllib.request.urlopen(req)
+        req = urllib.request.Request(url + "api/ls", headers={"X-Quirket": "1", "Host": "evil.example"})
+        with pytest.raises(urllib.error.HTTPError):  # DNS rebinding: wrong Host is refused
+            urllib.request.urlopen(req)
         assert "error" in post(str(tmp_path / "nope"))
         st = post(str(q))
         for _ in range(100):
@@ -267,3 +276,21 @@ def test_viewer_session_opens_projects_and_results(tmp_path):
         assert any(n["name"] == "TX1_P" and n["vmax"] > 3 for n in info["nets"])
     finally:
         srv.shutdown()
+
+
+def test_viewer_folder_browser_lists_projects(tmp_path):
+    from quirket.viewer.session import list_dir
+
+    (tmp_path / "proj").mkdir()
+    (tmp_path / "proj" / "quirket.toml").write_text("")
+    (tmp_path / "plain").mkdir()
+    (tmp_path / ".hidden").mkdir()
+    (tmp_path / "run.qres").write_bytes(b"")
+    (tmp_path / "notes.txt").write_text("")
+    d = list_dir(str(tmp_path))
+    assert {(i["name"], i["kind"]) for i in d["items"]} == {
+        ("proj", "project"), ("plain", "dir"), ("run.qres", "qres")}
+    assert d["parent"] == str(tmp_path.resolve().parent) and not d["is_project"]
+    assert list_dir(str(tmp_path / "proj"))["is_project"]
+    with pytest.raises(ValueError):
+        list_dir(str(tmp_path / "missing"))
