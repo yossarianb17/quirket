@@ -67,6 +67,50 @@ class Netlist:
     comment: str = ""
 
 
+def find_kicad_cli() -> str | None:
+    """Path of ``kicad-cli`` (KiCad 7 or later), from $KICAD_CLI or PATH, else None."""
+    import os
+    import shutil
+
+    return os.environ.get("KICAD_CLI") or shutil.which("kicad-cli")
+
+
+def export_netlist(source, out=None) -> Path:
+    """Run ``kicad-cli sch export netlist`` on a ``.kicad_sch`` or ``.kicad_pro``."""
+    import subprocess
+    import tempfile
+
+    src = Path(source)
+    sch = src.with_suffix(".kicad_sch") if src.suffix == ".kicad_pro" else src
+    if not sch.exists():
+        raise FileNotFoundError(f"{sch}: no root schematic next to the project")
+    cli = find_kicad_cli()
+    if cli is None:
+        raise RuntimeError("kicad-cli not found (install KiCad 7+ or set KICAD_CLI); "
+                           "or export the netlist from KiCad and pass the .net file")
+    out = Path(out) if out else Path(tempfile.mkdtemp(prefix="quirket-")) / (sch.stem + ".net")
+    r = subprocess.run([cli, "sch", "export", "netlist", "--format", "kicadsexpr", "-o",
+                        str(out), str(sch)], capture_output=True, text=True, check=False)
+    if r.returncode != 0 or not out.exists():
+        raise RuntimeError(f"kicad-cli failed on {sch}:\n{r.stdout}{r.stderr}")
+    return out
+
+
+def read_project(path) -> Netlist:
+    """Netlist of a KiCad project: ``.kicad_pro`` / ``.kicad_sch`` (via kicad-cli) or ``.net``."""
+    p = Path(path)
+    if p.is_dir():
+        pros = sorted(p.glob("*.kicad_pro"))
+        if len(pros) != 1:
+            raise ValueError(f"{p}: expected one .kicad_pro, found {len(pros)}")
+        p = pros[0]
+    if p.suffix in (".kicad_pro", ".kicad_sch"):
+        nl = read_netlist(export_netlist(p))
+        nl.source = str(p)
+        return nl
+    return read_netlist(p)
+
+
 def read_netlist(path) -> Netlist:
     text = Path(path).read_text()
     tree = parse_sexpr(text)
@@ -79,6 +123,10 @@ def read_netlist(path) -> Netlist:
             ref = _first(comp, "ref")
             lib = next(_find(comp, "libsource"), [])
             fields = {}
+            for prop in _find(comp, "property"):  # KiCad 7+: every field, incl. DNP flags
+                name, val = _first(prop, "name"), _first(prop, "value", "")
+                if name and name not in ("Sheetname", "Sheetfile"):
+                    fields[name] = val
             for fs in _find(comp, "fields"):
                 for f in _find(fs, "field"):
                     name = _first(f, "name")
@@ -154,7 +202,10 @@ def build_circuit(nl: Netlist, rules: list[Rule], name: str = "board"):
         pins = {p: net_name(n) for p, n in comp.pins.items()}
         for rule in rules:
             if rule.match(comp):
-                out = rule.make(comp, pins)
+                try:
+                    out = rule.make(comp, pins)
+                except (ValueError, KeyError, TypeError) as e:
+                    out = f"rule {rule.name!r} failed: {e}"
                 if isinstance(out, str):
                     rows.append(MapRow(ref, comp.value, rule.name, [], out))
                 else:

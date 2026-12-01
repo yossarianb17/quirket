@@ -33,10 +33,10 @@ all eight channels, the board imported from its KiCad netlist, and the 5 V suppl
   ([[Validation - M2 gate]]).
 
 ## Open items
-- [ ] Sam: the real rev C KiCad netlist export, then rerun `validation/m2_gate.py --netlist`
-- [ ] Sam: how rev C really gets 8 channels from a 4-USART MCU
+- [x] Sam: the real rev C project; rerun as [[Run 20261201-revc-gate]] (a Mega shield: MCU on the Mega)
+- [x] How rev C gets 8 channels: Serial1-3 + SoftwareSerial on D30-D38 / A8-A12 (board README)
 - [ ] Verify ATmega2560 ICC and TQFP pin numbers against the datasheet PDF (host blocked here)
-- [ ] Source of the ~300 mA estimate (design review conditions)
+- [x] Source of the ~300 mA: rev C design review finding 2, all 8 TX pairs terminated
 
 ## Links
 - Design tree: [[Design tree (M2)]]

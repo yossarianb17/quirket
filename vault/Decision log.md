@@ -30,3 +30,11 @@ One row per decision, appended, never rewritten. Detail lives in the milestone's
 | 2026-12-01 | M0-setup | core | LTE tolerance scales with the largest node voltage / inductor current, not each unknown's own size | [[Core - solver]] | Claude, confirmed: no |
 | 2026-12-01 | M1-RS422-channel | validation | Gate runs Quirket at reltol 1e-5 (was 1e-4) after a self-convergence check on lossy 100 m | [[Validation - gate method]] | Claude, confirmed: no |
 | 2026-12-01 | M1-RS422-channel | validation | Lossy 100 m ngspice comparisons run 4 bytes instead of 16 (ngspice T-line history made 16 bytes take over 2 h) | [[Validation - gate method]] | Claude, confirmed: no |
+| 2026-12-01 | all | roadmap | After M2: KiCad import (M3) first, then linked waveform + board viewer (M4), then layout-aware sim (M5), then RF bridge | [[Roadmap - priorities after M2]] | Sam (import first); order after that Claude, confirmed: no |
+| 2026-12-01 | M4-viewer | board view | Board view draws from .kicad_pcb; Gerber X2 reader later | [[Board view - geometry source]] | Sam |
+| 2026-12-01 | M3-kicad-import | import | Parts map through one generic rule list (Quirket field, KiCad Sim fields, part library, passives, flags); no board Python | [[Import - mapping rules]] | Claude, confirmed: no |
+| 2026-12-01 | M3-kicad-import | import | Own .kicad_pcb reader, validated pad by pad against KiCad Gerber X2; schematic-to-board cross-check | [[PCB reader]] | Claude, confirmed: no |
+| 2026-12-01 | M3-kicad-import | toolchain | quirket.toml beside the KiCad project; .qres result files; quirket import/check/run CLI; CI workflow template | [[Project file, results file and CLI]] | Claude, confirmed: no |
+| 2026-12-01 | M3-kicad-import | rev C | Real rev C simulates as a Mega half shield: Arduino Mega fixture on A1, MCU on its own supply, TXD pull-ups as weak digital pulls, LED model; KiCad 9 netlist export used | [[Rev C setup]] | Claude, confirmed: no |
+| 2026-12-01 | M4-viewer | viewer | Local browser viewer (stdlib server, canvas), .qres results, highlight both ways, voltage colouring | [[Viewer - architecture]] | Claude, confirmed: no |
+| 2026-12-01 | all | tooling | Lesson: KiCad 9 files need kicad-cli 9; commit the design's netlist export | [[KiCad 9 files need kicad-cli 9]] | Claude, confirmed: no |

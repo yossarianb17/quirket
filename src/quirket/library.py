@@ -1,0 +1,265 @@
+"""Part library and the default KiCad mapping rules (M3).
+
+A board imports with no board-specific Python: each schematic component is mapped, in order, by
+
+1. a ``Quirket`` field on the symbol: a library entry name (``AM26C32``), or ``skip: <reason>``
+   to flag it on purpose; extra fields named ``Quirket.<param>`` set block parameters;
+2. KiCad's own simulation fields (``Sim.Device``, ``Sim.Type``, ``Sim.Params``, ``Sim.Pins``)
+   for passives and DC sources;
+3. the part library, matched on the symbol value or library part name (``AM26C31*``);
+4. built-in passives by symbol (``Device:R``, ``Device:C_Small`` ...) or reference prefix;
+5. flags with a reason for parts that have no circuit model: connectors, mechanical parts,
+   crystals, parts excluded from simulation in KiCad.
+
+Anything else is flagged "no rule matches". ``params`` passed to :func:`default_rules` override
+block parameters per reference (``{"U1": {"baud": 1e6}}``).
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import re
+from dataclasses import dataclass, field
+
+from quirket.blocks import Capacitor, Diode, Inductor, ISource, Resistor, VSource
+from quirket.io.kicad import Component, Rule, parse_value
+from quirket.parts.microchip import ATmega2560
+from quirket.parts.ti import am26c31_channels, am26c32_channels
+
+
+def bind_by_number(cls, ref: str, pins: dict, **params):
+    """One block of ``cls``, its pins wired by the ``number`` each pin declares."""
+    kw = {name: pins.get(p.number) for name, p in cls.pins().items() if p.number}
+    return [cls(ref, **kw, **params)]
+
+
+@dataclass
+class Part:
+    """A library entry: ``make(ref, pins, **params) -> list of blocks``."""
+
+    name: str
+    patterns: list[str]
+    make: object
+    description: str = ""
+    aliases: list[str] = field(default_factory=list)
+
+    def matches(self, comp: Component) -> bool:
+        keys = [comp.value.upper(), comp.part.upper(), _field(comp, "MPN").upper()]
+        return any(fnmatch.fnmatchcase(k, p.upper()) for k in keys if k for p in self.patterns)
+
+
+LIBRARY: dict[str, Part] = {}
+
+
+def register(part: Part):
+    LIBRARY[part.name.upper()] = part
+    for a in part.aliases:
+        LIBRARY[a.upper()] = part
+    return part
+
+
+register(Part("AM26C31", ["AM26C31*"], am26c31_channels,
+              "TI quad RS-422 driver, SOIC-16 pinout; one block per used channel",
+              aliases=["ti.AM26C31"]))
+register(Part("AM26C32", ["AM26C32*"], am26c32_channels,
+              "TI quad RS-422 receiver, SOIC-16 pinout; one block per used channel",
+              aliases=["ti.AM26C32"]))
+def _led(i_s, n):
+    def make(ref, pins, **kw):
+        kw.setdefault("i_s", i_s)
+        kw.setdefault("n", n)
+        return [Diode(ref, pins.get("2"), pins.get("1"), **kw)]  # KiCad LED: 1 = K, 2 = A
+
+    return make
+
+
+# Lite-On LTST-C191KGKT (AlInGaP green 0603): VF 2.0 V typ at 20 mA; n = 2 assumed, i_s from
+# that point. Datasheet not in the repo; values from memory (confirmed: no).
+register(Part("LTST-C191KGKT", ["LTST-C191KGKT*"], _led(3.2e-19, 2.0),
+              "green 0603 LED, diode fitted to VF = 2.0 V at 20 mA (unverified)"))
+register(Part("ATmega2560", ["ATMEGA2560*"],
+              lambda ref, pins, **kw: bind_by_number(ATmega2560, ref, pins, **kw),
+              "Microchip ATmega2560, TQFP-100 pin numbers", aliases=["microchip.ATmega2560"]))
+
+
+# ---------------------------------------------------------------------------------------------
+_TWO_PIN = {"R": (Resistor, "r"), "C": (Capacitor, "c"), "L": (Inductor, "l")}
+_PASSIVE_SYMBOLS = {"R": "R", "C": "C", "L": "L"}
+
+
+def _field(comp: Component, name: str, default: str = "") -> str:
+    for k, v in comp.fields.items():
+        if k.lower() == name.lower():
+            return v
+    return default
+
+
+def _sim_params(text: str) -> dict[str, str]:
+    """``key=value`` pairs from a Sim.Params field (values may be quoted)."""
+    return {k.lower(): v for k, v in re.findall(r'(\w+)\s*=\s*"?([^"\s]+)"?', text)}
+
+
+def _sim_pin_order(comp: Component) -> list[str]:
+    """Symbol pin numbers in model-pin order (+ / 1 first) from ``Sim.Pins``; default 1, 2."""
+    spec = _field(comp, "Sim.Pins")
+    if not spec:
+        return ["1", "2"]
+    pairs = dict(tok.split("=", 1) for tok in spec.split() if "=" in tok)
+    rank = {"1": 0, "+": 0, "a": 0, "2": 1, "-": 1, "k": 1}
+    order = sorted(pairs, key=lambda sym: rank.get(pairs[sym].lower(), 9))
+    return order if len(order) == 2 else ["1", "2"]
+
+
+def _user_params(comp: Component, params: dict) -> dict:
+    out = {}
+    for k, v in comp.fields.items():
+        if k.lower().startswith("quirket.") and v:
+            name = k.split(".", 1)[1]
+            try:
+                out[name] = parse_value(v)
+            except ValueError:
+                out[name] = v
+    out.update(params.get(comp.ref, {}))
+    return out
+
+
+def _value(text: str) -> float:
+    """Lenient component value: first word, decimal comma allowed ('4,7uF', '22uF 10V')."""
+    t = text.strip().split()[0] if text.strip() else text
+    return parse_value(t.replace(",", "."))
+
+
+def _prefix(ref: str) -> str:
+    m = re.match(r"[A-Za-z_#]+", ref)
+    return m.group(0).upper() if m else ""
+
+
+def _passive_kind(comp: Component) -> str | None:
+    lib_part = comp.part.split(":")[-1]
+    for kind in _PASSIVE_SYMBOLS:
+        if comp.lib in ("Device", "") and re.fullmatch(rf"{kind}(_.*)?", lib_part):
+            return kind
+    if _prefix(comp.ref) in _TWO_PIN:
+        try:
+            _value(comp.value)
+            return _prefix(comp.ref)
+        except ValueError:
+            return None
+    return None
+
+
+def default_rules(params: dict | None = None) -> list[Rule]:
+    params = params or {}
+
+    # 1. explicit Quirket field
+    def quirket_field(comp, pins):
+        q = _field(comp, "Quirket").strip()
+        if q.lower().startswith("skip"):
+            return q.split(":", 1)[1].strip() if ":" in q else "skipped by its Quirket field"
+        part = LIBRARY.get(q.upper())
+        if part is None:
+            return f"Quirket field names {q!r}, which is not in the part library"
+        return part.make(comp.ref, pins, **_user_params(comp, params))
+
+    # 2. excluded in KiCad
+    def excluded(comp):
+        return (_field(comp, "Sim.Enable") in ("0", "false")
+                or _field(comp, "exclude_from_sim") in ("1", "yes", "true"))
+
+    # 2b. KiCad simulation fields
+    def sim_fields(comp, pins):
+        dev = _field(comp, "Sim.Device").upper()
+        sp = _sim_params(_field(comp, "Sim.Params"))
+        kind = (_field(comp, "Sim.Type") or sp.get("type", "")).upper()
+        a, b = (pins.get(p) for p in _sim_pin_order(comp))
+        up = _user_params(comp, params)
+        if dev == "SPICE":  # Sim.Params: type="C" model="100n"  or  type="V" model="DC 5"
+            dev = sp.get("type", "").upper()
+            model = re.search(r'model\s*=\s*"([^"]*)"', _field(comp, "Sim.Params"))
+            model = model.group(1).strip() if model else ""
+            m = re.fullmatch(r"(?i)(?:dc\s+)?(\S+)", model)
+            if dev in _TWO_PIN and m:
+                sp[_TWO_PIN[dev][1]] = m.group(1)
+            elif dev in ("V", "I") and m:
+                sp["dc"] = m.group(1)
+            else:
+                return f"KiCad SPICE model {model!r} has no Quirket equivalent yet"
+        if dev in _TWO_PIN:
+            cls, key = _TWO_PIN[dev]
+            text = sp.get(key) or comp.value
+            return [cls(comp.ref, a, b, _value(text), **up)]
+        if dev in ("V", "I") and kind in ("", "DC"):
+            text = sp.get("dc") or ("0" if "ac" in sp else comp.value)
+            cls = VSource if dev == "V" else ISource
+            return [cls(comp.ref, p=a, n=b, dc=_value(text), **up)]
+        if dev == "D" and not _field(comp, "Sim.Name"):
+            return [Diode(comp.ref, a, b, **up)]
+        what = " ".join(x for x in (dev, kind, _field(comp, "Sim.Name")) if x)
+        return f"KiCad sim model {what!r} has no Quirket equivalent yet"
+
+    # 3. library by value / part name
+    def library_match(comp):
+        return any(p.matches(comp) for p in LIBRARY.values())
+
+    def library_make(comp, pins):
+        part = next(p for p in LIBRARY.values() if p.matches(comp))
+        return part.make(comp.ref, pins, **_user_params(comp, params))
+
+    # 4. built-in passives
+    def passive(comp, pins):
+        cls, _ = _TWO_PIN[_passive_kind(comp)]
+        return [cls(comp.ref, pins.get("1"), pins.get("2"), _value(comp.value),
+                    **_user_params(comp, params))]
+
+    def is_connector(c):
+        return c.lib.lower().startswith("connector") or _prefix(c.ref) in ("J", "P", "CN", "X")
+
+    def is_mechanical(c):
+        return (c.lib.lower().startswith("mechanical")
+                or _prefix(c.ref) in ("H", "MH", "TP", "FID", "LOGO", "REF**"))
+
+    def is_crystal(c):
+        return "crystal" in c.part.lower() or "resonator" in c.part.lower() or _prefix(c.ref) == "Y"
+
+    return [
+        Rule("Quirket field", lambda c: bool(_field(c, "Quirket").strip()), quirket_field),
+        Rule("excluded in KiCad", excluded, lambda c, p: "excluded from simulation in KiCad"),
+        Rule("KiCad Sim fields", lambda c: bool(_field(c, "Sim.Device")), sim_fields),
+        Rule("part library", library_match, library_make),
+        Rule("passive", lambda c: _passive_kind(c) is not None, passive),
+        Rule("connector", is_connector,
+             lambda c, p: "board edge; a fixture or supply attaches to its nets"),
+        Rule("crystal", is_crystal, lambda c, p: "no analog model; the clock is a part parameter"),
+        Rule("mechanical", is_mechanical, lambda c, p: "mechanical part, no electrical model"),
+        Rule("no model", lambda c: True,
+             lambda c, p: f"no model for {c.value or c.part!r} in the part library"),
+    ]
+
+
+def bridge_pull_resistors(circuit, rails=("+5V", "+3V3", "VCC", "GND")):
+    """Turn resistors between a digital net and a rail into weak digital pulls (``Pull``).
+
+    The engine keeps analog and digital nets apart; a 10 k pull-up on a UART line would join
+    them. Returns the references converted. Call after every block (fixtures too) is added.
+    """
+    from quirket.blocks import Pull
+
+    digital = set()
+    for blk in circuit.blocks.values():
+        for pname, pin in blk.pins().items():
+            net = blk._nets.get(pname)
+            if net and pin.domain == "digital" and not isinstance(blk, Resistor):
+                digital.add(net)
+    done = []
+    for name, blk in list(circuit.blocks.items()):
+        if not isinstance(blk, Resistor):
+            continue
+        a, b = blk._nets.get("a"), blk._nets.get("b")
+        for sig, rail in ((a, b), (b, a)):
+            if sig in digital and rail in rails:
+                del circuit.blocks[name]
+                circuit.add(Pull(name, y=sig, rail=rail, level="L" if rail == "GND" else "H",
+                                 r=blk.r))
+                done.append(name)
+                break
+    return done

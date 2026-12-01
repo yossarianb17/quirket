@@ -1,0 +1,38 @@
+# Copy into a board repository as .github/workflows/quirket.yml.
+# On every push: import the KiCad project, cross-check schematic against PCB, run the
+# simulation in quirket.toml and keep the result file as a build artifact.
+#
+# Assumes the KiCad project and its quirket.toml sit in BOARD_DIR, and that the runner can
+# install Quirket from its repository (QUIRKET_REF picks the version). Quirket's repository is
+# private: give the job read access, for example a fine-grained token stored as the secret
+# QUIRKET_TOKEN, and install from https://x-access-token:${{ secrets.QUIRKET_TOKEN }}@github.com/...
+name: quirket
+on: [push, pull_request]
+env:
+  BOARD_DIR: .
+  QUIRKET_REF: main
+jobs:
+  simulate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: KiCad command line (kicad-cli)
+        run: |
+          sudo add-apt-repository -y ppa:kicad/kicad-9.0-releases
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends kicad
+      - name: Quirket
+        run: pip install "quirket @ git+https://github.com/yossarianb17/quirket@${QUIRKET_REF}"
+      - name: Import (every part mapped or flagged)
+        run: quirket import "$BOARD_DIR"
+      - name: Schematic vs PCB
+        run: quirket check "$BOARD_DIR"
+      - name: Simulate
+        run: quirket run "$BOARD_DIR" -o quirket-result.qres
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quirket-result
+          path: quirket-result.qres

@@ -1,0 +1,163 @@
+"""What the viewer page asks for, computed from a saved result and an optional PCB.
+
+Kept free of HTTP so it can be tested directly; ``server.py`` maps URLs onto these methods.
+"""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+import numpy as np
+
+from quirket.io.kicad import net_name
+
+
+def _r(x, nd=6):
+    return round(float(x), nd)
+
+
+class ViewerData:
+    def __init__(self, result, pcb=None, title=""):
+        self.res = result
+        self.pcb = pcb
+        self.title = title or result.info.get("circuit", "")
+        self._digital = set(result.info["digital"])
+        self._analog = [n for n in result.info["analog"] if not n.startswith("#")]
+        # board net name -> simulation net name
+        self.board_to_sim = {}
+        if pcb is not None:
+            sim = set(self._analog) | self._digital | {"GND"}
+            for bn in set(pcb.nets.values()):
+                sn = net_name(bn)
+                if bn and sn in sim:
+                    self.board_to_sim[bn] = sn
+
+    # ---------------------------------------------------------------------------------------
+    def info(self) -> dict:
+        t = self.res.t
+        groups = {}
+        for blk, pins in self.res.blocks.items():
+            for pin, net in pins.items():
+                groups.setdefault(net, []).append(f"{blk}.{pin}")
+        on_board = set(self.board_to_sim.values())
+        nets = []
+        for n in self._analog:
+            nets.append({"name": n, "kind": "analog", "pins": groups.get(n, []),
+                         "board": n in on_board})
+        for n in sorted(self._digital - set(self._analog)):
+            nets.append({"name": n, "kind": "digital", "pins": groups.get(n, []),
+                         "board": n in on_board})
+        if "GND" in on_board:  # the reference node is not a recorded column but is on boards
+            nets.insert(0, {"name": "GND", "kind": "analog", "pins": groups.get("GND", []),
+                            "board": True})
+        currents = [n[3:] for n in self.res.info["analog"] if n.startswith("#i:")]
+        return {"title": self.title, "t0": float(t[0]), "t1": float(t[-1]), "nets": nets,
+                "currents": currents, "has_pcb": self.pcb is not None,
+                "board_to_sim": self.board_to_sim, "meta": self.res.meta,
+                "pcb_name": Path(self.pcb.source).name if self.pcb is not None else ""}
+
+    def wave(self, net: str, t0: float, t1: float, px: int = 1000) -> dict:
+        """Analog: raw points, or per-pixel min/max when denser than the screen. Digital: the
+        level changes inside the window plus the level at ``t0``."""
+        px = max(16, min(int(px), 8000))
+        if net.startswith("i:"):
+            w = self.res.i(net[2:])
+            return self._analog_window(w.t, w.y, t0, t1, px, net)
+        if net in self._digital and net not in self._analog:
+            ev = self.res.d(net).events
+            before = [e for e in ev if e[0] <= t0]
+            inside = [e for e in ev if t0 < e[0] <= t1]
+            start = before[-1][1] if before else "Z"
+            return {"net": net, "kind": "digital", "start": str(start),
+                    "events": [[e[0], str(e[1])] for e in inside]}
+        w = self.res.v(net)
+        return self._analog_window(w.t, w.y, t0, t1, px, net)
+
+    @staticmethod
+    def _analog_window(t, y, t0, t1, px, net):
+        i0 = max(0, int(np.searchsorted(t, t0, "right")) - 1)
+        i1 = min(len(t), int(np.searchsorted(t, t1, "left")) + 1)
+        tt, yy = t[i0:i1], y[i0:i1]
+        if len(tt) <= 3 * px:
+            return {"net": net, "kind": "analog", "t": tt.tolist(), "y": yy.tolist()}
+        edges = np.linspace(tt[0], tt[-1], px + 1)
+        starts = np.unique(np.searchsorted(tt, edges[:-1], "left"))
+        starts = starts[starts < len(tt)]
+        lo = np.minimum.reduceat(yy, starts)
+        hi = np.maximum.reduceat(yy, starts)
+        tc = tt[starts]
+        return {"net": net, "kind": "minmax", "t": tc.tolist(), "lo": lo.tolist(),
+                "hi": hi.tolist()}
+
+    def values(self, t: float) -> dict:
+        """Every analog net's voltage at time ``t`` (for colouring the board)."""
+        res = self.res
+        k = int(np.clip(np.searchsorted(res.t, t), 1, len(res.t) - 1))
+        ta, tb = res.t[k - 1], res.t[k]
+        f = 0.0 if tb == ta else (t - ta) / (tb - ta)
+        out = {"GND": 0.0}
+        for n in self._analog:
+            col = res._analog[:, res._col[n]]
+            out[n] = _r(col[k - 1] + f * (col[k] - col[k - 1]))
+        for n in self._digital - set(self._analog):
+            lv = res.d(n).at(t)
+            out[n] = lv if isinstance(lv, int) else str(lv)
+        return {"t": t, "v": out}
+
+    # ---------------------------------------------------------------------------------------
+    def board(self) -> dict:
+        if self.pcb is None:
+            return {}
+        p = self.pcb
+        fps = []
+        for f in p.footprints.values():
+            pads = []
+            for d in f.pads:
+                pads.append({"n": d.number, "net": d.net, "x": _r(d.cx, 4), "y": _r(d.cy, 4),
+                             "a": d.angle, "shape": d.shape, "w": d.w, "h": d.h,
+                             "layers": d.layers, "drill": d.drill, "rr": d.roundrect_ratio,
+                             "poly": [[_r(x, 4), _r(y, 4)] for x, y in d.polygon]})
+            fps.append({"ref": f.ref, "value": f.value, "x": f.x, "y": f.y, "a": f.angle,
+                        "layer": f.layer, "pads": pads})
+        tracks = [{"net": t.net, "layer": t.layer, "w": t.width,
+                   "p": [_r(t.x1, 4), _r(t.y1, 4), _r(t.x2, 4), _r(t.y2, 4)],
+                   "mid": [_r(t.mid[0], 4), _r(t.mid[1], 4)] if t.mid else None}
+                  for t in p.tracks]
+        vias = [{"net": v.net, "x": v.x, "y": v.y, "size": v.size, "drill": v.drill,
+                 "layers": v.layers} for v in p.vias]
+        zones = [{"net": z.net, "layer": z.layer,
+                  "polys": [[[_r(x, 3), _r(y, 3)] for x, y in poly] for poly in z.polygons]}
+                 for z in p.zones]
+        outline = [{"p": [t.x1, t.y1, t.x2, t.y2], "mid": list(t.mid) if t.mid else None}
+                   for t in p.outline]
+        xs = [q["x"] for f in fps for q in f["pads"]] + [o["p"][0] for o in outline]
+        ys = [q["y"] for f in fps for q in f["pads"]] + [o["p"][1] for o in outline]
+        bbox = [min(xs), min(ys), max(xs), max(ys)] if xs else [0, 0, 100, 100]
+        return {"copper": p.copper, "footprints": fps, "tracks": tracks, "vias": vias,
+                "zones": zones, "outline": outline, "bbox": bbox,
+                "board_to_sim": self.board_to_sim}
+
+    def highlight(self, net: str) -> dict:
+        """The board items of one simulation net (what the page highlights), for testing."""
+        if self.pcb is None:
+            return {}
+        names = [b for b, s in self.board_to_sim.items() if s == net]
+        out = {"pads": [], "tracks": 0, "vias": 0, "zones": 0}
+        for b in names:
+            it = self.pcb.net_items(b)
+            out["pads"] += [f"{d.ref}.{d.number}" for d in it["pads"]]
+            out["tracks"] += len(it["tracks"])
+            out["vias"] += len(it["vias"])
+            out["zones"] += len(it["zones"])
+        out["pads"].sort()
+        return out
+
+
+def nice_step(span: float, target: int = 8) -> float:
+    raw = span / max(1, target)
+    mag = 10 ** math.floor(math.log10(raw)) if raw > 0 else 1
+    for m in (1, 2, 5, 10):
+        if raw <= m * mag:
+            return m * mag
+    return 10 * mag

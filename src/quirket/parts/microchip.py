@@ -28,6 +28,15 @@ PINS_TQFP100 = {
     "RXD3": "63", "TXD3": "64",
     "PK7": "82", "PK6": "83", "PK5": "84", "PK4": "85",
     "PK3": "86", "PK2": "87", "PK1": "88", "PK0": "89",
+    "PD7": "50", "PG1": "52", "PC1": "54", "PC3": "56", "PC5": "58", "PC7": "60",
+}
+
+# Arduino Mega 2560 R3 pin names -> ATmega2560 port pins (Arduino variant "mega" pin map)
+MEGA_PINS = {
+    "D0": "RXD0", "D1": "TXD0", "D14": "TXD3", "D15": "RXD3", "D16": "TXD2", "D17": "RXD2",
+    "D18": "TXD1", "D19": "RXD1", "D30": "PC7", "D32": "PC5", "D34": "PC3", "D36": "PC1",
+    "D38": "PD7", "D40": "PG1", "A8": "PK0", "A9": "PK1", "A10": "PK2", "A11": "PK3",
+    "A12": "PK4", "A13": "PK5", "A14": "PK6", "A15": "PK7",
 }
 
 
@@ -148,19 +157,29 @@ class ATmega2560(Block):
     PK5 = Digital(number="84")
     PK6 = Digital(number="83")
     PK7 = Digital(number="82")
+    PC1 = Digital(number="54")
+    PC3 = Digital(number="56")
+    PC5 = Digital(number="58")
+    PC7 = Digital(number="60")
+    PD7 = Digital(number="50")
+    PG1 = Digital(number="52")
 
     f_cpu = Param(16e6, "Hz", "CPU clock (16 MHz crystal on rev C, assumption)")
     i_cc = Param(14e-3, "A", "active supply current at 16 MHz, 5 V (see model note)")
     baud = Param(115_200, "bit/s", "baud rate for all USARTs and soft UARTs")
     u2x = Param(True, "", "USART double speed (smaller baud error at 115.2k / 16 MHz)")
     firmware = Param(None, "", "async callable(mcu) run from t = 0")
+    soft_pins = Param((("PK0", "PK4"), ("PK1", "PK5"), ("PK2", "PK6"), ("PK3", "PK7")), "",
+                      "soft UARTs as (TX pin, RX pin) pairs")
+    channel_order = Param(("USART0", "USART1", "USART2", "USART3", "SOFT0", "SOFT1", "SOFT2",
+                           "SOFT3"), "", "which UARTs channels() returns, in order")
 
     def build(self, b):
         b.isource(self.VCC, self.GND, self.i_cc)
 
     async def process(self):
         self.usart = [Usart(self, n, f"TXD{n}", f"RXD{n}") for n in range(4)]
-        self.soft = [SoftUart(self, n, f"PK{n}", f"PK{n + 4}") for n in range(4)]
+        self.soft = [SoftUart(self, n, tx, rx) for n, (tx, rx) in enumerate(self.soft_pins)]
         for u in self.usart:
             u.configure(self.baud, u2x=self.u2x)
         for u in self.soft:
@@ -174,5 +193,7 @@ class ATmega2560(Block):
             await self.firmware(self)
 
     def channels(self):
-        """USART0-3 then soft UART 0-3: the eight rev C channels in order (assumption)."""
-        return self.usart + self.soft
+        """The UARTs named by ``channel_order`` (default USART0-3 then soft UART 0-3)."""
+        pick = {f"USART{i}": u for i, u in enumerate(self.usart)}
+        pick.update({f"SOFT{i}": u for i, u in enumerate(self.soft)})
+        return [pick[name] for name in self.channel_order]

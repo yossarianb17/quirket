@@ -19,3 +19,9 @@ vault/.obsidian/workspace*.json
 vault/.trash/
 validation/runs/**/scratch*/
 validation/runs/**/*.npz
+# saved simulation results
+*.qres
+boards/**/runs/
+
+# KiCad exports that ship with a board project (netlist, DRC/ERC, skew report)
+!boards/**/kicad/build/

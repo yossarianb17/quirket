@@ -1,0 +1,4 @@
+(fp_lib_table
+	(version 7)
+	(lib (name "rs422_uart")(type "KiCad")(uri "${KIPRJMOD}/lib/rs422_uart.pretty")(options "")(descr "RS422-UART project footprints"))
+)
