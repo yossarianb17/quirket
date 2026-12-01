@@ -181,3 +181,89 @@ def test_real_revc_imports_and_matches_its_layout():
     # the design's own length-matching report: RX1 P is 0.43 mm longer than N
     assert math.isclose(pcb.routed_length("/RX1_P") - pcb.routed_length("/RX1_N"), 0.43,
                         abs_tol=1e-3)
+
+
+def test_viewer_html_export_holds_the_run(tmp_path):
+    """The self-contained viewer page carries the stored samples exactly."""
+    import base64
+    import gzip
+    import json
+    import re
+
+    import numpy as np
+
+    from quirket.io.kicad_pcb import read_pcb
+    from quirket.project import load as load_project
+    from quirket.results import load as load_result
+    from quirket.viewer import ViewerData
+    from quirket.viewer.export import export_html
+
+    q = tmp_path / "revc.qres"
+    _, _res = load_project(Path(__file__).parent.parent / "boards" / "rs422_uart_revC").run(
+        save_to=q)
+    saved = load_result(q)
+    data = ViewerData(saved, read_pcb(saved.meta["pcb"]), title="rev C")
+    html = export_html(data, tmp_path / "v.html").read_text()
+    payload = json.loads(re.search(r"window.__QUIRKET_STATIC=(.*?);</script>", html,
+                                   re.DOTALL).group(1).replace("<\\/", "</"))
+    unpack = lambda s: np.frombuffer(gzip.decompress(base64.b64decode(s)), "<f8")
+    t, y = unpack(payload["t"]), unpack(payload["y"]).reshape(len(payload["cols"]), -1)
+    assert np.array_equal(t, saved.t)
+    for k, n in enumerate(payload["cols"]):
+        assert np.array_equal(y[k], saved._analog[:, saved._col[n]]), n
+    assert set(payload["digital"]) == set(saved.info["digital"]) - set(payload["cols"])
+    assert payload["board"]["footprints"]
+    assert "app.js" not in html and "style.css" not in html
+
+
+def test_viewer_session_opens_projects_and_results(tmp_path):
+    """The page's project field: resolve paths, refuse what it cannot run, load a result."""
+    import json
+    import time
+    import urllib.request
+
+    from quirket.viewer import serve
+    from quirket.viewer.session import resolve
+
+    board = Path(__file__).parent.parent / "boards" / "rs422_uart_revC"
+    assert resolve(str(board)) == ("project", board / "quirket.toml")
+    assert resolve(str(board / "kicad")) == ("project", board / "quirket.toml")
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    (bare / "x.kicad_pro").write_text("{}")
+    with pytest.raises(ValueError, match="without a quirket.toml"):
+        resolve(str(bare))
+    with pytest.raises(ValueError, match="does not exist"):
+        resolve(str(tmp_path / "nope"))
+
+    from quirket.project import load as load_project
+
+    q = tmp_path / "revc.qres"
+    load_project(board).run(save_to=q)
+    srv, url = serve(None, open_browser=False, block=False)
+    try:
+        get = lambda p: json.loads(urllib.request.urlopen(url + p).read())
+        assert get("api/info")["empty"]
+
+        def post(path, header=True):
+            req = urllib.request.Request(url + "api/load", data=json.dumps({"path": path}).encode(),
+                                         headers={"X-Quirket": "1"} if header else {})
+            try:
+                return json.loads(urllib.request.urlopen(req).read())
+            except urllib.error.HTTPError as e:
+                return {"http": e.code}
+
+        assert post(str(q), header=False) == {"http": 404}  # other pages cannot load things
+        assert "error" in post(str(tmp_path / "nope"))
+        st = post(str(q))
+        for _ in range(100):
+            st = get("api/status")
+            if st["state"] != "running":
+                break
+            time.sleep(0.1)
+        assert st["state"] == "ready" and st["version"] == 1
+        info = get("api/info")
+        assert not info.get("empty") and info["has_pcb"] and info["source"] == str(q)
+        assert any(n["name"] == "TX1_P" and n["vmax"] > 3 for n in info["nets"])
+    finally:
+        srv.shutdown()

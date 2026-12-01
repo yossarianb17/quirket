@@ -1,0 +1,101 @@
+"""What the viewer server is showing, and loading another project or result into it.
+
+``Session.load(path)`` accepts a project (a folder holding ``quirket.toml``, or the ``.toml``
+itself), which it runs and saves to ``<project>/runs/<name>.qres``, or a saved ``.qres``. Runs
+happen on a background thread; the page polls ``status()`` and reloads when ``version`` moves.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+import traceback
+from pathlib import Path
+
+
+def open_result(qres, pcb=None, title=""):
+    """A ViewerData for a saved result, linked to ``pcb`` or the PCB the run recorded."""
+    from quirket.io.kicad_pcb import read_pcb
+    from quirket.results import load
+    from quirket.viewer.data import ViewerData
+
+    res = load(qres)
+    pcb_path = pcb or res.meta.get("pcb") or None
+    board = read_pcb(pcb_path) if pcb_path and Path(pcb_path).exists() else None
+    return ViewerData(res, board, title=title or Path(qres).stem)
+
+
+def resolve(path: str) -> tuple[str, Path]:
+    """("result", file) or ("project", quirket.toml); ValueError explains anything else."""
+    p = Path(path).expanduser()
+    if not p.exists():
+        raise ValueError(f"{p} does not exist")
+    if p.is_file() and p.suffix == ".qres":
+        return "result", p
+    if p.is_file() and p.suffix == ".toml":
+        return "project", p
+    if p.is_dir() and (p / "quirket.toml").exists():
+        return "project", p / "quirket.toml"
+    if p.is_file() and p.suffix in (".kicad_pro", ".kicad_sch", ".kicad_pcb", ".net"):
+        p = p.parent
+    if p.is_dir() and (p / "quirket.toml").exists():
+        return "project", p / "quirket.toml"
+    if p.is_dir() and any(p.glob("*.kicad_pro")) and (p.parent / "quirket.toml").exists():
+        return "project", p.parent / "quirket.toml"  # the KiCad files sit in a subfolder
+    if p.is_dir() and any(p.glob("*.kicad_pro")):
+        raise ValueError(f"{p} is a KiCad project without a quirket.toml. Add one beside it to "
+                         "say what powers the board and what plugs into it, then open it again.")
+    raise ValueError(f"{p}: open a folder with a quirket.toml, a .toml file or a .qres file")
+
+
+class Session:
+    def __init__(self, data=None, path: str = ""):
+        self.data = data
+        self.version = 0
+        self.path = path
+        self.state = "ready" if data is not None else "empty"
+        self.message = ""
+        self.started = 0.0
+        self._lock = threading.Lock()
+
+    def status(self) -> dict:
+        busy = self.state == "running"
+        return {"state": self.state, "message": self.message, "path": self.path,
+                "version": self.version,
+                "elapsed": round(time.time() - self.started, 1) if busy else None}
+
+    def load(self, path: str) -> dict:
+        with self._lock:
+            if self.state == "running":
+                return {"error": "a run is already in progress"}
+            try:
+                kind, target = resolve(path)
+            except ValueError as e:
+                self.state, self.message = ("ready" if self.data else "empty"), ""
+                return {"error": str(e)}
+            self.state, self.message, self.started = "running", f"loading {target.name}", time.time()
+            self.path = str(path)
+        threading.Thread(target=self._work, args=(kind, target), daemon=True).start()
+        return self.status()
+
+    def _work(self, kind, target):
+        try:
+            if kind == "project":
+                from quirket.project import load as load_project
+
+                pr = load_project(target)
+                self.message = f"running {pr.root.name}"
+                out = pr.root / "runs" / f"{pr.root.name}.qres"
+                out.parent.mkdir(parents=True, exist_ok=True)
+                pr.run(save_to=out)
+                data = open_result(out, pr.file("pcb"), title=pr.root.name)
+            else:
+                data = open_result(target)
+            with self._lock:
+                self.data, self.state, self.message = data, "ready", ""
+                self.version += 1
+        except Exception as e:  # noqa: BLE001 - shown to the person in the page
+            traceback.print_exc()
+            with self._lock:
+                self.state = "error"
+                self.message = f"{type(e).__name__}: {e}"

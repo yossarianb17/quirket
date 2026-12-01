@@ -42,15 +42,17 @@ class ViewerData:
                 groups.setdefault(net, []).append(f"{blk}.{pin}")
         on_board = set(self.board_to_sim.values())
         nets = []
-        for n in self._analog:
+        res = self.res
+        for n in self._analog:  # whole-run range, for a fixed voltage colour scale
+            col = res._analog[:, res._col[n]]
             nets.append({"name": n, "kind": "analog", "pins": groups.get(n, []),
-                         "board": n in on_board})
+                         "board": n in on_board, "vmin": _r(col.min()), "vmax": _r(col.max())})
         for n in sorted(self._digital - set(self._analog)):
             nets.append({"name": n, "kind": "digital", "pins": groups.get(n, []),
                          "board": n in on_board})
         if "GND" in on_board:  # the reference node is not a recorded column but is on boards
             nets.insert(0, {"name": "GND", "kind": "analog", "pins": groups.get("GND", []),
-                            "board": True})
+                            "board": True, "vmin": 0.0, "vmax": 0.0})
         currents = [n[3:] for n in self.res.info["analog"] if n.startswith("#i:")]
         return {"title": self.title, "t0": float(t[0]), "t1": float(t[-1]), "nets": nets,
                 "currents": currents, "has_pcb": self.pcb is not None,

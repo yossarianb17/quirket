@@ -10,10 +10,23 @@
 <header>
   <span id="title">Quirket</span>
   <span id="range"></span>
+  <form id="projform" autocomplete="off">
+    <input id="proj" list="recent" spellcheck="false"
+      placeholder="Project folder, quirket.toml or .qres file"
+      title="A folder with a quirket.toml (it is run, then shown), a .toml file, or a saved .qres result">
+    <datalist id="recent"></datalist>
+    <button id="projopen" type="submit">Open</button>
+    <button id="projrerun" type="button" title="Run this project again, keeping the signals you have open">Run again</button>
+    <span id="projstatus" role="status"></span>
+  </form>
   <span class="spacer"></span>
   <button id="fit" title="Show the whole run (F)">Fit</button>
-  <label class="tog" title="Colour every net on the board by its voltage at cursor A">
-    <input type="checkbox" id="vcolor"> Board voltage at cursor</label>
+  <label class="tog" title="How the board's copper is coloured">Board
+    <select id="bmode">
+      <option value="signal">Signal colours</option>
+      <option value="volt">Voltage at cursor A, all nets</option>
+      <option value="voltsel">Voltage at cursor A, selected nets</option>
+    </select></label>
   <button id="play" title="Sweep cursor A across the visible window">Play</button>
 </header>
 <main>
@@ -22,16 +35,51 @@
     <div id="netcount"></div>
     <ul id="nets"></ul>
   </aside>
+  <div class="split" id="split-side" title="Drag to resize"></div>
   <section id="waves">
-    <div id="readout"></div>
-    <div id="wavewrap"><canvas id="wavecanvas"></canvas></div>
-    <div id="hint">Click a net to add it. Wheel zooms, drag pans, click sets cursor A,
-      shift-click cursor B, Delete removes the selected row.</div>
+    <div id="tabs">
+      <button class="tab on" id="tab-waves">Waveforms</button>
+      <button class="tab" id="tab-an">Analysis</button>
+    </div>
+    <div id="wavepane">
+      <div id="readout"></div>
+      <canvas id="ovcanvas" title="Whole run. Drag the box to move, its edges to resize, elsewhere to pick a range. Double-click to fit."></canvas>
+      <div id="wavewrap"><canvas id="wavecanvas"></canvas></div>
+      <div id="hint">Drag to pan. Drag on the time ruler (or ctrl-drag) to zoom to a range. Wheel zooms.
+        Click sets cursor A, shift-click B; drag a cursor to move it. Drag a row's bottom edge to
+        resize it. Click a colour square to change the colour. Delete removes the selected row.</div>
+    </div>
+    <div id="anpane" hidden>
+      <div id="anbar">
+        <label>View <select id="an-type">
+          <option value="eye">Eye diagram</option>
+          <option value="hist">Histogram</option>
+          <option value="fft">Spectrum</option>
+          <option value="xy">XY plot</option>
+        </select></label>
+        <label><span id="an-sig-l">Signal</span> <select id="an-sig"></select></label>
+        <label id="an-minus-l">minus <select id="an-minus"></select></label>
+        <label id="an-ui-l" title="Unit interval (bit time). Accepts 8.68u, 1e-6, 115200 baud is 8.68u.">UI
+          <input id="an-ui" size="8"> <button id="an-auto">Auto</button></label>
+        <label id="an-bins-l">Bins <input id="an-bins" size="4" value="80"></label>
+        <label id="an-logf-l" class="tog"><input type="checkbox" id="an-logf" checked> log f</label>
+        <label>Span <select id="an-span">
+          <option value="view">Visible window</option>
+          <option value="cursors">Between cursors A and B</option>
+          <option value="all">Whole run</option>
+        </select></label>
+      </div>
+      <div id="anwrap"><canvas id="ancanvas"></canvas></div>
+      <div id="anstats"></div>
+    </div>
   </section>
+  <div class="split" id="split-board" title="Drag to resize"></div>
   <section id="board" hidden>
     <div id="boardbar">
       <span id="layers"></span>
       <span class="spacer"></span>
+      <label class="tog" title="Hide the copper of every net that is not in the waveforms"><input type="checkbox" id="onlysel"> Only selected nets</label>
+      <label class="tog" title="Voltage labels beside the selected nets; drag one to move it, double-click to put it back"><input type="checkbox" id="vlabels" checked> Labels</label>
       <label class="tog"><input type="checkbox" id="refs" checked> Refs</label>
       <label class="tog"><input type="checkbox" id="flip"> Bottom view</label>
       <button id="bfit">Fit board</button>
@@ -39,6 +87,7 @@
     <div id="boardwrap"><canvas id="boardcanvas"></canvas><div id="tip" hidden></div></div>
   </section>
 </main>
+<input type="color" id="colorpick" tabindex="-1" aria-label="Signal colour">
 <script src="app.js"></script>
 </body>
 </html>

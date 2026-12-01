@@ -13,7 +13,16 @@ _TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=
           ".css": "text/css; charset=utf-8"}
 
 
-def make_handler(data):
+EMPTY_INFO = {"empty": True, "title": "", "t0": 0.0, "t1": 1.0, "nets": [], "currents": [],
+              "has_pcb": False, "board_to_sim": {}, "meta": {}, "pcb_name": ""}
+
+
+def make_handler(session):
+    """``session`` is a Session (or, for older callers, a ViewerData)."""
+    from quirket.viewer.session import Session
+
+    if not isinstance(session, Session):
+        session = Session(session)
     static = resources.files("quirket.viewer") / "static"
     board_cache: dict = {}
 
@@ -32,21 +41,38 @@ def make_handler(data):
         def _json(self, obj, code=200):
             self._send(json.dumps(obj, separators=(",", ":")).encode(), "application/json", code)
 
+        def do_POST(self):
+            # a custom header forces a CORS preflight, which this server never grants, so
+            # other web pages cannot make it load or run anything
+            if urlparse(self.path).path != "/api/load" or self.headers.get("X-Quirket") != "1":
+                return self._send(b"not found", "text/plain", 404)
+            try:
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+                return self._json(session.load(str(body["path"])))
+            except (KeyError, ValueError, TypeError) as e:
+                return self._json({"error": str(e)}, 400)
+
         def do_GET(self):
             u = urlparse(self.path)
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
+            data = session.data
             try:
+                if u.path == "/api/status":
+                    return self._json(session.status())
+                if u.path.startswith("/api/") and data is None:
+                    return self._json(EMPTY_INFO if u.path == "/api/info" else {"error": "nothing loaded"})
                 if u.path == "/api/info":
-                    return self._json(data.info())
+                    return self._json(dict(data.info(), source=session.path))
                 if u.path == "/api/wave":
                     return self._json(data.wave(q["net"], float(q["t0"]), float(q["t1"]),
                                                 int(q.get("px", 1000))))
                 if u.path == "/api/values":
                     return self._json(data.values(float(q["t"])))
                 if u.path == "/api/board":
-                    if "b" not in board_cache:
+                    if board_cache.get("v") != session.version:
                         board_cache["b"] = json.dumps(data.board(),
                                                       separators=(",", ":")).encode()
+                        board_cache["v"] = session.version
                     return self._send(board_cache["b"], "application/json")
             except (KeyError, ValueError) as e:
                 return self._json({"error": str(e)}, 400)
@@ -60,9 +86,12 @@ def make_handler(data):
     return Handler
 
 
-def serve(data, port: int = 0, open_browser: bool = True, block: bool = True):
-    """Serve ``data`` (a ViewerData) on 127.0.0.1; returns the server (and its URL)."""
-    srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(data))
+def serve(data=None, port: int = 0, open_browser: bool = True, block: bool = True, path=""):
+    """Serve ``data`` (a ViewerData, or None to start empty) on 127.0.0.1; returns the server
+    and its URL. The page can open another project or result (``/api/load``)."""
+    from quirket.viewer.session import Session
+
+    srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(Session(data, str(path or ""))))
     url = f"http://127.0.0.1:{srv.server_address[1]}/"
     if open_browser:
         threading.Timer(0.3, lambda: webbrowser.open(url)).start()
