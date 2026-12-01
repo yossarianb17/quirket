@@ -1,0 +1,49 @@
+{
+ "commit": "2c10976ecb",
+ "ngspice": "ngspice-42",
+ "checks": [
+  {
+   "check": "B1 envelope vs demodulated ngspice ngspice-42 transient, steady state before and after the step (relative)",
+   "worst": 0.00016996684806993773,
+   "tol": 0.001,
+   "pass": true
+  },
+  {
+   "check": "B1 settling after the step at OUT (ngspice, to 1 %), ns; filter group delay at the carrier 2.60 ns; quasi-static envelope: 0 ns",
+   "worst": 5.999999999999974,
+   "tol": null,
+   "pass": true
+  },
+  {
+   "check": "B2 snapshot S vs Circuit.sparams of the same network",
+   "worst": 0.0,
+   "tol": 1e-12,
+   "pass": true
+  },
+  {
+   "check": "B2 envelope gain vs 20 log|S21| of the snapshot at the carrier (dB)",
+   "worst": 1.5768636396629176e-15,
+   "tol": 1e-09,
+   "pass": true
+  },
+  {
+   "check": "B3 SP4T state gains (settled and mid-transition) vs closed form (dB)",
+   "worst": 6.815881192778761e-10,
+   "tol": 1e-09,
+   "pass": true
+  },
+  {
+   "check": "B3 SP4T transitions start at the control edges (s)",
+   "worst": 0.0,
+   "tol": 1e-15,
+   "pass": true
+  },
+  {
+   "check": "B4 amplifier gain vs closed form at the transient's VDD (dB)",
+   "worst": 4.4516212938106037e-10,
+   "tol": 1e-06,
+   "pass": true
+  }
+ ],
+ "pass": true
+}

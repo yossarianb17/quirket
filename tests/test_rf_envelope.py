@@ -114,3 +114,14 @@ def test_front_end_example_runs():
     res = mod.main()
     g = res.rf.gain_db("RX", "ANT")
     assert g.at(0.5e-6) < -50 and g.at(5.5e-6) > 14
+
+
+def test_switch_states_are_passive():
+    for n in (1, 2, 4, 8):
+        for iso in (15.0, 30.0):
+            for absorptive in (True, False):
+                for on in range(n + 1):
+                    s = throw_matrix(n, on, 0.5, iso, 20.0, absorptive)
+                    assert np.linalg.svd(s, compute_uv=False)[0] <= 1 + 1e-12
+                    if on:
+                        assert abs(s[on, 0]) == pytest.approx(10 ** (-0.5 / 20))
