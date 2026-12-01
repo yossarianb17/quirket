@@ -1,7 +1,7 @@
 ---
 milestone: M6-rf
 phase: RF bridge (old phase 3)
-status: in progress (stage A and B1 gates passed)
+status: in progress (stage A, B1, B2 gates passed)
 release_of_record: none yet
 ---
 # M6-rf
@@ -24,7 +24,7 @@ complex envelope on the same timeline as the digital and analog parts.
 |---|---|---|---|
 | A | Network algebra, Touchstone, `Circuit.ac` / `sparams`, ideal / RLGC / microstrip lines | scikit-rf, ngspice .ac, closed forms, Pozar Ex. 3.7; tolerances in [[Run 20261201-m6a-checks]] | pass |
 | B1 | Circuit envelope, quasi-static: RF nets re-solved at the carrier as switch / bias states change; snapshots at a time | demodulated ngspice transient (steady state) and stage A AC; tolerances in [[Run 20261201-m6b1-checks-2]] | pass |
-| B2 | Viewer RF mode (envelope traces, snapshot plots at the cursor) | renders the B1 example | not started |
+| B2 | Viewer RF mode (envelope traces, snapshot plots at the cursor) | page vs saved result (B5 in [[Run 20261201-m6b2-checks]]) | pass |
 | B3 | Envelope dynamics (group delay of filters and lines) | demodulated ngspice transient through the step | not started |
 | C | Nonlinear RF blocks (amplifier P1dB / IP3, mixer) on the shared timeline | datasheet curves of a named part | not started |
 | D | Microstrip from `.kicad_pcb` geometry (with M5) | field-solver or measured line | not started |
@@ -36,6 +36,7 @@ Plan and order: [[RF - stage plan]].
 - Conventions, Touchstone coverage: [[RF - network core]]
 - Small-signal at the DC bias, port Norton drive, AC-only blocks: [[RF - AC and S-parameter analysis]]
 - RF pins and domain, envelope solve after the transient, switch and amp blocks: [[RF - envelope]]
+- Viewer: RF power rows, snapshot pane at the cursor: [[RF - viewer mode]]
 - Line formulas and the choices between published variants: [[RF - line models]]
 - Found on the way: Newton stopped while a diode was still limited ([[Core - solver]],
   [[Newton must not converge while a junction is limited]])
@@ -47,5 +48,5 @@ Plan and order: [[RF - stage plan]].
 - [ ] Coupled microstrip, CPW, stripline, discontinuities (bends, tees, steps)
 
 ## Links
-- Runs: [[Run 20261201-m6a-checks]], [[Run 20261201-m6b1-checks-2]]
+- Runs: [[Run 20261201-m6a-checks]], [[Run 20261201-m6b1-checks-2]], [[Run 20261201-m6b2-checks]]
 - Lessons applied: [[ngspice T line needs a small max step]] (AC has no step; noted for B)

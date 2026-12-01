@@ -1,7 +1,7 @@
 """Write the viewer as one self-contained HTML file (no server, nothing to install).
 
 The page holds the run's samples (float64, gzip, base64), the digital events and the board, and
-answers the same four requests the server does (``info``, ``wave``, ``values``, ``board``) in the
+answers the same requests the server does (``info``, ``wave``, ``values``, ``board``, ``snap``) in the
 browser. Open it from disk or share it; it needs a browser with ``DecompressionStream`` (Chrome
 80+, Firefox 113+, Safari 16.4+).
 """
@@ -34,8 +34,17 @@ def static_payload(data) -> dict:
             continue
         digital[n] = [[float(t), lv if isinstance(lv, int) else str(lv)]
                       for t, lv in res.d(n).events]
-    return {"info": data.info(), "board": data.board(), "cols": cols, "n": len(res.t),
-            "t": _pack(res.t), "y": _pack(block), "digital": digital}
+    out = {"info": data.info(), "board": data.board(), "cols": cols, "n": len(res.t),
+           "t": _pack(res.t), "y": _pack(block), "digital": digital}
+    rf = getattr(res, "rf", None)
+    if rf is not None:
+        dbm = np.stack([rf.dbm(n).y for n in rf.nets])
+        s = rf.s
+        out["rf"] = {"nets": ["rf:" + n for n in rf.nets], "n": int(rf.t.size), "t": _pack(rf.t),
+                     "y": _pack(dbm), "state": [int(x) for x in rf.state],
+                     "f": rf.f.tolist(), "ports": rf.ports, "fc": rf.fc,
+                     "shape": list(s.shape), "re": _pack(s.real), "im": _pack(s.imag)}
+    return out
 
 
 def export_html(data, path) -> Path:

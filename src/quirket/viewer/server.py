@@ -85,6 +85,8 @@ def make_handler(session):
                 if u.path == "/api/wave":
                     return self._json(data.wave(q["net"], float(q["t0"]), float(q["t1"]),
                                                 int(q.get("px", 1000))))
+                if u.path == "/api/snap":
+                    return self._json(data.snap(float(q.get("t", "0"))))
                 if u.path == "/api/values":
                     return self._json(data.values(float(q["t"])))
                 if u.path == "/api/board":

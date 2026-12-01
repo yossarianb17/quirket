@@ -9,7 +9,9 @@ snapshot gives S21 over frequency at any time.
 Every part here is synthetic (generic switch numbers, hand-picked filter values, a flat 15 dB
 amplifier): no board design data.
 
-Usage: python examples/rf_front_end_envelope.py [plot.png]
+Usage: python examples/rf_front_end_envelope.py [plot.png] [run.qres]
+Then ``quirket view run.qres`` (or ``--html page.html``) shows the RF power traces next to the
+logic and supply traces, with the S-parameter snapshot at the cursor.
 """
 
 from __future__ import annotations
@@ -99,7 +101,7 @@ def settle(w, t0, tol_db=0.5):
     return 0.0 if off.size == 0 else t[min(off[-1] + 1, t.size - 1)] - t0
 
 
-def main(plot=None):
+def main(plot=None, qres=None):
     c = front_end()
     res = c.run(6e-6, rf_points=601)
     g = res.rf.gain_db("RX", "ANT")
@@ -139,8 +141,14 @@ def main(plot=None):
         fig.tight_layout()
         fig.savefig(plot, dpi=110)
         print(f"plot: {plot}")
+    if qres:
+        from quirket.results import save
+
+        save(res, qres, {"view": {"nets": ["BAND", "LNA_EN", "VDD_LNA", "rf:LNA_IN", "rf:RX"],
+                                  "a": 5e-6}})
+        print(f"result: {qres}")
     return res
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else None)
+    main(sys.argv[1] if len(sys.argv) > 1 else None, sys.argv[2] if len(sys.argv) > 2 else None)

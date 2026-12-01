@@ -93,6 +93,17 @@
     </div>
     <div id="boardwrap"><canvas id="boardcanvas"></canvas><div id="tip" hidden></div></div>
   </section>
+  <div class="split off" id="split-rf" title="Drag to resize"></div>
+  <section id="rfsnap" hidden>
+    <div id="snapbar">
+      <b>RF snapshot at cursor A</b>
+      <span id="snapsel"></span>
+      <span class="spacer"></span>
+      <label class="tog" title="Phase instead of magnitude"><input type="checkbox" id="snapdeg"> Phase</label>
+    </div>
+    <div id="snapinfo"></div>
+    <div id="snapwrap"><canvas id="snapcanvas"></canvas></div>
+  </section>
 </main>
 <dialog id="browse" aria-label="Open a project">
   <div id="br-head">

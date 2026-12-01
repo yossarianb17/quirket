@@ -167,6 +167,20 @@ class Envelope:
         env = np.interp(t, self.t, ph.real) + 1j * np.interp(t, self.t, ph.imag)
         return np.real(env * np.exp(2j * math.pi * self.fc * t))
 
+    def states(self):
+        """Distinct RF states in order of first use: (state index per sample, first time of each)."""
+        order, idx = {}, np.zeros(self.t.size, dtype=np.int32)
+        first = []
+        for i, key in enumerate(self.keys):
+            if key not in order:
+                order[key] = len(order)
+                first.append(float(self.t[i]))
+            idx[i] = order[key]
+        return idx, first
+
+    def default_freqs(self, n=241):
+        return np.linspace(0.25 * self.fc, 1.75 * self.fc, n) if self.fc else np.zeros(0)
+
     def snapshot(self, t: float, freqs, ports=None, z0=50.0) -> Network:
         """S-parameters of the RF network with the block states at time ``t``.
 

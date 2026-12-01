@@ -125,3 +125,30 @@ def test_switch_states_are_passive():
                     assert np.linalg.svd(s, compute_uv=False)[0] <= 1 + 1e-12
                     if on:
                         assert abs(s[on, 0]) == pytest.approx(10 ** (-0.5 / 20))
+
+
+def test_saved_run_carries_envelope_and_snapshots(tmp_path):
+    from quirket.results import load, save
+    from quirket.viewer.data import ViewerData
+    from quirket.viewer.export import export_html, static_payload
+
+    res = spdt().run(2e-6, rf_points=51)
+    p = save(res, tmp_path / "spdt.qres", {"view": {"nets": ["SEL", "rf:O2"]}})
+    back = load(p)
+    assert np.allclose(back.rf.dbm("O1").y, res.rf.dbm("O1").y)
+    assert back.rf.ports == ["SRC", "L1", "L2"]
+    assert np.allclose(back.rf.snapshot(1.5e-6).interp([2e9]).s[0],
+                       res.rf.snapshot(1.5e-6, [2e9]).s[0], atol=1e-12)
+    data = ViewerData(back)
+    info = data.info()
+    rf_nets = [n["name"] for n in info["nets"] if n["kind"] == "rf"]
+    assert {"rf:IN", "rf:O1", "rf:O2"} <= set(rf_nets)
+    assert info["rf"]["fc"] == 2e9
+    w = data.wave("rf:O2", 0.0, 2e-6)
+    assert w["kind"] == "analog" and max(w["y"]) == pytest.approx(-0.5, abs=1e-6)
+    snap = data.snap(1.5e-6)
+    k = int(np.argmin(np.abs(np.asarray(snap["f"]) - 2e9)))
+    assert snap["db"][2][0][k] == pytest.approx(-0.5, abs=1e-3)
+    assert "rf" in static_payload(data)
+    html = export_html(data, tmp_path / "v.html").read_text()
+    assert "rfsnap" in html and "__QUIRKET_STATIC" in html
