@@ -73,10 +73,11 @@ def _led(i_s, n):
     return make
 
 
-# Lite-On LTST-C191KGKT (AlInGaP green 0603): VF 2.0 V typ at 20 mA; n = 2 assumed, i_s from
-# that point. Datasheet not in the repo; values from memory (confirmed: no).
+# Lite-On LTST-C191KGKT (AlInGaP green 0603), spec DS22-2000-228 rev L: VF 1.9-2.4 V at 20 mA
+# (3.3), about 2.0 V on the typical IF-VF curve (fig. 2); n = 2 assumed, i_s from that point.
+# Model note: vault/Shared/Models/LTST-C191KGKT.md.
 register(Part("LTST-C191KGKT", ["LTST-C191KGKT*"], _led(3.2e-19, 2.0),
-              "green 0603 LED, diode fitted to VF = 2.0 V at 20 mA (unverified)"))
+              "green 0603 LED, diode fitted to VF = 2.0 V at 20 mA (DS22-2000-228 fig. 2)"))
 register(Part("ATmega2560", ["ATMEGA2560*"],
               lambda ref, pins, **kw: bind_by_number(ATmega2560, ref, pins, **kw),
               "Microchip ATmega2560, TQFP-100 pin numbers", aliases=["microchip.ATmega2560"]))

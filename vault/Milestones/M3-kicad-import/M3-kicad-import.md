@@ -21,7 +21,7 @@ a board development toolchain.
 | Target | Reference | Tolerance | Status |
 |---|---|---|---|
 | Real rev C project imports | import report | no unflagged parts, no board Python | pass ([[Run 20261201-revc-gate]]) |
-| M2 gate on the real export | M2 gate | passes; diff vs reconstruction reported | pass, 273.0 mA vs ~300 mA; it is a Mega shield ([[Rev C setup]]) |
+| M2 gate on the real export | M2 gate | passes; diff vs reconstruction reported | pass, 273.0 mA vs ~300 mA; it is a Mega shield ([[Run 20261201-revc-gate-2]]) |
 | Schematic vs PCB cross-check | `.kicad_pcb` nets | clean on rev C; catches a renamed net | pass on rev C; catches rename and short on a demo |
 | Parser robustness | 3+ open KiCad projects | no crash; unmapped parts flagged | pass, KiCad demos |
 | PCB reader geometry | KiCad Gerber X2 pad flashes | 0.001 mm, same net | pass, 13 demo boards + rev C fab Gerbers |
@@ -36,6 +36,8 @@ Plan: [[Roadmap - priorities after M2]] and the plan doc
 - `.kicad_pcb` reader and schematic-to-board cross-check ([[PCB reader]]).
 - `quirket.toml` + `.qres` results + `quirket import|check|run`
   ([[Project file, results file and CLI]]); rev C setup in `boards/rs422_uart_revC/`.
+- Rev C: AM26C31 enables modelled (DE = D40 + R9; DE low gives high-Z drivers); pins and
+  values cite datasheets ([[Rev C setup]], [[Run 20261201-revc-gate-2]]).
 - Gate checks without rev C: `validation/m3_gate.py` ([[Run 20261201-m3-checks]]).
 
 ## Open items

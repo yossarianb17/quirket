@@ -7,3 +7,4 @@ page or figure), the block class that implements it, and validation status.
 - [[AM26C32]]: RS-422 receiver (M1)
 - [[Cable 24AWG 120 ohm]]: twisted pair (M1, assumption)
 - [[ATmega2560]]: MCU, behavioral (M2)
+- [[LTST-C191KGKT]]: green LED, diode fit (M3, rev C)

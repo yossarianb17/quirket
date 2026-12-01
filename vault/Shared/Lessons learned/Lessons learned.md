@@ -13,6 +13,7 @@ none yet
 - [[Threaded BLAS stalls small solves]]
 - [[ngspice T line needs a small max step]]
 - [[KiCad 9 files need kicad-cli 9]]
+- [[Datasheet PDFs open through the desktop browser]]
 
 ## Process
 none yet
