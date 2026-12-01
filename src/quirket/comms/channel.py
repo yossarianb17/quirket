@@ -71,8 +71,9 @@ class Switched:
     channel of the state then in force (quasi-static: each state's filter has run on the whole
     input, so ringing that started in an earlier state is not carried over)."""
 
-    def __init__(self, channels, state_of_t, t0: float = 0.0):
+    def __init__(self, channels, state_of_t, t0: float = 0.0, noise_state: int = -1):
         self.channels = list(channels)
+        self.noise_state = int(noise_state)
         self.state_of_t = state_of_t
         self.t0 = float(t0)
         self.fc = self.channels[0].fc
@@ -82,8 +83,9 @@ class Switched:
         return max(c.pad(fs) for c in self.channels)
 
     def response(self, f_bb):
-        """Response of the last state (what the receiver's noise sees once settled)."""
-        return self.channels[-1].response(f_bb)
+        """Response of state ``noise_state`` (default the last): the one the semi-analytic
+        noise is referred through (pick the state the receiver is synchronised in)."""
+        return self.channels[self.noise_state].response(f_bb)
 
     def apply(self, x, fs, pad=None):
         pad = self.pad(fs) if pad is None else pad
@@ -96,5 +98,5 @@ class Switched:
         return y
 
 
-def switched(channels, state_of_t, t0: float = 0.0) -> Switched:
-    return Switched(channels, state_of_t, t0)
+def switched(channels, state_of_t, t0: float = 0.0, noise_state: int = -1) -> Switched:
+    return Switched(channels, state_of_t, t0, noise_state)
