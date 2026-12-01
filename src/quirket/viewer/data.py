@@ -54,7 +54,16 @@ class ViewerData:
             nets.insert(0, {"name": "GND", "kind": "analog", "pins": groups.get("GND", []),
                             "board": True, "vmin": 0.0, "vmax": 0.0})
         currents = [n[3:] for n in self.res.info["analog"] if n.startswith("#i:")]
-        return {"title": self.title, "t0": float(t[0]), "t1": float(t[-1]), "nets": nets,
+        rf = getattr(self.res, "rf", None)
+        rf_info = None
+        if rf is not None:
+            for n in rf.nets:
+                y = rf.dbm(n).y
+                nets.append({"name": "rf:" + n, "kind": "rf", "pins": groups.get(n, []),
+                             "board": False, "vmin": _r(y.min(), 3), "vmax": _r(y.max(), 3)})
+            rf_info = {"fc": rf.fc, "ports": rf.ports, "z0": list(rf.z0),
+                       "f0": float(rf.f[0]), "f1": float(rf.f[-1]), "states": int(rf.s.shape[0])}
+        return {"rf": rf_info, "title": self.title, "t0": float(t[0]), "t1": float(t[-1]), "nets": nets,
                 "currents": currents, "has_pcb": self.pcb is not None,
                 "board_to_sim": self.board_to_sim, "meta": self.res.meta,
                 "pcb_name": Path(self.pcb.source).name if self.pcb is not None else ""}
@@ -65,6 +74,9 @@ class ViewerData:
         px = max(16, min(int(px), 8000))
         if net.startswith("i:"):
             w = self.res.i(net[2:])
+            return self._analog_window(w.t, w.y, t0, t1, px, net)
+        if net.startswith("rf:"):
+            w = self.res.rf.dbm(net[3:])
             return self._analog_window(w.t, w.y, t0, t1, px, net)
         if net in self._digital and net not in self._analog:
             ev = self.res.d(net).events
@@ -106,6 +118,20 @@ class ViewerData:
             lv = res.d(n).at(t)
             out[n] = lv if isinstance(lv, int) else str(lv)
         return {"t": t, "v": out}
+
+    def snap(self, t: float) -> dict:
+        """S-parameters (dB and degrees) of the RF network in its state at time ``t``."""
+        rf = getattr(self.res, "rf", None)
+        if rf is None:
+            return {"error": "no RF in this run"}
+        k = rf.state_at(t)
+        s = rf.s[k]
+        db = 20 * np.log10(np.maximum(np.abs(s), 1e-15))
+        deg = np.degrees(np.angle(s))
+        n = s.shape[1]
+        return {"t": t, "state": k, "f": rf.f.tolist(), "ports": rf.ports, "fc": rf.fc,
+                "db": [[db[:, i, j].tolist() for j in range(n)] for i in range(n)],
+                "deg": [[deg[:, i, j].tolist() for j in range(n)] for i in range(n)]}
 
     # ---------------------------------------------------------------------------------------
     def board(self) -> dict:
