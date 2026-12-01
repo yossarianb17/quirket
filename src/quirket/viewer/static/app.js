@@ -8,7 +8,7 @@ const ROW_H = 64, DIG_H = 30, LABEL_W = 170, AXIS_H = 26;
 
 const S = {
   info: null, t0: 0, t1: 1, full: [0, 1], rows: [], sel: -1, cursorA: null, cursorB: null,
-  colorIdx: 0, board: null, values: null, vcolor: false, layersOn: {}, flip: false,
+  colorIdx: 0, board: null, values: null, vcolor: false, vsel: false, onlySel: false, layersOn: {}, flip: false,
   view: null, sim2board: {}, hover: null, showRefs: true, open: new Set(), zsel: null,
 };
 // per-viewer conveniences (pane sizes, open groups); the page works without them
@@ -688,32 +688,63 @@ function layerColor(l, i) { return LAYER_COLORS[l] || ["#8fbc5a", "#c8a43d", "#9
 
 function simNet(boardNet) { return S.board.board_to_sim[boardNet]; }
 
+// Board colouring. Signal colours: nets in the waveforms in their row colour, the rest dim.
+// Voltage modes: colour by the voltage at cursor A on all nets (S.vcolor) or only on the nets
+// in the waveforms (S.vcolor && S.vsel). "Only selected nets" hides every other net's copper.
 function netStyle(boardNet) {
-  // colour of a board net: its waveform colour, or voltage colour, or dim
   const sn = simNet(boardNet);
   const row = sn !== undefined ? S.rows.find((r) => r.net === sn) : null;
-  if (row) return { color: row.color, alpha: 1, lit: true };
-  if (S.vcolor && S.values && sn !== undefined && typeof S.values.v[sn] === "number") {
-    return { color: voltColor(S.values.v[sn]), alpha: 0.95, lit: true };
+  if (S.onlySel && !row) return { color: null, alpha: 0, lit: false, hidden: true };
+  const v = S.values && sn !== undefined ? S.values.v[sn] : undefined;
+  if (S.vcolor && (row || !S.vsel)) {
+    if (typeof v === "number") return { color: voltColor(v), alpha: 0.95, lit: true };
+    if (v !== undefined) return { color: voltColor(digitalVolts(v, sn)), alpha: 0.95, lit: true };
   }
-  return { color: null, alpha: S.rows.length ? 0.22 : 0.6, lit: false };
+  if (row && !S.vcolor) return { color: row.color, alpha: 1, lit: true };
+  return { color: null, alpha: S.rows.length || S.vcolor ? 0.22 : 0.6, lit: false };
+}
+function digitalVolts(level, net) {  // a digital level drawn as its rail, so 1 reads as high
+  const [lo, hi] = S.vrange || [0, 5];
+  return level === "1" || level === "H" || level === 1 ? hi : level === "0" || level === "L" || level === 0 ? lo : (lo + hi) / 2;
 }
 
 function voltColor(v) {
-  const [lo, hi] = S.vrange;
+  const [lo, hi] = S.vrange || [0, 1];
   const f = Math.max(0, Math.min(1, (v - lo) / (hi - lo || 1)));
-  // blue (low) - grey (mid) - red (high)
+  const c = voltRGB(f);
+  return `rgb(${c[0]},${c[1]},${c[2]})`;
+}
+function voltRGB(f) {  // blue (low) - grey (mid) - red (high)
   const a = [70, 120, 220], m = [150, 150, 150], b = [235, 80, 60];
   const mix = (p, q, s) => p.map((x, i) => Math.round(x + (q[i] - x) * s));
-  const c = f < 0.5 ? mix(a, m, f * 2) : mix(m, b, (f - 0.5) * 2);
-  return `rgb(${c[0]},${c[1]},${c[2]})`;
+  return f < 0.5 ? mix(a, m, f * 2) : mix(m, b, (f - 0.5) * 2);
+}
+
+// The colour scale is fixed by the whole run of the nets being coloured, so a colour means the
+// same voltage at every cursor position (and while Play runs).
+function updateVRange() {
+  const names = S.vsel ? new Set(S.rows.map((r) => r.net)) : null;
+  let lo = Infinity, hi = -Infinity;
+  for (const n of S.info.nets) {
+    if (n.vmin === undefined || (names && !names.has(n.name)) || (!names && !n.board)) continue;
+    lo = Math.min(lo, n.vmin); hi = Math.max(hi, n.vmax);
+  }
+  if (!isFinite(lo)) { lo = 0; hi = 5; }
+  if (hi - lo < 1e-6) { lo -= 0.5; hi += 0.5; }
+  S.vrange = [lo, hi];
+}
+
+function setBoardMode(m) {
+  S.vcolor = m !== "signal"; S.vsel = m === "voltsel";
+  $("bmode").value = m;
+  updateVRange();
+  if (S.vcolor) loadValues(); else drawBoard();
 }
 
 async function loadValues() {
   if (S.cursorA === null) S.cursorA = (S.t0 + S.t1) / 2;
   S.values = await api(`/api/values?t=${S.cursorA}`);
-  const nums = Object.values(S.values.v).filter((x) => typeof x === "number");
-  S.vrange = S.vrangeFixed || [Math.min(0, ...nums), Math.max(...nums)];
+  updateVRange();
   drawBoard();
 }
 
@@ -745,6 +776,7 @@ function padOnLayer(p, layer) {
 
 function drawBoard() {
   if (!S.board || !S.view) return;
+  if (S.vcolor) updateVRange();
   const cv = $("boardcanvas");
   const [ctx, w, h] = layoutCanvas(cv);
   ctx.fillStyle = "#101214"; ctx.fillRect(0, 0, w, h);
@@ -764,6 +796,7 @@ function drawBoard() {
     for (const z of S.board.zones) {
       if (z.layer !== layer) continue;
       const st = netStyle(z.net);
+      if (st.hidden) continue;
       ctx.globalAlpha = st.lit ? 0.45 : st.alpha * 0.35;
       ctx.fillStyle = st.color || base;
       ctx.beginPath();
@@ -774,6 +807,7 @@ function drawBoard() {
     for (const t of S.board.tracks) {
       if (t.layer !== layer) continue;
       const st = netStyle(t.net);
+      if (st.hidden) continue;
       const draw = () => {
         ctx.globalAlpha = st.alpha; ctx.strokeStyle = st.color || base;
         ctx.lineWidth = Math.max(1, t.w * s);
@@ -791,6 +825,7 @@ function drawBoard() {
       const on = S.board.copper.some((l) => S.layersOn[l] !== false && padOnLayer(p, l));
       if (!on) continue;
       const st = netStyle(p.net);
+      if (st.hidden) { if (S.onlySel) ghostPad(ctx, p, P, s); continue; }
       ctx.globalAlpha = st.lit ? 1 : st.alpha;
       ctx.fillStyle = st.color || "#b8a15a";
       drawPad(ctx, p, P, s);
@@ -798,6 +833,7 @@ function drawBoard() {
   }
   for (const v of S.board.vias) {
     const st = netStyle(v.net);
+    if (st.hidden) continue;
     ctx.globalAlpha = st.lit ? 1 : st.alpha; ctx.fillStyle = st.color || "#9aa3ad";
     const [a, b] = P(v.x, v.y);
     ctx.beginPath(); ctx.arc(a, b, Math.max(1.5, (v.size / 2) * s), 0, 2 * Math.PI); ctx.fill();
@@ -810,9 +846,55 @@ function drawBoard() {
     ctx.fillStyle = "#d9dde3"; ctx.font = "11px system-ui"; ctx.textAlign = "center";
     for (const f of S.board.footprints) { const [a, b] = P(f.x, f.y); ctx.fillText(f.ref, a, b); }
   }
-  if (S.vcolor && S.values) {
-    ctx.fillStyle = "#8a919b"; ctx.textAlign = "left"; ctx.font = "11px system-ui";
-    ctx.fillText(`voltage at A = ${fmtT(S.values.t)}: blue ${S.vrange[0].toFixed(2)} V … red ${S.vrange[1].toFixed(2)} V`, 8, h - 8);
+  if (S.vcolor) drawVoltLegend(ctx, w, h);
+  if (S.vcolor && S.values) drawVoltLabels(ctx, P);
+}
+
+function ghostPad(ctx, p, P, s) {  // other nets' pads as faint outlines, for orientation
+  ctx.save(); ctx.globalAlpha = 0.18; ctx.fillStyle = "#6c737c"; drawPad(ctx, { ...p, drill: 0 }, P, s); ctx.restore();
+}
+
+function drawVoltLegend(ctx, w, h) {
+  const [lo, hi] = S.vrange, bw = Math.min(220, w * 0.4), x = 10, y = h - 22;
+  const g = ctx.createLinearGradient(x, 0, x + bw, 0);
+  for (const f of [0, 0.25, 0.5, 0.75, 1]) { const c = voltRGB(f); g.addColorStop(f, `rgb(${c})`); }
+  ctx.globalAlpha = 1; ctx.fillStyle = "#101214cc"; ctx.fillRect(x - 6, y - 18, bw + 12, 36);
+  ctx.fillStyle = g; ctx.fillRect(x, y, bw, 8);
+  ctx.fillStyle = "#c4c9d0"; ctx.font = "11px system-ui";
+  ctx.textAlign = "left"; ctx.fillText(fmtV(lo, "V"), x, y + 19);
+  ctx.textAlign = "right"; ctx.fillText(fmtV(hi, "V"), x + bw, y + 19);
+  ctx.textAlign = "center";
+  ctx.fillText(S.values ? `at A = ${fmtT(S.values.t)}` + (S.vsel ? ", selected nets" : "") : "place cursor A", x + bw / 2, y - 5);
+}
+
+function drawVoltLabels(ctx, P) {
+  // each selected net's voltage, written once beside its pad nearest the board centre
+  const [x0, y0, x1, y1] = S.board.bbox, mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+  ctx.font = "600 11px system-ui"; ctx.textAlign = "left";
+  const placed = [];
+  for (const r of S.rows) {
+    const v = S.values.v[r.net];
+    if (v === undefined) continue;
+    let best = null, bd = Infinity;
+    for (const f of S.board.footprints) for (const p of f.pads) {
+      if (simNet(p.net) !== r.net) continue;
+      const d = Math.hypot(p.x - mx, p.y - my);
+      if (d < bd) { bd = d; best = p; }
+    }
+    if (!best) continue;
+    const dig = r.kind === "digital";
+    const lvl = dig ? (v === 1 || v === "1" || v === "H" ? "1 (high)" : v === 0 || v === "0" || v === "L" ? "0 (low)" : String(v)) : null;
+    const txt = `${r.net} ${dig ? lvl : typeof v === "number" ? fmtV(v, "V") : v}`;
+    const tw = ctx.measureText(txt).width;
+    const [a, b0] = P(best.x, best.y);
+    let b = b0;  // stack labels that would overlap
+    const hit = (yy) => placed.some((q) => a + 7 < q[0] + q[2] && q[0] < a + 15 + tw && yy - 9 < q[1] + 16 && q[1] < yy + 7);
+    for (let k = 0; k < 20 && hit(b); k++) b += 17;
+    placed.push([a + 7, b - 9, tw + 8]);
+    if (b !== b0) { ctx.strokeStyle = r.color; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(a, b0); ctx.lineTo(a + 7, b - 1); ctx.stroke(); }
+    ctx.globalAlpha = 0.85; ctx.fillStyle = "#0c0e10"; ctx.fillRect(a + 7, b - 9, tw + 8, 16);
+    ctx.globalAlpha = 1; ctx.fillStyle = r.color; ctx.fillRect(a + 7, b - 9, 3, 16);
+    ctx.fillStyle = "#e6e9ee"; ctx.fillText(txt, a + 13, b + 3);
   }
 }
 
@@ -949,6 +1031,7 @@ async function initBoard() {
   });
   $("flip").onchange = (e) => { S.flip = e.target.checked; drawBoard(); };
   $("refs").onchange = (e) => { S.showRefs = e.target.checked; drawBoard(); };
+  $("onlysel").onchange = (e) => { S.onlySel = e.target.checked; drawBoard(); };
   $("bfit").onclick = fitBoard;
   setupBoardEvents();
   requestAnimationFrame(fitBoard);
@@ -1302,7 +1385,7 @@ let playing = null;
 function togglePlay() {
   if (playing) { cancelAnimationFrame(playing); playing = null; $("play").classList.remove("on"); return; }
   $("play").classList.add("on");
-  if (!S.vcolor) { $("vcolor").checked = true; S.vcolor = true; }
+  if (!S.vcolor) setBoardMode(S.rows.length ? "voltsel" : "volt");
   const span = S.t1 - S.t0, t0 = performance.now(), dur = 8000;
   let busy = false;
   const tick = async (now) => {
@@ -1325,7 +1408,7 @@ async function main() {
   renderNetList();
   $("search").oninput = renderNetList;
   $("fit").onclick = fitTime;
-  $("vcolor").onchange = (e) => { S.vcolor = e.target.checked; if (S.vcolor) loadValues(); else drawBoard(); };
+  $("bmode").onchange = (e) => setBoardMode(e.target.value);
   $("play").onclick = togglePlay;
   S.open = new Set(store.get("open", []));
   renderNetList();
@@ -1339,7 +1422,8 @@ async function main() {
   const params = new URLSearchParams(location.search);
   for (const n of (params.get("nets") || "").split(",").filter(Boolean)) await addRow(n);
   if (params.has("a")) S.cursorA = parseFloat(params.get("a"));
-  if (params.has("vcolor")) { $("vcolor").checked = true; S.vcolor = true; await loadValues(); }
+  if (params.has("vcolor")) setBoardMode(params.get("vcolor") === "sel" ? "voltsel" : "volt");
+  if (params.has("only")) { S.onlySel = true; $("onlysel").checked = true; drawBoard(); }
   drawWaves();
 }
 

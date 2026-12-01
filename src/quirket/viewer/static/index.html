@@ -12,8 +12,12 @@
   <span id="range"></span>
   <span class="spacer"></span>
   <button id="fit" title="Show the whole run (F)">Fit</button>
-  <label class="tog" title="Colour every net on the board by its voltage at cursor A">
-    <input type="checkbox" id="vcolor"> Board voltage at cursor</label>
+  <label class="tog" title="How the board's copper is coloured">Board
+    <select id="bmode">
+      <option value="signal">Signal colours</option>
+      <option value="volt">Voltage at cursor A, all nets</option>
+      <option value="voltsel">Voltage at cursor A, selected nets</option>
+    </select></label>
   <button id="play" title="Sweep cursor A across the visible window">Play</button>
 </header>
 <main>
@@ -65,6 +69,7 @@
     <div id="boardbar">
       <span id="layers"></span>
       <span class="spacer"></span>
+      <label class="tog" title="Hide the copper of every net that is not in the waveforms"><input type="checkbox" id="onlysel"> Only selected nets</label>
       <label class="tog"><input type="checkbox" id="refs" checked> Refs</label>
       <label class="tog"><input type="checkbox" id="flip"> Bottom view</label>
       <button id="bfit">Fit board</button>

@@ -90,3 +90,5 @@ body.dragging, body.dragging * { user-select: none; }
   font-variant-numeric: tabular-nums; min-height: 30px; }
 #anstats b { color: var(--text); font-weight: 500; }
 @media (max-width: 900px) { .split { display: none; } #board { flex: none !important; } }
+#bmode { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 4px;
+  font: inherit; padding: 2px 4px; }
