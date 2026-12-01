@@ -1,4 +1,4 @@
-"""M6 stage B1 checks: the quasi-static circuit envelope.
+"""M6 stage B1 and B2 checks: the quasi-static circuit envelope and its viewer page.
 
 Each check compares Quirket with a reference at a tolerance stated here, before the run:
 
@@ -375,7 +375,8 @@ def write_note(out, run_id, r):
         "Plot: `validation/runs/M6-rf/" + run_id + "/checks.png`.", "",
         "## Verdict and next step", "",
         ("All gated checks pass: the B1 envelope may feed design conclusions about steady RF "
-         "levels and state timing within these tolerances. It does not resolve envelope changes "
+         "levels and state timing within these tolerances, and the viewer page shows the saved "
+         "envelope and snapshots unchanged (B5). It does not resolve envelope changes "
          "faster than the network's group delay (see the B1 settling row): that is stage B3."
          if r["pass"] else "Not passed; see FAIL rows."),
     ]) + "\n"

@@ -61,8 +61,10 @@ res.rf.dbm("RX")                        # power into 50 ohm at a net, dBm
 res.rf.snapshot(5e-6, freqs)            # S-parameters with the block states at t = 5 us
 ```
 
-Quasi-static for now: the RF network settles instantly, so envelope changes faster than its
-group delay are not resolved. Example: `python examples/rf_front_end_envelope.py plot.png`;
+Saved runs keep the envelope: `quirket view run.qres` lists RF nets as `rf:NET` power rows
+(dBm) beside the logic and supply rows, and an RF snapshot pane shows the S-parameters of the
+state at cursor A. Quasi-static for now: the RF network settles instantly, so envelope changes faster than its
+group delay are not resolved. Example: `python examples/rf_front_end_envelope.py plot.png run.qres`;
 checks against demodulated ngspice transients: `python validation/m6b_checks.py`.
 
 ## Direction
