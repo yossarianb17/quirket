@@ -153,16 +153,13 @@ class Circuit:
                     seen.setdefault(n, None)
         return list(seen)
 
-    # run -----------------------------------------------------------------------------------------
-    def run(self, stop: float, record=None, method="trap", reltol=1e-3, abstol_v=1e-6,
-            abstol_i=1e-9, max_step=None, first_step=1e-12, lte_factor=1.0) -> Result:
+    def _setup(self, opts):
+        """Elaborate, build the engine and wire the digital side (shared by run and AC)."""
         self._elaborate()
         kernel = Kernel()
         for blk in self.blocks.values():
             blk._kernel = kernel
         node_names = self.nodes()
-        opts = Options(method, reltol, abstol_v, abstol_i, max_step, first_step,
-                       lte_factor=lte_factor)
         index = {n: i for i, n in enumerate(node_names)}
 
         def ix(n):
@@ -171,7 +168,6 @@ class Circuit:
         watches = [Watch(ix(p), ix(n), hi, lo, fn, init, name)
                    for p, n, hi, lo, fn, init, name in self._watches]
         engine = Engine(self._elements, node_names, kernel, watches, opts)
-        # digital wiring
         for blk in self.blocks.values():
             for pname, fn in blk.handlers():
                 net = blk._nets.get(pname)
@@ -180,6 +176,39 @@ class Circuit:
             proc = getattr(blk, "process", None)
             if proc is not None and inspect.iscoroutinefunction(proc):
                 kernel.start(proc())
+        return engine, kernel, watches, node_names, index
+
+    # small-signal frequency domain ---------------------------------------------------------------
+    def ac(self, freqs, inject, gmin=1e-12):
+        """Small-signal node voltages for AC current injections at the DC operating point.
+
+        ``inject`` maps a net (or a ``(p, n)`` pair) to a complex current pushed into p and out of
+        n. Returns :class:`quirket.rf.analysis.ACResult`.
+        """
+        from quirket.rf.analysis import ac
+
+        return ac(self, freqs, inject, gmin=gmin)
+
+    def sparams(self, freqs, ports, z0=50.0, gmin=1e-12):
+        """S-parameters seen at ``ports`` (nets or ``(p, n)`` pairs) with reference ``z0``.
+
+        Returns :class:`quirket.rf.Network`. Each port is terminated in its reference impedance.
+        """
+        from quirket.rf.analysis import sparams
+
+        return sparams(self, freqs, ports, z0=z0, gmin=gmin)
+
+    # run -----------------------------------------------------------------------------------------
+    def run(self, stop: float, record=None, method="trap", reltol=1e-3, abstol_v=1e-6,
+            abstol_i=1e-9, max_step=None, first_step=1e-12, lte_factor=1.0) -> Result:
+        opts = Options(method, reltol, abstol_v, abstol_i, max_step, first_step,
+                       lte_factor=lte_factor)
+        engine, kernel, watches, node_names, index = self._setup(opts)
+        ac_only = [e.name for e in self._elements if e.ac_only]
+        if ac_only:
+            raise ValueError(
+                f"{', '.join(ac_only[:5])}: frequency-domain only (S-parameter or lossy-line "
+                f"blocks); use Circuit.ac or Circuit.sparams. Transient for these is M6 stage B.")
         if record == "all":
             rec_nets = list(node_names)
         elif record is None:
