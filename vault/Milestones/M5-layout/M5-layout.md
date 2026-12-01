@@ -29,7 +29,8 @@ Plan: [[Layout - plan and first target]], plan doc
 https://claude.ai/artifact/EeiYoCmdPocSQP5zq2AH12.
 
 ## Design today
-Per-net copper graph: [[Layout - net graph]]. Expected effect on rev C is small (longest signal route 48.6 mm, about 0.3 ns,
+Per-net copper graph: [[Layout - net graph]], shown in the viewer's Layout tab
+([[Viewer - layout tab]]). Expected effect on rev C is small (longest signal route 48.6 mm, about 0.3 ns,
 against a 31 ns bit); rev C proves the plumbing and gives 5 V droop and crosstalk numbers.
 
 ## Split with M6 stage D (proposed, confirmed: no)
