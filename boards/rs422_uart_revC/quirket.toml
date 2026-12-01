@@ -33,6 +33,9 @@ supply = "MEGA_5V"
 # CH1-CH3 on Serial1-3, CH4-CH8 SoftwareSerial (README "Mega pin map")
 channels = [["D18", "D19"], ["D16", "D17"], ["D14", "D15"], ["D30", "A8"], ["D32", "A9"],
             ["D34", "A10"], ["D36", "A11"], ["D38", "A12"]]
+# DE (D40) to the AM26C31 G pins, R9 10k pull-up to +5V; G# is tied to +5V. README: "high or
+# not configured = drivers on; low = high-Z". The sketch leaves it as an input (reset state).
+gpio = { D40 = "input" }
 
 [params.MEGA]
 baud = 115200

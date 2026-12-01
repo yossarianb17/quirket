@@ -135,3 +135,17 @@ class Pull(Block):
 
     async def process(self):
         self.y.set(self.level)
+
+
+class Tie(Block):
+    """A digital input strapped to a supply rail: a constant strong level (1 or 0) on its own
+    digital net. ``quirket.library.tie_rail_inputs`` inserts these where a schematic wires a
+    logic input (an enable, say) straight to +5V or GND. The input draws no modelled current.
+    """
+
+    y = Digital(out=True, number="2")
+    rail = Analog(number="1")
+    level = Param(1, "", "1 for a rail above ground, 0 for ground")
+
+    async def process(self):
+        self.y.set(self.level)

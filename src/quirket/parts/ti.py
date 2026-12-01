@@ -10,7 +10,7 @@ from quirket.core.block import Analog, Block, Digital, Param
 
 
 class AM26C31(Block):
-    """One channel of the AM26C31 quadruple differential line driver (enable assumed active).
+    """One channel of the AM26C31 quadruple differential line driver, with its enables.
 
     SLLS103P section 5.5 (typ, VCC = 5 V): VOL 0.2 V at 20 mA; |VOD| 3.1 V into 100 ohm;
     ICC 100 uA per package with no load. Section 5.7: tPLH/tPHL 7 ns typ; differential
@@ -18,6 +18,14 @@ class AM26C31(Block):
     pull-up (51 ohm) fits |VOD| typ; with it VOH at -20 mA is 3.97 V (datasheet typ 3.4 V).
     ``t_ramp`` is calibrated by validation/benches/calibrate_am26c31.py so the differential
     10-90 % time into 100 ohm is 5 ns.
+
+    Enables (section 4 and table 7-1, shared by all four drivers of a package): G (pin 4,
+    active high) and G# (pin 12, active low). Outputs drive when G is high or G# is low, and
+    are high impedance (both legs off) when G is low and G# is high. A floating or unknown
+    enable level counts as not enabling. With neither enable pin connected the driver is always
+    on (benches that leave them out). An unconnected one of the two is taken as inactive. Enable
+    and disable take effect after tPZH/tPZL 10 ns and tPHZ/tPLZ 7 ns typ (section 5.7); the
+    level at t = 0 applies at once. Off-state leakage (IOZ <= 20 uA) is not modelled.
     """
 
     A = Digital(number="1")
@@ -25,26 +33,50 @@ class AM26C31(Block):
     Z = Analog(number="3")
     VCC = Analog(number="16")
     GND = Analog(number="8")
+    G = Digital(number="4")
+    G_N = Digital(number="12")
 
     r_up = Param(51.3, "ohm", "pull-up resistance (fits |VOD| = 3.1 V into 100 ohm, SLLS103P 5.5)")
     r_dn = Param(10.0, "ohm", "pull-down resistance (fits VOL = 0.2 V at 20 mA, SLLS103P 5.5)")
     t_pd = Param(7e-9, "s", "propagation delay A to Y/Z, typ (SLLS103P 5.7)")
     t_ramp = Param(5.6675e-9, "s", "output control ramp; gives tr(OD) = 5 ns typ (calibrated)")
     i_q = Param(25e-6, "A", "quiescent supply current per channel (100 uA per package, 5.5)")
+    t_en = Param(10e-9, "s", "output enable time tPZH / tPZL, typ (SLLS103P 5.7)")
+    t_dis = Param(7e-9, "s", "output disable time tPHZ / tPLZ, typ (SLLS103P 5.7)")
 
     def build(self, b):
+        # None: no enable pins, always on; False: off until the enable nets have levels
+        en0 = (False if self.G.connected or self.G_N.connected else None)
+        self.enabled = en0
         self.out_y = b.driver(self.Y, rail_hi=self.VCC, rail_lo=self.GND, r_up=self.r_up,
-                              r_dn=self.r_dn, t_rise=self.t_ramp, init=1)
+                              r_dn=self.r_dn, t_rise=self.t_ramp, init=1, enable=en0)
         self.out_z = b.driver(self.Z, rail_hi=self.VCC, rail_lo=self.GND, r_up=self.r_up,
-                              r_dn=self.r_dn, t_rise=self.t_ramp, init=0)
+                              r_dn=self.r_dn, t_rise=self.t_ramp, init=0, enable=en0)
         if self.i_q:
             b.isource(self.VCC, self.GND, self.i_q)
+
+    def enable_state(self) -> bool:
+        """Table 7-1: on when G is high or G# is low."""
+        g = self.G.value if self.G.connected else 0
+        g_n = self.G_N.value if self.G_N.connected else 1
+        return g == 1 or g_n == 0
 
     @Block.on(A)
     def a_changed(self, level, t):
         hi = 1 if level == 1 else 0
         self.out_y.set(hi, after=self.t_pd)
         self.out_z.set(1 - hi, after=self.t_pd)
+
+    @Block.on(G)
+    @Block.on(G_N)
+    def enable_changed(self, level, t):
+        on = self.enable_state()
+        if on == self.enabled:
+            return
+        self.enabled = on
+        after = 0.0 if t <= 0.0 else (self.t_en if on else self.t_dis)
+        self.out_y.enable(on, after=after)
+        self.out_z.enable(on, after=after)
 
 
 class AM26C32(Block):
@@ -102,7 +134,8 @@ def am26c31_channels(ref: str, pin_net: dict[str, str], **params):
         if not pin_net.get(a):
             continue
         out.append(AM26C31(f"{ref}.{ch}", A=pin_net.get(a), Y=pin_net.get(y), Z=pin_net.get(z),
-                           VCC=pin_net.get("16"), GND=pin_net.get("8"), **params))
+                           VCC=pin_net.get("16"), GND=pin_net.get("8"), G=pin_net.get("4"),
+                           G_N=pin_net.get("12"), **params))
     return out
 
 

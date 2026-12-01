@@ -14,7 +14,7 @@ from quirket.blocks import Capacitor, Resistor, VSource
 from quirket.bridges import TwistedPair
 from quirket.digital import UartRx, UartTx, prbs_bytes
 from quirket.io.kicad import Rule, build_circuit, parse_value, read_netlist
-from quirket.library import default_rules
+from quirket.library import default_rules, tie_rail_inputs
 from quirket.parts.microchip import ATmega2560
 from quirket.parts.ti import AM26C31, AM26C32, am26c31_channels, am26c32_channels
 
@@ -85,6 +85,7 @@ def make_board(netlist=DEFAULT_NETLIST, n_bytes=4, baud=115_200, cable_m=10.0,
         board.add(VSource("V_FAR", p="VCC_FAR", n="GND", dc=5.0))
         for ch in range(1, 9):
             add_far_end(board, ch, data[ch], baud, cable_m, cable_model)
+    tie_rail_inputs(board, ("+5V", "GND"))  # AM26C31 G and G# are strapped on this netlist
     return board, rows, nl
 
 

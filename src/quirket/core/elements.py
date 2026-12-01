@@ -315,43 +315,71 @@ class SwitchedStage(Element):
         self.g_up, self.g_dn = 1.0 / r_up, 1.0 / r_dn
         self.t_ramp = float(t_ramp)
         self.s = PWL([(0.0, s0)])
+        self.e: PWL | None = None  # output enable e(t), 0 = high impedance; None = always on
         self.started = False
+
+    def enable_control(self, e0: float = 1.0):
+        """Give the stage an output enable: both conductances scale with e(t) (0 = off)."""
+        self.e = PWL([(0.0, float(e0))])
+
+    def _ramp(self, attr: str, level: float, t_start: float):
+        level = float(level)
+        if not self.started:
+            setattr(self, attr, PWL([(0.0, level)]))
+            return
+        pw = getattr(self, attr)
+        s_now = pw(t_start)
+        k = bisect.bisect_right(pw.t, t_start)
+        del pw.t[k:]
+        del pw.v[k:]
+        if pw.t[-1] < t_start:
+            pw.t.append(t_start)
+            pw.v.append(s_now)
+        dur = self.t_ramp * abs(level - s_now)
+        if dur > 0:
+            pw.t.append(t_start + dur)
+            pw.v.append(level)
 
     def command(self, level: float, t_start: float):
         """Ramp s(t) to ``level`` starting at ``t_start``; mid-ramp commands start from now."""
-        level = float(level)
-        if not self.started:
-            self.s = PWL([(0.0, level)])
-            return
-        s_now = self.s(t_start)
-        k = bisect.bisect_right(self.s.t, t_start)
-        del self.s.t[k:]
-        del self.s.v[k:]
-        if self.s.t[-1] < t_start:
-            self.s.t.append(t_start)
-            self.s.v.append(s_now)
-        dur = self.t_ramp * abs(level - s_now)
-        if dur > 0:
-            self.s.t.append(t_start + dur)
-            self.s.v.append(level)
+        self._ramp("s", level, t_start)
+
+    def enable(self, level: float, t_start: float):
+        """Ramp the enable e(t) to ``level`` (1 on, 0 high impedance) from ``t_start``."""
+        if self.e is None:
+            self.enable_control(1.0)
+        self._ramp("e", level, t_start)
 
     def stamp_tv(self, t, G):
         s = self.s(t)
+        e = 1.0 if self.e is None else self.e(t)
         hi, out, lo = self.ix
-        G.conductance(hi, out, self.g_up * s)
-        G.conductance(out, lo, self.g_dn * (1.0 - s))
+        G.conductance(hi, out, self.g_up * s * e)
+        G.conductance(out, lo, self.g_dn * (1.0 - s) * e)
 
     def next_breakpoint(self, t):
-        k = bisect.bisect_right(self.s.t, t * (1 + 1e-12) + 1e-21)
-        return self.s.t[k] if k < len(self.s.t) else math.inf
+        tq = t * (1 + 1e-12) + 1e-21
+        tn = math.inf
+        for pw in (self.s, self.e):
+            if pw is None:
+                continue
+            k = bisect.bisect_right(pw.t, tq)
+            if k < len(pw.t):
+                tn = min(tn, pw.t[k])
+        return tn
 
     def spice(self, nm):
         hi, out, lo = (nm(n) for n in self.nodes)
-        ctl = "s_" + "".join(ch if ch.isalnum() else "_" for ch in self.name)
-        return [
-            f"V{self.name}_s {ctl} 0 {self.s.spice()}",
-            f"B{self.name}_up {hi} {out} I=V({hi},{out})*V({ctl})*{self.g_up:.15g}",
-            f"B{self.name}_dn {out} {lo} I=V({out},{lo})*(1-V({ctl}))*{self.g_dn:.15g}",
+        base = "".join(ch if ch.isalnum() else "_" for ch in self.name)
+        ctl = "s_" + base
+        lines = [f"V{self.name}_s {ctl} 0 {self.s.spice()}"]
+        en = ""
+        if self.e is not None:
+            lines.append(f"V{self.name}_e e_{base} 0 {self.e.spice()}")
+            en = f"*V(e_{base})"
+        return lines + [
+            f"B{self.name}_up {hi} {out} I=V({hi},{out})*V({ctl}){en}*{self.g_up:.15g}",
+            f"B{self.name}_dn {out} {lo} I=V({out},{lo})*(1-V({ctl})){en}*{self.g_dn:.15g}",
         ]
 
 

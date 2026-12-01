@@ -12,6 +12,9 @@ Tolerances (stated before running):
   exactly what the far end sent (0 bit errors, 0 framing errors).
 * Supply: shield 5 V average over the traffic window within +/-20 % of the design review's
   ~300 mA (finding 2: "Up to about 300 mA from the Mega's 5 V with all 8 TX pairs terminated").
+* DE (D40) low, a second run: the AM26C31 outputs are high impedance (SLLS103P table 7-1), so
+  no far end decodes a byte, every far receiver input stays at its idle bias (at least
+  +0.2 V, the AM26C32 VIT+), and all 8 receive channels still decode with 0 errors.
 
 Usage: python validation/revc_gate.py [--run-id ID]
 """
@@ -89,6 +92,25 @@ def skew_check(pcb):
     return {"pairs": rows, "worst_mm": worst, "pass": worst <= 0.01}
 
 
+def de_low_check(t0, t_end):
+    """Second run with the sketch holding DE (D40) low: drivers off, receive path unaffected."""
+    pr = load(BOARD)
+    for fx in pr.config["fixture"]:
+        if fx["type"] == "arduino_mega":
+            fx["gpio"] = {"D40": "low"}
+    circuit, r = pr.run()
+    mcu = r.block("MEGA")
+    far_bytes = {ch: len(r.block(f"F{ch}RX").received) for ch in range(1, 9)}
+    rx_ok = all(bit_errors(circuit.data[ch], bytes(u.received))[0] == 0
+                and len(u.received) == len(circuit.data[ch]) and u.framing_errors == 0
+                for ch, u in enumerate(mcu.channels(), start=1))
+    v_min = min((r.v(f"F{ch}_RA") - r.v(f"F{ch}_RB")).min for ch in range(1, 9))
+    i_traffic = r.supply_current("V5", t0, t_end)
+    ok = not any(far_bytes.values()) and v_min >= 0.2 and rx_ok
+    return {"far_bytes": far_bytes, "far_vid_min_V": v_min, "rx_ok": rx_ok,
+            "i_traffic_A": i_traffic, "de_level": r.d("DE").events[-1][1], "pass": bool(ok)}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--run-id", default=dt.datetime.now(dt.UTC).strftime("%Y%m%d") + "-revc-gate")
@@ -129,6 +151,7 @@ def main(argv=None):
     groups = {k: v for k, v in sorted(groups.items(), key=lambda kv: -kv[1]) if abs(v) > 1e-6}
     ger, skew = gerber_check(pcb), skew_check(pcb)
     ok_sup = abs(i_traffic - ESTIMATE_A) <= TOL * ESTIMATE_A
+    de = de_low_check(t0, t_end)
 
     w = -r.i("V5")
     fig, ax = plt.subplots(2, 1, figsize=(9, 6))
@@ -150,12 +173,12 @@ def main(argv=None):
            "silent": silent, "pulls": pr.pulls, "crosscheck": cc.report(),
            "crosscheck_clean": cc.clean, "gerber": ger, "skew": skew, "channels": chans,
            "i_idle_A": i_idle, "i_traffic_A": i_traffic, "groups_A": groups,
-           "stats": r.stats}
+           "stats": r.stats, "de_low": de}
     res["pass_import"] = not silent
     res["pass_channels"] = bool(ok_ch)
     res["pass_supply"] = bool(ok_sup)
     res["pass"] = bool(not silent and cc.clean and ger["pass"] and skew["pass"] and ok_ch
-                       and ok_sup)
+                       and ok_sup and de["pass"])
     (out / "result.json").write_text(json.dumps(res, indent=1, default=str))
     (out / "mapping.md").write_text(report_table(pr.rows) + "\n")
     write_note(out, a.run_id, res)
@@ -178,12 +201,14 @@ def write_note(out, run_id, res):
              (f"- **Setup:** `{res['setup']}` (netlist from {res['netlist_tool']}); Arduino Mega "
               "fixture on header A1 (CH1-3 Serial1-3, CH4-8 soft UART), far end per channel "
               "10 m lossless cable to a 120 ohm + 1 k biased AM26C32 and an AM26C31 driving "
-              "back, 4 PRBS bytes each way at 115.2 kbit/s."),
+              "back, 4 PRBS bytes each way at 115.2 kbit/s. DE (D40) left as an input, so "
+              "R9 enables the drivers; the second run drives it low."),
              ("- **Reference:** the design's own fab Gerbers (X2 pad attributes) and "
               "`build/pair_skew.txt`; the design review's ~300 mA (finding 2)."),
              ("- **Tolerance (stated before the run):** no silent part; cross-check clean; pads "
               "within 0.001 mm with the same net; pair skews within 0.01 mm; 0 bit and framing "
-              "errors; traffic average within +/-20 % of 300 mA."),
+              "errors; traffic average within +/-20 % of 300 mA; with DE low no far-end byte, "
+              "far receiver inputs >= 0.2 V, receive channels clean."),
              f"- **Commit:** {res['commit']}", "", "## Result", "",
              (f"- Import: {yes(res['pass_import'])}, {len(res['mapping'])} parts, "
               f"{sum(1 for m in res['mapping'] if m['blocks'])} mapped; pull resistors made "
@@ -194,6 +219,11 @@ def write_note(out, run_id, res):
              (f"- Pair skew vs `pair_skew.txt`: {yes(res['skew']['pass'])}, 16 pairs, worst "
               f"difference {res['skew']['worst_mm']:.1e} mm."),
              f"- Channels: {yes(res['pass_channels'])}.",
+             (f"- DE (D40) low: {yes(res['de_low']['pass'])}. Bytes decoded at the far ends "
+              f"{sum(res['de_low']['far_bytes'].values())}; lowest far receiver input "
+              f"{res['de_low']['far_vid_min_V']:.3f} V (idle bias, needs >= 0.2 V); receive "
+              f"channels {'all clean' if res['de_low']['rx_ok'] else 'ERRORS'}; shield 5 V "
+              f"{res['de_low']['i_traffic_A'] * 1e3:.1f} mA over the same window."),
              (f"- Shield 5 V: idle {res['i_idle_A'] * 1e3:.1f} mA, traffic "
               f"{res['i_traffic_A'] * 1e3:.1f} mA against ~300 mA: {yes(res['pass_supply'])}. "
               "Plot `supply.png`."), "",

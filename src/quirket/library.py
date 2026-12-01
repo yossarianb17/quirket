@@ -263,3 +263,30 @@ def bridge_pull_resistors(circuit, rails=("+5V", "+3V3", "VCC", "GND")):
                 done.append(name)
                 break
     return done
+
+
+def tie_rail_inputs(circuit, rails=("+5V", "+3V3", "VCC", "GND")):
+    """Strap digital inputs that sit on a supply rail net to a constant level (``Tie``).
+
+    A schematic may wire a logic input, such as a driver enable, straight to +5V or GND, but the
+    engine keeps analog and digital nets apart. Each such input moves to a digital net
+    ``<rail>~tie`` driven by one ``Tie`` block per rail (level 0 for GND, else 1). Returns the
+    pins moved, as ``block.pin`` names. Call after every block (fixtures too) is added.
+    """
+    from quirket.blocks import Tie
+
+    moved, ties = [], {}
+    for blk in list(circuit.blocks.values()):
+        if isinstance(blk, Tie):
+            continue
+        for pname, pin in blk.pins().items():
+            net = blk._nets.get(pname)
+            if net not in rails or pin.domain != "digital":
+                continue
+            tnet = f"{net}~tie"
+            if net not in ties:
+                ties[net] = circuit.add(Tie(f"TIE_{net}", y=tnet, rail=net,
+                                            level=0 if net == "GND" else 1))
+            blk._nets[pname] = tnet
+            moved.append(f"{blk.name}.{pname}")
+    return moved

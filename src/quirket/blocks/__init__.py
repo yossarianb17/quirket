@@ -7,8 +7,9 @@ from quirket.blocks.passive import (
     ISource,
     Pull,
     Resistor,
+    Tie,
     VPulse,
     VSource,
 )
 
-__all__ = ["Capacitor", "Diode", "ISource", "Inductor", "Pull", "Resistor", "VPulse", "VSource"]
+__all__ = ["Capacitor", "Diode", "ISource", "Inductor", "Pull", "Resistor", "Tie", "VPulse", "VSource"]

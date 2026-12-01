@@ -32,6 +32,12 @@ class DriverHandle:
         t0 = (kernel.now if kernel else 0.0) + after
         self.stage.command(lv, t0)
 
+    def enable(self, on: bool, after: float = 0.0):
+        """Turn the output on, or to high impedance (both legs off), ``after`` seconds from now."""
+        kernel = self.block._kernel
+        t0 = (kernel.now if kernel else 0.0) + after
+        self.stage.enable(1.0 if on else 0.0, t0)
+
 
 class Builder:
     """Ready-made pieces a block's ``build()`` uses. Names are prefixed with the block name."""
@@ -82,13 +88,18 @@ class Builder:
         self.resistor(hi, mid, r_total * (1 - ratio))
         self.resistor(mid, lo, r_total * ratio)
 
-    def driver(self, out, rail_hi, rail_lo, r_up, r_dn=None, t_rise=5e-9, init=0):
+    def driver(self, out, rail_hi, rail_lo, r_up, r_dn=None, t_rise=5e-9, init=0,
+               enable=None):
         """CMOS output: ``out`` pulled to ``rail_hi`` through r_up or ``rail_lo`` through r_dn.
 
         ``t_rise`` is the time for the control to go fully from one rail to the other.
+        ``enable`` (True / False) gives the output a high-impedance state, switched with
+        ``handle.enable(on, after=dt)``; the value is the state at power-up. None: always on.
         """
         st = E.SwitchedStage(self._name("X"), _net(rail_hi), _net(out), _net(rail_lo),
                              r_up, r_dn if r_dn is not None else r_up, t_rise, s0=float(init))
+        if enable is not None:
+            st.enable_control(1.0 if enable else 0.0)
         self._add(st)
         return DriverHandle(st, self.block)
 

@@ -133,7 +133,8 @@ class SoftUart(Usart):
 
 
 class ATmega2560(Block):
-    """ATmega2560 at its pins: VCC/GND current, USART0-3 pins, PK0-PK7 soft UART pins.
+    """ATmega2560 at its pins: VCC/GND current, USART0-3 pins, PK0-PK7 soft UART pins, and
+    port pins driven as plain outputs (``gpio``, e.g. ``{"PG1": 1}`` for a driver enable).
 
     Soft UART n (0-3) transmits on PKn and receives on PK(n+4) (assumption for rev C channels
     5-8, flagged in the board note).
@@ -157,15 +158,19 @@ class ATmega2560(Block):
     PK5 = Digital(number="84")
     PK6 = Digital(number="83")
     PK7 = Digital(number="82")
-    PC1 = Digital(number="54")
-    PC3 = Digital(number="56")
-    PC5 = Digital(number="58")
-    PC7 = Digital(number="60")
-    PD7 = Digital(number="50")
-    PG1 = Digital(number="52")
+    PC1 = Digital(out=True, number="54")
+    PC3 = Digital(out=True, number="56")
+    PC5 = Digital(out=True, number="58")
+    PC7 = Digital(out=True, number="60")
+    PD7 = Digital(out=True, number="50")
+    PG1 = Digital(out=True, number="52")
 
-    f_cpu = Param(16e6, "Hz", "CPU clock (16 MHz crystal on rev C, assumption)")
-    i_cc = Param(14e-3, "A", "active supply current at 16 MHz, 5 V (see model note)")
+    f_cpu = Param(16e6, "Hz", "CPU clock (16 MHz on the Arduino Mega 2560)")
+    i_cc = Param(20e-3, "A", "active supply current, 16 MHz, 5 V, typ (2549Q fig. 32-2, I/O "
+                 "modules off)")
+    i_usart = Param(0.44e-3, "A", "added per USART in use at 16 MHz, 5 V, typ (2549Q table "
+                    "32-1: 220 uA at 8 MHz, scaled with clock)")
+    gpio = Param({}, "", "port pin -> 'input' (not driven), 0 / 1, or [[t, level], ...]")
     baud = Param(115_200, "bit/s", "baud rate for all USARTs and soft UARTs")
     u2x = Param(True, "", "USART double speed (smaller baud error at 115.2k / 16 MHz)")
     firmware = Param(None, "", "async callable(mcu) run from t = 0")
@@ -175,7 +180,21 @@ class ATmega2560(Block):
                            "SOFT3"), "", "which UARTs channels() returns, in order")
 
     def build(self, b):
-        b.isource(self.VCC, self.GND, self.i_cc)
+        n_usart = sum(1 for n in range(4)
+                      if self.pin(f"TXD{n}").connected or self.pin(f"RXD{n}").connected)
+        b.isource(self.VCC, self.GND, self.i_cc + n_usart * self.i_usart)
+
+    async def _gpio(self, name, spec):
+        pin = self.pin(name)
+        if spec == "input":
+            return
+        if isinstance(spec, (int, bool)):
+            pin.set(int(spec))
+            return
+        for t, level in sorted(spec):
+            if t > self.now:
+                await self.delay(t - self.now)
+            pin.set("Z" if level == "input" else int(level))
 
     async def process(self):
         self.usart = [Usart(self, n, f"TXD{n}", f"RXD{n}") for n in range(4)]
@@ -189,6 +208,9 @@ class ATmega2560(Block):
                 self._kernel.start(u._tx())
             if self.pin(u.rxd_name).connected:
                 self._kernel.start(u._rx())
+        for name, spec in (self.gpio or {}).items():
+            if self.pin(name).connected:
+                self._kernel.start(self._gpio(name, spec))
         if self.firmware is not None:
             await self.firmware(self)
 
