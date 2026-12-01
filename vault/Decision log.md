@@ -21,3 +21,9 @@ One row per decision, appended, never rewritten. Detail lives in the milestone's
 | 2026-12-01 | M1-RS422-channel | process | CI: ruff (pinned 0.16.9), pytest with ngspice, vault size check | [[Process - CI]] | Claude, confirmed: no |
 | 2026-12-01 | all | numerics | Lesson: floating common mode stalls step control; give every node a DC path | [[Floating common mode stalls the step control]] | Claude, confirmed: no |
 | 2026-12-01 | all | tooling | Lesson: ngspice T line needs max step <= 1 ns for 50 ps work | [[ngspice T line needs a small max step]] | Claude, confirmed: no |
+| 2026-12-01 | M2-board | process | Milestone M2-board created for roadmap phase 2 | scope doc roadmap | Claude, confirmed: no |
+| 2026-12-01 | M2-board | import | KiCad netlist import by rules; rev C netlist RECONSTRUCTED from design facts (real files not reachable) | [[Import - rev C netlist]] | Claude, confirmed: no |
+| 2026-12-01 | M2-board | import | Channels 1-4 on USART0-3, channels 5-8 soft UART on PK0-7 (assumption) | [[Import - rev C netlist]] | Claude, confirmed: no |
+| 2026-12-01 | M2-board | parts | ATmega2560 behavioral model, 14 mA ICC, U2X at 115.2k (ICC and pins unverified) | [[Parts - ATmega2560]] | Claude, confirmed: no |
+| 2026-12-01 | M2-board | validation | M2 gate: far-end fixtures, traffic-window average within +/-20 % of 300 mA | [[Validation - M2 gate]] | Claude, confirmed: no |
+| 2026-12-01 | all | tooling | Lesson: threaded BLAS stalls small solves; quirket defaults BLAS to one thread | [[Threaded BLAS stalls small solves]] | Claude, confirmed: no |

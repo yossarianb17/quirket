@@ -10,6 +10,7 @@ from `_templates/Lesson.md`, titled with the lesson as one sentence.
 none yet
 
 ## Tooling
+- [[Threaded BLAS stalls small solves]]
 - [[ngspice T line needs a small max step]]
 
 ## Process

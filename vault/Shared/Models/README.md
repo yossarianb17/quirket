@@ -6,3 +6,4 @@ page or figure), the block class that implements it, and validation status.
 - [[AM26C31]]: RS-422 driver (M1)
 - [[AM26C32]]: RS-422 receiver (M1)
 - [[Cable 24AWG 120 ohm]]: twisted pair (M1, assumption)
+- [[ATmega2560]]: MCU, behavioral (M2)
