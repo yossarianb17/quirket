@@ -1,0 +1,225 @@
+"""Circuits (netlists of blocks), the build-time ``Builder`` and SPICE export."""
+
+from __future__ import annotations
+
+import inspect
+import re
+
+import numpy as np
+
+from quirket.core import elements as E
+from quirket.core.block import Block, BoundPin, Diff
+from quirket.core.digital import Kernel
+from quirket.core.engine import Engine, Options, Watch
+from quirket.core.waveform import Result
+
+
+def _net(x) -> str:
+    if isinstance(x, BoundPin):
+        return x.net
+    return str(x)
+
+
+class DriverHandle:
+    """Returned by ``Builder.driver``: ``.set(level, after=dt)`` ramps the output."""
+
+    def __init__(self, stage: E.SwitchedStage, block: Block):
+        self.stage, self.block = stage, block
+
+    def set(self, level, after: float = 0.0):
+        lv = 1.0 if level in (1, "H", True) else 0.0
+        kernel = self.block._kernel
+        t0 = (kernel.now if kernel else 0.0) + after
+        self.stage.command(lv, t0)
+
+
+class Builder:
+    """Ready-made pieces a block's ``build()`` uses. Names are prefixed with the block name."""
+
+    def __init__(self, circuit: Circuit, block: Block):
+        self.c, self.block = circuit, block
+        self._k = 0
+
+    def _name(self, kind):
+        self._k += 1
+        return f"{self.block.name}.{kind}{self._k}"
+
+    def node(self, name: str) -> str:
+        return f"{self.block.name}.{name}"
+
+    def _add(self, el):
+        el.block = self.block.name
+        self.c._elements.append(el)
+        return el
+
+    def resistor(self, a, b, r, name=None):
+        return self._add(E.Resistor(name or self._name("R"), _net(a), _net(b), r))
+
+    def capacitor(self, a, b, c, name=None):
+        return self._add(E.Capacitor(name or self._name("C"), _net(a), _net(b), c))
+
+    def inductor(self, a, b, ind, name=None):
+        return self._add(E.Inductor(name or self._name("L"), _net(a), _net(b), ind))
+
+    def vsource(self, p, n, value, name=None):
+        if isinstance(value, (list, tuple)):
+            value = E.PWL(value)
+        return self._add(E.VSource(name or self._name("V"), _net(p), _net(n), value))
+
+    def isource(self, p, n, value, name=None):
+        if isinstance(value, (list, tuple)):
+            value = E.PWL(value)
+        return self._add(E.ISource(name or self._name("I"), _net(p), _net(n), value))
+
+    def diode(self, a, k, i_s=1e-14, n=1.0, cj=0.0, name=None):
+        return self._add(E.Diode(name or self._name("D"), _net(a), _net(k), i_s, n, cj))
+
+    def tline(self, p1, n1, p2, n2, z0, td, name=None):
+        return self._add(E.TLine(name or self._name("T"), _net(p1), _net(n1), _net(p2), _net(n2),
+                                 z0, td))
+
+    def divider(self, hi, lo, mid, ratio=0.5, r_total=10e3):
+        self.resistor(hi, mid, r_total * (1 - ratio))
+        self.resistor(mid, lo, r_total * ratio)
+
+    def driver(self, out, rail_hi, rail_lo, r_up, r_dn=None, t_rise=5e-9, init=0):
+        """CMOS output: ``out`` pulled to ``rail_hi`` through r_up or ``rail_lo`` through r_dn.
+
+        ``t_rise`` is the time for the control to go fully from one rail to the other.
+        """
+        st = E.SwitchedStage(self._name("X"), _net(rail_hi), _net(out), _net(rail_lo),
+                             r_up, r_dn if r_dn is not None else r_up, t_rise, s0=float(init))
+        self._add(st)
+        return DriverHandle(st, self.block)
+
+    def watch(self, expr, high, low, on_change, init=None):
+        """Analog-to-digital: call ``on_change(level, t)`` when v crosses high/low."""
+        if isinstance(expr, Diff):
+            p, n = expr.p.net, expr.n.net
+        else:
+            p, n = _net(expr), "GND"
+        self.c._watches.append((p, n, float(high), float(low), on_change, init, self.block.name))
+
+
+class Circuit:
+    def __init__(self, name: str = "circuit"):
+        self.name = name
+        self.blocks: dict[str, Block] = {}
+        self._auto = 0
+
+    def add(self, block: Block) -> Block:
+        if block.name in self.blocks:
+            raise ValueError(f"duplicate block name {block.name!r}")
+        self.blocks[block.name] = block
+        return block
+
+    def connect(self, *pins: BoundPin, name: str | None = None) -> str:
+        if name is None:
+            self._auto += 1
+            name = f"N{self._auto}"
+        for p in pins:
+            p.block._nets[p.name] = name
+        return name
+
+    # elaboration ---------------------------------------------------------------------------------
+    def _elaborate(self):
+        self._elements: list[E.Element] = []
+        self._watches: list = []
+        analog_nets, digital_nets = {}, {}
+        for blk in self.blocks.values():
+            for pname, pin in blk.pins().items():
+                net = blk._nets.get(pname)
+                if net is None:
+                    continue
+                (analog_nets if pin.domain == "analog" else digital_nets).setdefault(net, []).append(
+                    f"{blk.name}.{pname}")
+        clash = set(analog_nets) & set(digital_nets)
+        if clash:
+            net = min(clash)
+            raise ValueError(
+                f"net {net!r} joins analog pins {analog_nets[net]} and digital pins "
+                f"{digital_nets[net]}. Put a bridge block between them (a driver such as AM26C31 "
+                f"or a receiver such as AM26C32, or quirket.blocks.LogicOut / LogicIn).")
+        for blk in self.blocks.values():
+            blk.build(Builder(self, blk))
+        self.analog_nets = analog_nets
+        self.digital_nets = digital_nets
+
+    def nodes(self) -> list[str]:
+        seen = {}
+        for e in self._elements:
+            for n in e.nodes:
+                if n not in E.GROUND:
+                    seen.setdefault(n, None)
+        return list(seen)
+
+    # run -----------------------------------------------------------------------------------------
+    def run(self, stop: float, record=None, method="trap", reltol=1e-3, abstol_v=1e-6,
+            abstol_i=1e-9, max_step=None, first_step=1e-12, lte_factor=1.0) -> Result:
+        self._elaborate()
+        kernel = Kernel()
+        for blk in self.blocks.values():
+            blk._kernel = kernel
+        node_names = self.nodes()
+        opts = Options(method, reltol, abstol_v, abstol_i, max_step, first_step,
+                       lte_factor=lte_factor)
+        index = {n: i for i, n in enumerate(node_names)}
+
+        def ix(n):
+            return -1 if n in E.GROUND else index[n]
+
+        watches = [Watch(ix(p), ix(n), hi, lo, fn, init, name)
+                   for p, n, hi, lo, fn, init, name in self._watches]
+        engine = Engine(self._elements, node_names, kernel, watches, opts)
+        # digital wiring
+        for blk in self.blocks.values():
+            for pname, fn in blk.handlers():
+                net = blk._nets.get(pname)
+                if net is not None:
+                    kernel.listen(net, fn)
+            proc = getattr(blk, "process", None)
+            if proc is not None and inspect.iscoroutinefunction(proc):
+                kernel.start(proc())
+        if record == "all":
+            rec_nets = list(node_names)
+        elif record is None:
+            rec_nets = [n for n in node_names if "." not in n]
+        else:
+            rec_nets = list(record)
+        cols = [index[n] for n in rec_nets]
+        names = list(rec_nets)
+        for e in self._elements:
+            if isinstance(e, E.VSource) or (record == "all" and e.n_branch):
+                for k, col in enumerate(e.br):
+                    cols.append(col)
+                    names.append(f"#i:{e.name}" + (f":{k}" if k else ""))
+        times, rec = engine.run(stop, np.array(cols, dtype=int))
+        self.engine = engine
+        res = Result(self, times, rec, names, kernel, engine, stop)
+        res.watches = watches
+        return res
+
+    # SPICE export ----------------------------------------------------------------------------------
+    def spice(self, title=None, stop=None, options="", maxstep=None, save=None) -> str:
+        """The same netlist as SPICE text (call after ``run`` so driver PWLs hold the run's edges)."""
+
+        def nm(n):
+            return "0" if n in E.GROUND else re.sub(r"[^A-Za-z0-9_]", "_", n)
+
+        lines = [f"* {title or self.name} (generated by quirket.Circuit.spice)"]
+        models = []
+        for e in self._elements:
+            for ln in e.spice(nm):
+                parts = ln.split(" ", 1)
+                lines.append(re.sub(r"[^A-Za-z0-9_]", "_", parts[0]) + " " + parts[1])
+            models += e.spice_models()
+        lines += models
+        if save:
+            lines.append(".save " + " ".join(f"v({nm(n)})" for n in save))
+        if options:
+            lines.append(f".options {options}")
+        if stop is not None:
+            ms = f" {maxstep:.6g}" if maxstep else ""
+            lines.append(f".tran {stop / 1000:.6g} {stop:.6g} 0{ms}")
+        lines.append(".end")
+        return "\n".join(lines) + "\n"

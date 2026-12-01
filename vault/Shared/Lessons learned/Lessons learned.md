@@ -4,13 +4,14 @@ Index of lessons that would matter in another milestone. One note per lesson in 
 from `_templates/Lesson.md`, titled with the lesson as one sentence.
 
 ## Numerics
-none yet
+- [[Floating common mode stalls the step control]]
 
 ## Modeling
 none yet
 
 ## Tooling
-none yet
+- [[Threaded BLAS stalls small solves]]
+- [[ngspice T line needs a small max step]]
 
 ## Process
 none yet

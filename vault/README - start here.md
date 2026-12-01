@@ -14,9 +14,10 @@ is a **release of record** (git tag + commit hash).
 | Milestone | Roadmap phase | Goal | Status | Gate |
 |---|---|---|---|---|
 | [[M0-setup]] | 0 | Repo, vault, tool survey, pin API sketch, solver decision | gate passed 2026-12-01 | Sam signs off the API sketch and solver decision |
-| [[M1-RS422-channel]] | 1 | One RS422 channel of rs422_uart rev C, eye diagram + bit check | not started | Matches ngspice within 1 % / 50 ps, plus 3 behavior checks |
+| [[M1-RS422-channel]] | 1 | One RS422 channel of rs422_uart rev C, eye diagram + bit check | gate passed | Matches ngspice within 1 % / 50 ps, plus 3 behavior checks |
+| [[M2-board]] | 2 | Whole rev C board: KiCad import, ATmega2560 USART, 8 channels, supply current | gate passed (reconstructed netlist) | Every part mapped or flagged; 5 V draw vs ~300 mA |
 
-Phases 2 to 4 (mixed digital + KiCad import, RF bridge, library + release) get milestones
+Phases 3 and 4 (RF bridge, library + release) get milestones
 when they start. Source: the project scope doc
 (https://claude.ai/artifact/8LnsaTsQhJNTqCQaPp7thB).
 

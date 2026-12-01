@@ -2,10 +2,11 @@
 
 ```
 Cable model
-├── [open] Lossless, method of characteristics     first
-└── [open] Lossy RLGC with skin + dielectric loss   second
+├── [adopted] Lossless, method of characteristics          gate cases
+└── [adopted] Lossy: lossless sections + skin ladders       gate cases, eye sweep
+    └── [rejected] dielectric R-C ladder                   negligible loss, made runs diverge
 
 Driver / receiver models
-├── [open] Hand-written from TI datasheets           first
-└── [parked] IBIS import                             phase 4
+├── [adopted] Hand-written from TI datasheets              SLLS103P, SLLS104M
+└── [parked] IBIS import                                   phase 4
 ```

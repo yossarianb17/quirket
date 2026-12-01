@@ -1,0 +1,121 @@
+"""Generic two-terminal blocks. Positional form: ``Resistor("R1", "A", "B", 120.0)``."""
+
+from __future__ import annotations
+
+from quirket.core.block import Analog, Block, Param
+from quirket.core.elements import PWL
+
+
+class _TwoTerminal(Block):
+    _value_param = ""
+
+    def __init__(self, name, a=None, b=None, value=None, **kw):
+        names = list(self.pins())
+        if a is not None:
+            kw[names[0]] = a
+        if b is not None:
+            kw[names[1]] = b
+        if value is not None:
+            kw[self._value_param] = value
+        super().__init__(name, **kw)
+
+
+class Resistor(_TwoTerminal):
+    a = Analog(number="1")
+    b = Analog(number="2")
+    r = Param(1e3, "ohm", "resistance")
+    _value_param = "r"
+
+    def build(self, b):
+        b.resistor(self.a, self.b, self.r, name=self.name)
+
+
+class Capacitor(_TwoTerminal):
+    a = Analog(number="1")
+    b = Analog(number="2")
+    c = Param(1e-9, "F", "capacitance")
+    _value_param = "c"
+
+    def build(self, b):
+        b.capacitor(self.a, self.b, self.c, name=self.name)
+
+
+class Inductor(_TwoTerminal):
+    a = Analog(number="1")
+    b = Analog(number="2")
+    l = Param(1e-6, "H", "inductance")
+    _value_param = "l"
+
+    def build(self, b):
+        b.inductor(self.a, self.b, self.l, name=self.name)
+
+
+class Diode(_TwoTerminal):
+    a = Analog(number="1")
+    k = Analog(number="2")
+    i_s = Param(1e-14, "A", "saturation current")
+    n = Param(1.0, "", "emission coefficient")
+    cj = Param(0.0, "F", "junction capacitance (constant)")
+    _value_param = "i_s"
+
+    def build(self, b):
+        b.diode(self.a, self.k, self.i_s, self.n, self.cj, name=self.name)
+
+
+class VSource(Block):
+    """Voltage source. ``dc`` volts, or ``pwl=[(t, v), ...]``."""
+
+    p = Analog(number="1")
+    n = Analog(number="2")
+    dc = Param(0.0, "V", "DC value")
+    pwl = Param(None, "", "list of (t, v) points; overrides dc")
+
+    def __init__(self, name, p=None, n=None, **kw):
+        if p is not None:
+            kw["p"] = p
+        if n is not None:
+            kw["n"] = n
+        super().__init__(name, **kw)
+
+    def build(self, b):
+        value = PWL(self.pwl) if self.pwl else self.dc
+        b.vsource(self.p, self.n, value, name=self.name)
+
+
+class VPulse(VSource):
+    """Trapezoid pulse train v1 -> v2 (SPICE PULSE shape, written out as PWL)."""
+
+    v1 = Param(0.0, "V", "initial level")
+    v2 = Param(1.0, "V", "pulsed level")
+    td = Param(0.0, "s", "delay")
+    tr = Param(1e-9, "s", "rise time")
+    tf = Param(1e-9, "s", "fall time")
+    pw = Param(1e-6, "s", "pulse width")
+    per = Param(2e-6, "s", "period")
+    n_pulses = Param(1, "", "number of pulses")
+
+    def build(self, b):
+        pts = [(0.0, self.v1)]
+        for k in range(int(self.n_pulses)):
+            t0 = self.td + k * self.per
+            pts += [(t0, self.v1), (t0 + self.tr, self.v2), (t0 + self.tr + self.pw, self.v2),
+                    (t0 + self.tr + self.pw + self.tf, self.v1)]
+        b.vsource(self.p, self.n, PWL(pts), name=self.name)
+
+
+class ISource(Block):
+    """DC current ``dc`` flowing from p through the source to n."""
+
+    p = Analog(number="1")
+    n = Analog(number="2")
+    dc = Param(0.0, "A", "DC value")
+
+    def __init__(self, name, p=None, n=None, **kw):
+        if p is not None:
+            kw["p"] = p
+        if n is not None:
+            kw["n"] = n
+        super().__init__(name, **kw)
+
+    def build(self, b):
+        b.isource(self.p, self.n, self.dc, name=self.name)

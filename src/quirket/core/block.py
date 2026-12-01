@@ -1,0 +1,201 @@
+"""Blocks, pins and parameters: the pin API v0.1 (vault/Milestones/M0-setup/Baselines/Pin API sketch.md).
+
+A block is a Python class for one part. Pins are class attributes (``Analog()``, ``Digital()``),
+parameters are ``Param(value, unit, description)``. On an instance, ``self.A`` is a bound pin
+that knows its net once the block sits in a circuit.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+
+class Pin:
+    """Pin descriptor. Subclasses set the domain."""
+
+    domain = "analog"
+
+    def __init__(self, out: bool = False, number: str | None = None):
+        self.out = out
+        self.number = number
+        self.name: str = ""
+
+    def __set_name__(self, owner, name):
+        self.name = name
+
+    def __get__(self, inst, owner):
+        if inst is None:
+            return self
+        return inst._bound_pin(self.name)
+
+
+class Analog(Pin):
+    domain = "analog"
+
+
+class Digital(Pin):
+    domain = "digital"
+
+
+class Param:
+    """A datasheet number with unit and description. Override per instance by keyword."""
+
+    def __init__(self, value: Any, unit: str = "", description: str = ""):
+        self.value = value
+        self.unit = unit
+        self.description = description
+        self.name = ""
+
+    def __set_name__(self, owner, name):
+        self.name = name
+
+    def __get__(self, inst, owner):
+        if inst is None:
+            return self
+        return inst._params[self.name]
+
+
+class Diff:
+    """Voltage between two analog pins, ``self.A - self.B``."""
+
+    def __init__(self, p: BoundPin, n: BoundPin):
+        self.p, self.n = p, n
+
+
+class BoundPin:
+    """A pin on a block instance. Analog pins resolve to a net name; digital pins carry levels."""
+
+    def __init__(self, block: Block, name: str, pin: Pin):
+        self.block, self.name, self.pin = block, name, pin
+
+    @property
+    def net(self) -> str:
+        net = self.block._nets.get(self.name)
+        if net is None:
+            raise ValueError(f"pin {self.block.name}.{self.name} is not connected")
+        return net
+
+    @property
+    def connected(self) -> bool:
+        return self.name in self.block._nets
+
+    def __sub__(self, other: BoundPin) -> Diff:
+        return Diff(self, other)
+
+    def __repr__(self):
+        return f"<pin {self.block.name}.{self.name}>"
+
+    # digital side -------------------------------------------------------------------------
+    def set(self, level, after: float = 0.0):
+        """Drive a digital output pin to ``level`` (0, 1, 'Z', 'X') ``after`` seconds from now."""
+        kernel = self.block._kernel
+        if kernel is None:
+            raise RuntimeError("set() is only valid while the circuit runs")
+        if not self.connected:
+            return
+        kernel.drive(self.net, (self.block.name, self.name), level, after)
+
+    @property
+    def value(self):
+        kernel = self.block._kernel
+        if kernel is None or not self.connected:
+            return "X"
+        return kernel.level(self.net)
+
+
+class Block:
+    """Base class for every part.
+
+    ``Block("U1", A="TXD", Y="TXA", t_pd=10e-9)``: keyword arguments that name a pin wire it to
+    a net; keyword arguments that name a ``Param`` override it.
+    """
+
+    def __init__(self, name: str, **kwargs):
+        self.name = name
+        self._nets: dict[str, str] = {}
+        self._params: dict[str, Any] = {}
+        self._kernel = None
+        self._bound: dict[str, BoundPin] = {}
+        pins, params = self.pins(), self.params()
+        for pname, p in params.items():
+            self._params[pname] = p.value
+        for key, val in kwargs.items():
+            if key in pins:
+                if val is not None:
+                    self._nets[key] = str(val)
+            elif key in params:
+                self._params[key] = val
+            else:
+                raise TypeError(f"{type(self).__name__} {name}: no pin or parameter {key!r}")
+
+    # introspection --------------------------------------------------------------------------
+    @classmethod
+    def pins(cls) -> dict[str, Pin]:
+        out: dict[str, Pin] = {}
+        for klass in reversed(cls.__mro__):
+            for k, v in vars(klass).items():
+                if isinstance(v, Pin):
+                    out[k] = v
+        return out
+
+    @classmethod
+    def params(cls) -> dict[str, Param]:
+        out: dict[str, Param] = {}
+        for klass in reversed(cls.__mro__):
+            for k, v in vars(klass).items():
+                if isinstance(v, Param):
+                    out[k] = v
+        return out
+
+    @classmethod
+    def datasheet_table(cls) -> str:
+        rows = [f"| {n} | {p.value} | {p.unit} | {p.description} |" for n, p in cls.params().items()]
+        return "| param | value | unit | description |\n|---|---|---|---|\n" + "\n".join(rows)
+
+    def _bound_pin(self, name: str) -> BoundPin:
+        bp = self._bound.get(name)
+        if bp is None:
+            bp = BoundPin(self, name, self.pins()[name])
+            self._bound[name] = bp
+        return bp
+
+    def pin(self, name: str) -> BoundPin:
+        return self._bound_pin(name)
+
+    # hooks a part may define ------------------------------------------------------------------
+    def build(self, b) -> None:
+        """Describe the analog insides with ready-made pieces (runs once)."""
+
+    @staticmethod
+    def on(pin: Pin):
+        """Decorator: run the method on every change of ``pin``: ``method(self, level, t)``."""
+
+        def deco(fn):
+            fn._quirket_on = getattr(fn, "_quirket_on", []) + [pin]
+            return fn
+
+        return deco
+
+    def handlers(self):
+        for klass in type(self).__mro__:
+            for attr, fn in vars(klass).items():
+                for pin in getattr(fn, "_quirket_on", []):
+                    yield pin.name, getattr(self, attr)
+
+    # process helpers (await inside ``async def process``) ---------------------------------
+    def delay(self, dt: float):
+        from quirket.core.digital import Delay
+
+        return Delay(dt)
+
+    def edge(self, pin: BoundPin, level=None):
+        from quirket.core.digital import WaitEdge
+
+        return WaitEdge(pin.net, level)
+
+    @property
+    def now(self) -> float:
+        return self._kernel.now if self._kernel else 0.0
+
+    def __repr__(self):
+        return f"<{type(self).__name__} {self.name}>"

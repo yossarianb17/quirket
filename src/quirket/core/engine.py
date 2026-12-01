@@ -1,0 +1,341 @@
+"""Transient engine: MNA with implicit variable-step integration, Newton, breakpoints and events.
+
+Decision: vault/Milestones/M0-setup/Decisions/Core - solver.md (option B).
+
+* Integration: trapezoidal (default) or Gear-2 (BDF2, variable-step coefficients); backward
+  Euler for the first step after every breakpoint, as SPICE does.
+* Step control: local truncation error from the difference between a polynomial predictor and
+  the corrector (Milne's device), on node voltages and inductor currents.
+* Breakpoints: PWL corners, driver ramp ends and every digital event time are landed exactly.
+* Analog-to-digital watches interpolate their crossing time inside the accepted step.
+"""
+
+from __future__ import annotations
+
+import math
+from collections import deque
+
+import numpy as np
+import scipy.sparse as sp
+import scipy.sparse.linalg as spla
+
+from quirket.core.elements import Acc, Element
+
+DENSE_LIMIT = 120
+
+
+class ConvergenceError(RuntimeError):
+    pass
+
+
+class Watch:
+    """Threshold crossing with hysteresis on v(p) - v(n)."""
+
+    def __init__(self, p: int, n: int, high: float, low: float, on_change, init=None, name=""):
+        self.p, self.n, self.high, self.low = p, n, high, low
+        self.on_change, self.init, self.name = on_change, init, name
+        self.state = None
+        self.crossings: list[tuple[float, int]] = []
+
+    def value(self, x):
+        return (x[self.p] if self.p >= 0 else 0.0) - (x[self.n] if self.n >= 0 else 0.0)
+
+
+class Options:
+    def __init__(self, method="trap", reltol=1e-3, abstol_v=1e-6, abstol_i=1e-9, max_step=None,
+                 first_step=1e-12, max_newton=60, gmin=1e-12, lte_factor=1.0):
+        if method not in ("trap", "gear2"):
+            raise ValueError("method is 'trap' or 'gear2'")
+        self.method, self.reltol, self.abstol_v, self.abstol_i = method, reltol, abstol_v, abstol_i
+        self.max_step, self.first_step, self.max_newton = max_step, first_step, max_newton
+        self.gmin, self.lte_factor = gmin, lte_factor
+
+
+class Engine:
+    def __init__(self, elements: list[Element], node_names: list[str], kernel, watches, options):
+        self.el = elements
+        self.node_names = node_names
+        self.n_nodes = len(node_names)
+        self.index = {n: i for i, n in enumerate(node_names)}
+        k = self.n_nodes
+        for e in elements:
+            e.bind(self.index, k)
+            k += e.n_branch
+        self.n = k
+        self.kernel = kernel
+        self.watches: list[Watch] = watches
+        self.opt = options
+        G, C = Acc(), Acc()
+        for e in elements:
+            e.stamp_static(G, C)
+        for i in range(self.n_nodes):
+            G.add(i, i, options.gmin)
+        shape = (self.n, self.n)
+        self.G0 = sp.csr_matrix((G.v, (G.r, G.c)), shape=shape)
+        self.C0 = sp.csr_matrix((C.v, (C.r, C.c)), shape=shape)
+        self.tv = [e for e in elements if e.time_varying]
+        self.nl = [e for e in elements if e.nonlinear]
+        self.src = [e for e in elements if e.has_rhs]
+        self.hist_el = [e for e in elements if e.has_history]
+        lte_br = [i for e in elements for i in e.lte_branches]
+        self.lte_idx = np.array(list(range(self.n_nodes)) + lte_br, dtype=int)
+        self.lte_abs = np.array([options.abstol_v] * self.n_nodes + [options.abstol_i] * len(lte_br))
+        self.dyn = np.asarray(abs(self.C0).sum(axis=0) > 0).ravel().astype(float)
+        self.static_bps = sorted({t for e in elements for t in e.breakpoints() if t > 0})
+        self.dense = self.n <= DENSE_LIMIT
+        if self.dense:
+            self.G0d, self.C0d = self.G0.toarray(), self.C0.toarray()
+        self.limiter: dict[int, int] = {}  # unknown index -> LTE rejections it caused
+        self.stats = {"steps": 0, "rejected": 0, "newton": 0, "breakpoints": 0}
+
+    # linear algebra -----------------------------------------------------------------------
+    def _matrix(self, a0, t, G_extra: Acc, dc=False):
+        tv = Acc()
+        for e in self.tv:
+            e.stamp_tv(t, tv)
+        r = tv.r + G_extra.r
+        c = tv.c + G_extra.c
+        v = tv.v + G_extra.v
+        if self.dense:
+            A = self.G0d + a0 * self.C0d if a0 else self.G0d.copy()
+            np.add.at(A, (np.asarray(r, dtype=int), np.asarray(c, dtype=int)), v)
+            return A
+        A = self.G0 + a0 * self.C0 if a0 else self.G0
+        if v:
+            A = A + sp.csr_matrix((v, (r, c)), shape=(self.n, self.n))
+        return A.tocsc()
+
+    def _solve(self, A, rhs):
+        if self.dense:
+            return np.linalg.solve(A, rhs)
+        return spla.splu(A).solve(rhs)
+
+    def _rhs(self, t, dc=False):
+        b = np.zeros(self.n)
+        for e in self.src:
+            if dc:
+                e.rhs_dc(b)
+            else:
+                e.rhs(t, b)
+        return b
+
+    def _newton(self, t, a0, hist_term, x_guess, dc=False):
+        b = self._rhs(t, dc)
+        if hist_term is not None:
+            b = b - hist_term
+        x = x_guess.copy()
+        if not self.nl:
+            A = self._matrix(a0, t, Acc(), dc)
+            self.stats["newton"] += 1
+            return self._solve(A, b)
+        for it in range(self.opt.max_newton):
+            Gn = Acc()
+            f = np.zeros(self.n)
+            for e in self.nl:
+                e.stamp_nl(x, Gn, f)
+            A = self._matrix(a0, t, Gn, dc)
+            x_new = self._solve(A, b - f)
+            self.stats["newton"] += 1
+            dx = np.abs(x_new - x)
+            tol = self.opt.reltol * np.maximum(np.abs(x_new), np.abs(x)) + self.opt.abstol_v
+            x = x_new
+            if it > 0 and np.all(dx <= tol):
+                return x
+        raise ConvergenceError(f"Newton did not converge at t={t:.6g}")
+
+    # DC operating point ------------------------------------------------------------------------
+    def dc(self):
+        for e in self.hist_el:
+            e.dc = True
+        x0 = np.zeros(self.n)
+        try:
+            x = self._newton(0.0, 0.0, None, x0, dc=True)
+        except ConvergenceError:
+            # gmin stepping
+            g_save = self.opt.gmin
+            x = x0
+            for g in (1e-2, 1e-4, 1e-6, 1e-8, 1e-10):
+                self._set_gmin(g)
+                x = self._newton(0.0, 0.0, None, x, dc=True)
+            self._set_gmin(g_save)
+            x = self._newton(0.0, 0.0, None, x, dc=True)
+        for e in self.hist_el:
+            e.dc = False
+        return x
+
+    def _set_gmin(self, g):
+        d = sp.lil_matrix((self.n, self.n))
+        for i in range(self.n_nodes):
+            d[i, i] = g - self.opt.gmin
+        self.G0 = (self.G0 + d).tocsr()
+        if self.dense:
+            self.G0d = self.G0.toarray()
+        self.opt.gmin = g
+
+    # breakpoints ---------------------------------------------------------------------------------
+    def _next_bp(self, t):
+        tn = math.inf
+        eps = 1e-15 + 1e-12 * abs(t)
+        import bisect
+
+        k = bisect.bisect_right(self.static_bps, t + eps)
+        if k < len(self.static_bps):
+            tn = self.static_bps[k]
+        for e in self.tv:
+            tb = e.next_breakpoint(t + eps)
+            tn = min(tn, tb)
+        te = self.kernel.next_time()
+        if t + eps < te < tn:
+            tn = te
+        return tn
+
+    # main loop ---------------------------------------------------------------------------------
+    def run(self, stop, record_idx, on_accept=None):
+        opt = self.opt
+        kernel = self.kernel
+        kernel.run_until(0.0)
+        for e in self.tv:
+            if hasattr(e, "started"):
+                e.started = True
+        x = self.dc()
+        for e in self.hist_el:
+            e.init_history(x)
+        t = 0.0
+        for w in self.watches:
+            v = w.value(x)
+            w.state = 1 if v > w.high else 0 if v < w.low else (w.init if w.init is not None else 0)
+            w.crossings.append((0.0, w.state))
+            kernel.now = 0.0
+            w.on_change(w.state, 0.0)
+        kernel.run_until(0.0)
+
+        h_max = opt.max_step or stop / 50.0
+        for e in self.el:
+            h_max = min(h_max, e.max_step())
+        times = [0.0]
+        rec = [x[record_idx].copy()]
+        xdot = np.zeros(self.n)
+        hist = deque([(0.0, x.copy())], maxlen=3)
+        order1 = True  # first step after a breakpoint uses backward Euler
+        h = min(opt.first_step, h_max)
+        h_prev = None
+        x_prev = None
+        self.engine_state = self._state = {"t": 0.0, "h": h}
+        while t < stop * (1 - 1e-12):
+            self._state["t"], self._state["h"] = t, h
+            t_bp = min(self._next_bp(t), stop)
+            hit_bp = False
+            if t + h >= t_bp - 1e-15 * max(1.0, t_bp) or t + h * 1.01 > t_bp:
+                h = t_bp - t
+                hit_bp = True
+            t1 = t + h
+            if order1 or h_prev is None or (opt.method == "gear2" and h > 20 * h_prev):
+                a0 = 1.0 / h
+                hterm = -x / h
+            elif opt.method == "trap":
+                a0 = 2.0 / h
+                hterm = -(2.0 / h) * x - xdot
+            else:
+                h0 = h_prev
+                a0 = (2 * h + h0) / (h * (h + h0))
+                a1 = -(h + h0) / (h * h0)
+                a2 = h / (h0 * (h + h0))
+                hterm = a1 * x + a2 * x_prev
+            ch = self.C0 @ hterm
+            try:
+                x1 = self._newton(t1, a0, ch, x)
+            except (ConvergenceError, np.linalg.LinAlgError, RuntimeError):
+                self.stats["rejected"] += 1
+                h /= 8.0
+                if h < 1e-18:
+                    raise ConvergenceError(f"time step too small at t={t:.6g}")
+                continue
+            # local truncation error ------------------------------------------------------------
+            ratio = 0.0
+            if len(hist) >= 2 and hist[-1][0] > hist[-2][0]:
+                ts = [p[0] for p in hist]
+                xs = [p[1][self.lte_idx] for p in hist]
+                if len(hist) >= 3 and not order1 and len({p[0] for p in hist}) == 3:
+                    t0_, t1_, t2_ = ts[-3], ts[-2], ts[-1]
+                    l0 = (t1 - t1_) * (t1 - t2_) / ((t0_ - t1_) * (t0_ - t2_))
+                    l1 = (t1 - t0_) * (t1 - t2_) / ((t1_ - t0_) * (t1_ - t2_))
+                    l2 = (t1 - t0_) * (t1 - t1_) / ((t2_ - t0_) * (t2_ - t1_))
+                    xp = l0 * xs[-3] + l1 * xs[-2] + l2 * xs[-1]
+                    cfac = 1.0 / 13.0 if opt.method == "trap" else 2.0 / 11.0
+                    p = 3
+                else:
+                    t1_, t2_ = ts[-2], ts[-1]
+                    xp = xs[-1] + (xs[-1] - xs[-2]) * (t1 - t2_) / (t2_ - t1_)
+                    cfac = 0.5
+                    p = 2
+                xc = x1[self.lte_idx]
+                lte = cfac * np.abs(xc - xp) * opt.lte_factor
+                # Relative part scales with the largest value of the same kind (node voltages,
+                # inductor currents), not each unknown's own size: internal nodes of a loss
+                # ladder sit at millivolts and would otherwise force 0.1 ns steps (vault lesson
+                # "Per-node relative LTE tolerance starves small nodes").
+                mag = np.maximum(np.abs(xc), np.abs(xs[-1]))
+                nv = self.n_nodes
+                scale = np.empty_like(mag)
+                scale[:nv] = mag[:nv].max() if nv else 0.0
+                if len(mag) > nv:
+                    scale[nv:] = mag[nv:].max()
+                tol = opt.reltol * scale + self.lte_abs
+                q = lte / tol
+                ratio = float(np.max(q))
+                if ratio > 1.0 and h > opt.first_step * 1e-3:
+                    self.stats["rejected"] += 1
+                    k = int(self.lte_idx[int(np.argmax(q))])
+                    self.limiter[k] = self.limiter.get(k, 0) + 1
+                    h = h * max(0.2, 0.9 * ratio ** (-1.0 / p))
+                    continue
+            # accept --------------------------------------------------------------------------
+            xdot = (a0 * x1 + hterm) * self.dyn
+            x_prev, x = x, x1
+            h_prev = h
+            for e in self.hist_el:
+                e.accept(t1, x)
+            self._check_watches(t, t1, x_prev, x)
+            t = t1
+            self.stats["steps"] += 1
+            times.append(t)
+            rec.append(x[record_idx].copy())
+            hist.append((t, x.copy()))
+            if on_accept:
+                on_accept(t, x)
+            # step proposal
+            p = 3 if len(hist) >= 3 and not order1 else 2
+            grow = 2.0 if ratio == 0.0 else min(2.0, 0.9 * ratio ** (-1.0 / p))
+            h = min(h * max(grow, 0.3), h_max)
+            order1 = False
+            # digital events and breakpoints
+            if hit_bp:
+                self.stats["breakpoints"] += 1
+                kernel.run_until(t)
+                order1 = True
+                hist = deque([(t, x.copy())], maxlen=3)
+                h_next_bp = self._next_bp(t) - t
+                h = min(h, opt.first_step * 1000, max(h_next_bp / 10.0, opt.first_step))
+                h = max(h, opt.first_step)
+            else:
+                kernel.run_until(t)
+        return np.array(times), np.array(rec)
+
+    def _check_watches(self, t0, t1, x0, x1):
+        for w in self.watches:
+            v0, v1 = w.value(x0), w.value(x1)
+            new = None
+            if w.state != 1 and v1 > w.high:
+                new, thr = 1, w.high
+            elif w.state != 0 and v1 < w.low:
+                new, thr = 0, w.low
+            if new is None:
+                continue
+            tc = t0 + (t1 - t0) * (thr - v0) / (v1 - v0) if v1 != v0 else t1
+            tc = min(max(tc, t0), t1)
+            w.state = new
+            w.crossings.append((tc, new))
+            saved = self.kernel.now
+            self.kernel.now = tc
+            w.on_change(new, tc)
+            self.kernel.now = saved
