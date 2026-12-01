@@ -65,7 +65,16 @@ async function staticApi(path) {
     const v = { GND: 0 };
     for (const n of P.cols) if (!n.startsWith("#")) { const c = D.col[n]; v[n] = c[k - 1] + f * (c[k] - c[k - 1]); }
     for (const [n, ev] of Object.entries(P.digital)) v[n] = digitalAt(ev, t);
-    return { t, v };
+    const rf = {};
+    if (P.rf) {  // dBm of every RF row, and per RF net the strongest carrier (as data.py)
+      const RT = D.rf.t, k = Math.min(Math.max(bisect(RT, t, false), 1), RT.length - 1);
+      const ta = RT[k - 1], tb = RT[k], f = tb === ta ? 0 : Math.max(0, Math.min(1, (t - ta) / (tb - ta)));
+      P.rf.nets.forEach((name, j) => {
+        const c = D.rf.col[name], x = c[k - 1] + f * (c[k] - c[k - 1]), b = P.rf.base[j];
+        v[name] = x; rf[b] = Math.max(rf[b] === undefined ? -Infinity : rf[b], x);
+      });
+    }
+    return { t, v, rf };
   }
   if (u.pathname === "/api/wave") {
     const net = q.net, t0 = parseFloat(q.t0), t1 = parseFloat(q.t1);
@@ -106,7 +115,7 @@ function staticSnap(D, t) {
       db[i].push(a); deg[i].push(b);
     }
   }
-  return { t, state: st, f: R.f, ports: R.ports, fc: R.fc, db, deg };
+  return { t, state: st, f: R.f, ports: R.ports, fc: R.fc, carriers: R.carriers || [R.fc], db, deg };
 }
 function windowed(T, y, t0, t1, px, net) {
   {
@@ -273,6 +282,10 @@ function renderNetList() {
 }
 
 async function addRow(net) {
+  if (S.info.rf && S.info.rf.base[net]) {  // an RF net from the board: its row at each carrier
+    for (const n of S.info.rf.base[net]) await addRow(n);
+    return;
+  }
   const existing = S.rows.findIndex((r) => r.net === net);
   if (existing >= 0) { S.sel = existing; drawWaves(); return; }
   const e = netEntry(net);
@@ -738,10 +751,16 @@ function simNet(boardNet) { return S.board.board_to_sim[boardNet]; }
 // Board colouring. Signal colours: nets in the waveforms in their row colour, the rest dim.
 // Voltage modes: colour by the voltage at cursor A on all nets (S.vcolor) or only on the nets
 // in the waveforms (S.vcolor && S.vsel). "Only selected nets" hides every other net's copper.
+function baseNet(n) { const e = netEntry(n); return e && e.kind === "rf" ? e.base : n; }
 function netStyle(boardNet) {
   const sn = simNet(boardNet);
-  const row = sn !== undefined ? S.rows.find((r) => r.net === sn) : null;
+  const row = sn !== undefined ? S.rows.find((r) => baseNet(r.net) === sn) : null;
   if (S.onlySel && !row) return { color: null, alpha: 0, lit: false, hidden: true };
+  if (S.rfmode) {  // RF power at cursor A, strongest carrier; everything else dim
+    const p = S.values && S.values.rf && sn !== undefined ? S.values.rf[sn] : undefined;
+    if (p !== undefined) return { color: rfColor(p), alpha: 0.95, lit: p > S.rfrange[0] };
+    return { color: null, alpha: 0.15, lit: false };
+  }
   const v = S.values && sn !== undefined ? S.values.v[sn] : undefined;
   if (S.vcolor && (row || !S.vsel) && v !== undefined) {
     // digital nets have their own colours: their levels are logic states, not volts
@@ -759,6 +778,12 @@ function digitalLevel(v) {
 }
 function digitalColor(v) { return DIGITAL_COLORS[digitalLevel(v)]; }
 
+function rfColor(p) {
+  const [lo, hi] = S.rfrange || [-60, 0];
+  const f = Math.max(0, Math.min(1, (p - lo) / (hi - lo || 1)));
+  const c = voltRGB(f);
+  return `rgb(${c[0]},${c[1]},${c[2]})`;
+}
 function voltColor(v) {
   const [lo, hi] = S.vrange || [0, 1];
   const f = Math.max(0, Math.min(1, (v - lo) / (hi - lo || 1)));
@@ -786,7 +811,8 @@ function updateVRange() {
 }
 
 function setBoardMode(m) {
-  S.vcolor = m !== "signal"; S.vsel = m === "voltsel";
+  S.vcolor = m !== "signal"; S.vsel = m === "voltsel"; S.rfmode = m === "rf";
+  S.rfrange = S.info.rf ? S.info.rf.prange : [-60, 0];
   $("bmode").value = m;
   updateVRange();
   if (S.vcolor) loadValues(); else drawBoard();
@@ -906,17 +932,17 @@ function ghostPad(ctx, p, P, s) {  // other nets' pads as faint outlines, for or
 }
 
 function drawVoltLegend(ctx, w, h) {
-  const [lo, hi] = S.vrange, bw = Math.min(220, w * 0.4), x = 10, y = h - 22;
+  const [lo, hi] = S.rfmode ? S.rfrange : S.vrange, unit = S.rfmode ? "dBm" : "V", bw = Math.min(220, w * 0.4), x = 10, y = h - 22;
   const g = ctx.createLinearGradient(x, 0, x + bw, 0);
   for (const f of [0, 0.25, 0.5, 0.75, 1]) { const c = voltRGB(f); g.addColorStop(f, `rgb(${c})`); }
   ctx.globalAlpha = 1; ctx.fillStyle = "#101214cc"; ctx.fillRect(x - 6, y - 18, bw + 12, 36);
   ctx.fillStyle = g; ctx.fillRect(x, y, bw, 8);
   ctx.fillStyle = "#c4c9d0"; ctx.font = "11px system-ui";
-  ctx.textAlign = "left"; ctx.fillText(fmtV(lo, "V"), x, y + 19);
-  ctx.textAlign = "right"; ctx.fillText(fmtV(hi, "V"), x + bw, y + 19);
+  ctx.textAlign = "left"; ctx.fillText(fmtV(lo, unit), x, y + 19);
+  ctx.textAlign = "right"; ctx.fillText(fmtV(hi, unit), x + bw, y + 19);
   ctx.textAlign = "center";
-  ctx.fillText(S.values ? `at A = ${fmtT(S.values.t)}` + (S.vsel ? ", selected nets" : "") : "place cursor A", x + bw / 2, y - 5);
-  const digital = S.vsel ? S.rows.some((r) => r.kind === "digital")
+  ctx.fillText(S.values ? (S.rfmode ? "RF power " : "") + `at A = ${fmtT(S.values.t)}` + (S.vsel ? ", selected nets" : "") : "place cursor A", x + bw / 2, y - 5);
+  const digital = S.rfmode ? false : S.vsel ? S.rows.some((r) => r.kind === "digital")
     : S.info.nets.some((n) => n.kind === "digital" && n.board);
   if (digital) {  // logic levels, on their own key beside the voltage bar
     let dx = x + bw + 18;
@@ -943,14 +969,14 @@ function drawVoltLabels(ctx, P) {
     if (v === undefined) continue;
     let best = null, bd = Infinity;
     for (const f of S.board.footprints) for (const p of f.pads) {
-      if (simNet(p.net) !== r.net) continue;
+      if (simNet(p.net) !== baseNet(r.net)) continue;
       const d = Math.hypot(p.x - mx, p.y - my);
       if (d < bd) { bd = d; best = p; }
     }
     if (!best) continue;
     const dig = r.kind === "digital";
     const lvl = dig ? (v === 1 || v === "1" || v === "H" ? "1 (high)" : v === 0 || v === "0" || v === "L" ? "0 (low)" : String(v)) : null;
-    const txt = `${r.net} ${dig ? lvl : typeof v === "number" ? fmtV(v, "V") : v}`;
+    const txt = `${r.net} ${dig ? lvl : typeof v === "number" ? fmtV(v, r.unit) : v}`;
     const tw = ctx.measureText(txt).width, lw = tw + 8, lh = 16;
     const [ax, ay] = P(best.x, best.y);
     let lx, ly;
@@ -1570,14 +1596,16 @@ async function openData(keep = []) {
   else { S.board = null; $("board").hidden = true; }
   $("split-board").classList.toggle("off", $("board").hidden);
   $("rfsnap").hidden = !S.info.rf;
+  $("bmode-rf").hidden = !S.info.rf;
   $("split-rf").classList.toggle("off", !S.info.rf);
   if (S.info.rf) setupSnapControls();
   const view = (S.info.meta && S.info.meta.view) || {};
   if (!keep.length && view.nets) keep = view.nets.map((net) => ({ net }));
   if (!keep.length && S.info.rf) keep = S.info.nets.filter((n) => n.kind === "rf" && n.pins.some((p) => S.info.rf.ports.includes(p.split(".")[0]))).map((n) => ({ net: n.name }));
   if (typeof view.a === "number") S.cursorA = view.a;
+  if (view.board && S.board) setBoardMode(view.board);
   for (const k of keep) {
-    if (!netEntry(k.net) && !(k.net.startsWith("i:") && S.info.currents.includes(k.net.slice(2)))) continue;
+    if (!netEntry(k.net) && !(S.info.rf && S.info.rf.base[k.net]) && !(k.net.startsWith("i:") && S.info.currents.includes(k.net.slice(2)))) continue;
     await addRow(k.net);
     const r = S.rows.find((q) => q.net === k.net);
     if (r && k.color) { r.color = k.color; r.h = k.h; }
@@ -1651,9 +1679,13 @@ function drawSnapNow() {
   }
   ctx.save(); ctx.translate(12, T + ph / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center";
   ctx.fillText(deg ? "degrees" : "dB", 0, 0); ctx.restore();
-  const xc = X(d.fc);  // carrier
-  ctx.strokeStyle = "#f2c94c"; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(xc, T); ctx.lineTo(xc, T + ph); ctx.stroke(); ctx.setLineDash([]);
-  ctx.fillStyle = "#f2c94c"; ctx.textAlign = "left"; ctx.fillText(`carrier ${(d.fc / 1e9).toFixed(3)} GHz`, xc + 4, T + 10);
+  const carriers = d.carriers || [d.fc];
+  carriers.forEach((fc, k) => {  // carriers (test tones)
+    const xc = X(fc);
+    ctx.strokeStyle = "#f2c94c"; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(xc, T); ctx.lineTo(xc, T + ph); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = "#f2c94c"; ctx.textAlign = "left";
+    ctx.fillText(carriers.length > 1 ? `${(fc / 1e9).toFixed(3)} GHz` : `carrier ${(fc / 1e9).toFixed(3)} GHz`, xc + 4, T + 10 + 12 * (k % 2));
+  });
   ctx.save(); ctx.beginPath(); ctx.rect(L, T, pw, ph); ctx.clip();
   const leg = [];
   ids.forEach((id, k) => {
@@ -1661,12 +1693,12 @@ function drawSnapNow() {
     ctx.strokeStyle = col; ctx.lineWidth = 1.6; ctx.beginPath();
     yv.forEach((y, m) => { const x = X(d.f[m]), yy = Y(y); if (m) ctx.lineTo(x, yy); else ctx.moveTo(x, yy); });
     ctx.stroke();
-    let m = 0; while (m + 1 < d.f.length && d.f[m + 1] <= d.fc) m++;
-    leg.push(`<span style="color:${col}">${id}</span> ${yv[m].toFixed(2)}${deg ? "°" : " dB"}`);
+    const at = (fc) => { let m = 0; while (m + 1 < d.f.length && d.f[m + 1] <= fc) m++; const f = (fc - d.f[m]) / ((d.f[m + 1] || d.f[m]) - d.f[m] || 1); return yv[m] + f * ((yv[m + 1] ?? yv[m]) - yv[m]); };
+    leg.push(`<span style="color:${col}">${id}</span> ` + carriers.map((fc) => at(fc).toFixed(2)).join(" / ") + (deg ? "°" : " dB"));
   });
   ctx.restore();
   $("snapinfo").innerHTML = `At ${fmtT(d.t)} (RF state ${d.state + 1} of ${S.info.rf.states}). Ports: `
-    + d.ports.map((p, i) => `${i + 1} ${esc(p)}`).join(", ") + `<br>At the carrier: ${leg.join(" &nbsp; ")}`;
+    + d.ports.map((p, i) => `${i + 1} ${esc(p)}`).join(", ") + `<br>At ${carriers.length > 1 ? "the carriers (" + carriers.map((fc) => (fc / 1e9).toFixed(3)).join(" / ") + " GHz)" : "the carrier"}: ${leg.join(" &nbsp; ")}`;
 }
 
 function showEmpty() {
@@ -1798,7 +1830,7 @@ async function main() {
   const params = new URLSearchParams(location.search);
   for (const n of (params.get("nets") || "").split(",").filter(Boolean)) await addRow(n);
   if (params.has("a")) S.cursorA = parseFloat(params.get("a"));
-  if (params.has("vcolor")) setBoardMode(params.get("vcolor") === "sel" ? "voltsel" : "volt");
+  if (params.has("vcolor")) setBoardMode({ sel: "voltsel", rf: "rf" }[params.get("vcolor")] || "volt");
   if (params.has("only")) { S.onlySel = true; $("onlysel").checked = true; drawBoard(); }
   drawWaves();
 }

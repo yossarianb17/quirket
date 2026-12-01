@@ -1,5 +1,31 @@
 # Decisions: RF / envelope
 
+## 2026-12-01: several carriers, each solved on its own
+
+- **What:**
+  - `RFSource(f=...)` takes one carrier or a list of tones. The envelope solves the RF
+    network once per distinct carrier; at each carrier only the sources that carry it drive.
+    Node envelopes are kept per carrier (`Envelope.xc`, carrier x time x net).
+  - `phasor`, `v`, `phase`, `dbm` and `gain_db` take `f=` (Hz); it may be left out only when
+    there is one carrier. `demodulate` sums every carrier. `snapshot` default grid spans
+    0.5 x lowest to 1.5 x highest carrier.
+  - S-parameter blocks cache S per frequency (`SParamElement`, `SPnT`, `RFAmp`): an envelope
+    revisits the same carriers at every state, and the snapshot grids repeat.
+  - Saved runs hold every carrier (`rf_x` gains a carrier axis, `rf_carriers`); older
+    single-carrier files still load.
+- **Why:**
+  - A band-select board is shown best with one test tone per band, run through the band
+    steps together: each tone shows its own path opening and the others being rejected.
+  - The RF side is linear, so per-carrier solves are exact superposition; no cross terms.
+  - Without the cache a four-band board took about 22k AC solves, each re-interpolating
+    every Touchstone file; with it the private SP4T run takes about 2 minutes.
+- **Evidence:** check B6 in [[Run 20261201-m6b3-checks]] (four carriers at once vs four
+  single-carrier runs, worst 0 at tolerance 1e-12); B1 to B5 still pass in the same run;
+  `tests/test_rf_envelope.py`.
+- **Who decided:** Claude, to meet Sam's request to see the band selector board filter "all 4
+  bands"; confirmed: no.
+- **Supersedes:** the "one carrier per circuit" limit of the entry below (see History).
+
 ## 2026-12-01: quasi-static circuit envelope after the transient, RF domain by pin and passives
 
 - **What:**
@@ -24,7 +50,7 @@
     all entries in phase, which gave S11 of +0.9 dB on an off-band filter). `RFAmp` (S from data,
     S21 blended from `s21_off_db` to on between `v_off` and `v_on` of its supply; supply
     draws `idd` at `v_on` as a resistor).
-  - *Limits.* One carrier per circuit. Gmin 1e-12 S on RF nodes.
+  - *Limits.* One carrier per circuit (lifted, see above). Gmin 1e-12 S on RF nodes.
 - **Why:**
   - Quasi-static first: it answers the board questions asked so far (which path is on, gain
     and match over time, power-up and band-change timing) with the stage A solver unchanged.
@@ -41,3 +67,4 @@
 ## History
 | date | decision | replaced because | who |
 |---|---|---|---|
+| 2026-12-01 | one carrier per circuit | a band-select board needs one tone per band in one run | Claude, confirmed: no |

@@ -63,7 +63,11 @@ res.rf.snapshot(5e-6, freqs)            # S-parameters with the block states at 
 
 Saved runs keep the envelope: `quirket view run.qres` lists RF nets as `rf:NET` power rows
 (dBm) beside the logic and supply rows, and an RF snapshot pane shows the S-parameters of the
-state at cursor A. Quasi-static for now: the RF network settles instantly, so envelope changes faster than its
+state at cursor A. An `RFSource` can carry several tones (`f=[1.485e9, 2.297e9]`, e.g. one per
+band of a band-select board); each carrier is solved on its own, the rows become
+`rf:NET@1.485GHz`, and `res.rf.dbm("RX", f=1.485e9)` picks one. The board mode "RF power at
+cursor A" colours the layout's RF tracks by power, so the active path lights up as the switches
+change. Quasi-static for now: the RF network settles instantly, so envelope changes faster than its
 group delay are not resolved. Example: `python examples/rf_front_end_envelope.py plot.png run.qres`;
 checks against demodulated ngspice transients: `python validation/m6b_checks.py`.
 

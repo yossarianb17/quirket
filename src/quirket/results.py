@@ -28,7 +28,10 @@ def _block_nets(circuit) -> dict[str, dict[str, str]]:
     return {name: dict(sorted(blk._nets.items())) for name, blk in circuit.blocks.items()}
 
 
-def save(result, path, meta: dict | None = None) -> Path:
+def save(result, path, meta: dict | None = None, rf_freqs=None) -> Path:
+    """Write a run to ``path`` (.qres). With an RF envelope, one S-parameter snapshot per RF
+    state is stored on ``rf_freqs`` (default: around the carriers, see
+    ``Envelope.default_freqs``; keep it inside the frequency range of any S-parameter data)."""
     path = Path(path)
     cols = sorted(result._col, key=result._col.get)
     arrays = {"t": np.asarray(result.t, dtype=float),
@@ -53,7 +56,7 @@ def save(result, path, meta: dict | None = None) -> Path:
             "blocks": blocks, "meta": meta or {}}
     rf = getattr(result, "rf", None)
     if rf is not None and rf.fc is not None:
-        info["rf"] = _save_rf(rf, arrays)
+        info["rf"] = _save_rf(rf, arrays, rf_freqs)
     arrays["info"] = np.frombuffer(json.dumps(info).encode(), dtype=np.uint8)
     with open(path, "wb") as f:
         np.savez_compressed(f, **arrays)
@@ -68,12 +71,12 @@ def _save_rf(rf, arrays, freqs=None) -> dict:
     snaps = [rf.snapshot(t, freqs) for t in first]
     rf.set_state(float(rf.t[-1]))
     arrays["rf_t"] = np.asarray(rf.t, dtype=float)
-    arrays["rf_x"] = np.asarray(rf.x, dtype=complex)
+    arrays["rf_x"] = np.asarray(rf.xc, dtype=complex)  # (carrier, time, net)
     arrays["rf_state"] = state
     arrays["rf_f"] = freqs
     arrays["rf_s"] = np.stack([n.s for n in snaps]) if snaps else np.zeros((0, freqs.size, 0, 0))
     ports = [e.block for e in rf.ports]
-    return {"nets": nets, "fc": rf.fc, "ports": ports, "z0": [e.z0 for e in rf.ports],
+    return {"nets": nets, "fc": rf.fc, "carriers": list(rf.carriers), "ports": ports, "z0": [e.z0 for e in rf.ports],
             "sources": [e.block for e in rf.sources]}
 
 
@@ -83,16 +86,38 @@ class SavedRF:
     def __init__(self, z, info):
         self.info = info
         self.fc, self.ports, self.z0 = info["fc"], info["ports"], info["z0"]
+        self.carriers = info.get("carriers", [self.fc])
         self.nets = info["nets"]
-        self.t, self.x = z["rf_t"], z["rf_x"]
+        self.t, x = z["rf_t"], z["rf_x"]
+        self.xc = x[None] if x.ndim == 2 else x
         self.state, self.f, self.s = z["rf_state"], z["rf_f"], z["rf_s"]
         self._col = {n: i for i, n in enumerate(self.nets)}
 
-    def phasor(self, net):
-        return self.x[:, self._col[net]]
+    def _carrier(self, f):
+        if f is None:
+            if len(self.carriers) > 1:
+                raise ValueError(f"carriers {self.carriers} Hz: pass f= to pick one")
+            return 0
+        k = int(np.argmin(np.abs(np.asarray(self.carriers) - float(f))))
+        if abs(self.carriers[k] - float(f)) > 1e-9 * max(abs(float(f)), 1.0):
+            raise KeyError(f"no carrier at {f:g} Hz (carriers {self.carriers})")
+        return k
 
-    def dbm(self, net, z=50.0) -> Waveform:
-        p = np.abs(self.phasor(net)) ** 2 / (2.0 * z)
+    def rows(self):
+        """(row name, net, carrier) for every RF net and carrier: ``rf:NET``, or with several
+        carriers ``rf:NET@1.485GHz``."""
+        out = []
+        for n in self.nets:
+            for f in self.carriers:
+                tag = "" if len(self.carriers) == 1 else f"@{f / 1e9:.6g}GHz"
+                out.append((f"rf:{n}{tag}", n, f))
+        return out
+
+    def phasor(self, net, f=None):
+        return self.xc[self._carrier(f), :, self._col[net]]
+
+    def dbm(self, net, z=50.0, f=None) -> Waveform:
+        p = np.abs(self.phasor(net, f)) ** 2 / (2.0 * z)
         return Waveform(self.t, 10.0 * np.log10(np.maximum(p, 1e-30) / 1e-3), f"P({net})")
 
     def state_at(self, t) -> int:

@@ -4,8 +4,9 @@ Decision: vault/Milestones/M6-rf/Decisions/RF - envelope.md.
 
 The transient runs first, without the RF nets (``Circuit._partition``). Then, at each sample
 time, every stateful RF block reads its controls from the transient (digital levels, analog
-voltages) through a :class:`Probe` and sets its S-parameters; the RF network is solved at the
-carrier. The node voltage at time t is the phasor ``V(t)``; the RF signal is
+voltages) through a :class:`Probe` and sets its S-parameters; the RF network is solved at each
+carrier (several carriers, e.g. one test tone per band, are solved one by one: the RF side is
+linear, so each tone sees only the sources that carry it). The node voltage at time t is the phasor ``V(t)``; the RF signal is
 ``Re{V(t) exp(j 2 pi f_c t)}``. Quasi-static: the RF network is taken to settle instantly, so
 envelope changes faster than about 1 / (group delay) are not resolved (stage B3).
 
@@ -69,10 +70,8 @@ class Envelope:
         self.engine = Engine(elements, nodes, Kernel(), [], Options(gmin=1e-12))
         self.sources = [e for e in elements if isinstance(e, E.RFPort) and e.f is not None]
         self.ports = [e for e in elements if isinstance(e, E.RFPort)]
-        carriers = sorted({float(e.f) for e in self.sources})
-        if len(carriers) > 1:
-            raise ValueError(f"RF sources at {carriers} Hz: one carrier per circuit for now")
-        self.fc = carriers[0] if carriers else None
+        self.carriers = sorted({float(f) for e in self.sources for f in e.f})
+        self.fc = self.carriers[0] if self.carriers else None
         self.blocks = _stateful(circuit)
         self._x_op = np.zeros(self.engine.n)
         self._cache: dict = {}
@@ -97,55 +96,76 @@ class Envelope:
         return tuple(b.rf_update(t, probe) for b in self.blocks)
 
     def _unit_solution(self, key):
+        """Per carrier, the node response to a unit drive at each source (zero for a source
+        without that carrier): array (n_carriers, n, n_sources)."""
         x = self._cache.get(key)
         if x is None:
-            rhs = np.zeros((self.engine.n, len(self.sources)), dtype=complex)
-            for k, s in enumerate(self.sources):
-                p, n = s.ix
-                if p >= 0:
-                    rhs[p, k] += 1.0 / s.z0
-                if n >= 0:
-                    rhs[n, k] -= 1.0 / s.z0
-            x = self.engine.ac([self.fc], rhs, x_op=self._x_op)[0][0]
+            x = np.zeros((len(self.carriers), self.engine.n, len(self.sources)), dtype=complex)
+            for c, fc in enumerate(self.carriers):
+                rhs = np.zeros((self.engine.n, len(self.sources)), dtype=complex)
+                for k, s in enumerate(self.sources):
+                    if fc not in s.f:
+                        continue
+                    p, n = s.ix
+                    if p >= 0:
+                        rhs[p, k] += 1.0 / s.z0
+                    if n >= 0:
+                        rhs[n, k] -= 1.0 / s.z0
+                x[c] = self.engine.ac([fc], rhs, x_op=self._x_op)[0][0]
             self._cache[key] = x
         return x
 
     def _solve(self, n_points):
         self.t = self._times(n_points)
         n_nodes = self.engine.n_nodes
-        self.x = np.zeros((self.t.size, n_nodes), dtype=complex)
+        self.xc = np.zeros((len(self.carriers), self.t.size, n_nodes), dtype=complex)
         self.amps = np.zeros((self.t.size, len(self.sources)), dtype=complex)
         self.keys = []
         if self.fc is None:
+            self.x = np.zeros((self.t.size, n_nodes), dtype=complex)
             return
         for i, t in enumerate(self.t):
             key = self.set_state(float(t))
             self.keys.append(key)
             a = np.array([complex(s.amp(float(t))) for s in self.sources])
             self.amps[i] = a
-            self.x[i] = self._unit_solution(key)[:n_nodes] @ a
+            self.xc[:, i, :] = self._unit_solution(key)[:, :n_nodes, :] @ a
+        self.x = self.xc[0]  # the first (lowest) carrier, for single-carrier use
         self.n_states = len(self._cache)
 
+    def _carrier(self, f):
+        if f is None:
+            if len(self.carriers) > 1:
+                raise ValueError(f"carriers {self.carriers} Hz: pass f= to pick one")
+            return 0
+        k = int(np.argmin(np.abs(np.asarray(self.carriers) - float(f))))
+        if abs(self.carriers[k] - float(f)) > 1e-9 * max(abs(float(f)), 1.0):
+            raise KeyError(f"no carrier at {f:g} Hz (carriers {self.carriers})")
+        return k
+
     # results ---------------------------------------------------------------------------------
-    def phasor(self, net: str):
-        """Complex envelope (peak phasor, volts) of ``net`` at the sample times."""
+    def phasor(self, net: str, f=None):
+        """Complex envelope (peak phasor, volts) of ``net`` at the sample times, at carrier
+        ``f`` (Hz; may be left out when there is one carrier)."""
+        k = self._carrier(f)
         if net in E.GROUND:
             return np.zeros(self.t.size, dtype=complex)
         if net not in self.index:
             raise KeyError(f"{net!r} is not an RF net")
-        return self.x[:, self.index[net]]
+        return self.xc[k, :, self.index[net]]
 
-    def v(self, net: str) -> Waveform:
+    def v(self, net: str, f=None) -> Waveform:
         """Envelope magnitude |V| (peak volts) of ``net``."""
-        return Waveform(self.t, np.abs(self.phasor(net)), f"|{net}|")
+        return Waveform(self.t, np.abs(self.phasor(net, f)), f"|{net}|")
 
-    def phase(self, net: str) -> Waveform:
+    def phase(self, net: str, f=None) -> Waveform:
         """Envelope phase of ``net`` (degrees, unwrapped)."""
-        return Waveform(self.t, np.degrees(np.unwrap(np.angle(self.phasor(net)))), f"arg {net}")
+        return Waveform(self.t, np.degrees(np.unwrap(np.angle(self.phasor(net, f)))),
+                        f"arg {net}")
 
-    def dbm(self, net: str, z: float = 50.0) -> Waveform:
+    def dbm(self, net: str, z: float = 50.0, f=None) -> Waveform:
         """Power that the envelope of ``net`` delivers into ``z`` ohms, |V|^2 / (2 z), in dBm."""
-        p = np.abs(self.phasor(net)) ** 2 / (2.0 * z)
+        p = np.abs(self.phasor(net, f)) ** 2 / (2.0 * z)
         return Waveform(self.t, 10.0 * np.log10(np.maximum(p, 1e-30) / 1e-3), f"P({net})")
 
     def available_dbm(self, source: str) -> Waveform:
@@ -155,17 +175,21 @@ class Envelope:
         p = np.abs(self.amps[:, k]) ** 2 / (8.0 * z)
         return Waveform(self.t, 10.0 * np.log10(np.maximum(p, 1e-30) / 1e-3), f"Pavs({source})")
 
-    def gain_db(self, net: str, source: str, z: float = 50.0) -> Waveform:
+    def gain_db(self, net: str, source: str, z: float = 50.0, f=None) -> Waveform:
         """Transducer gain from ``source`` (available power) to the power into ``z`` at ``net``."""
-        g = self.dbm(net, z).y - self.available_dbm(source).y
+        g = self.dbm(net, z, f).y - self.available_dbm(source).y
         return Waveform(self.t, g, f"G({source}->{net})")
 
     def demodulate(self, net: str, t):
-        """The RF waveform Re{V(t) e^(j w_c t)} at times ``t`` (envelope interpolated)."""
+        """The RF waveform sum_k Re{V_k(t) e^(j w_k t)} at times ``t`` over every carrier
+        (envelopes interpolated)."""
         t = np.asarray(t, dtype=float)
-        ph = self.phasor(net)
-        env = np.interp(t, self.t, ph.real) + 1j * np.interp(t, self.t, ph.imag)
-        return np.real(env * np.exp(2j * math.pi * self.fc * t))
+        out = np.zeros(t.shape)
+        for fc in self.carriers:
+            ph = self.phasor(net, fc)
+            env = np.interp(t, self.t, ph.real) + 1j * np.interp(t, self.t, ph.imag)
+            out += np.real(env * np.exp(2j * math.pi * fc * t))
+        return out
 
     def states(self):
         """Distinct RF states in order of first use: (state index per sample, first time of each)."""
@@ -179,7 +203,13 @@ class Envelope:
         return idx, first
 
     def default_freqs(self, n=241):
-        return np.linspace(0.25 * self.fc, 1.75 * self.fc, n) if self.fc else np.zeros(0)
+        """Snapshot grid: 0.25 to 1.75 times a single carrier, else 0.5 x lowest to 1.5 x
+        highest carrier."""
+        if not self.carriers:
+            return np.zeros(0)
+        if len(self.carriers) == 1:
+            return np.linspace(0.25 * self.fc, 1.75 * self.fc, n)
+        return np.linspace(0.5 * self.carriers[0], 1.5 * self.carriers[-1], max(n, 401))
 
     def snapshot(self, t: float, freqs, ports=None, z0=50.0) -> Network:
         """S-parameters of the RF network with the block states at time ``t``.
