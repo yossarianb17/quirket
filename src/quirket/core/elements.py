@@ -582,8 +582,17 @@ class SParamElement(Element):
             self._stamp_s(self.net.s[0].real, G)
 
     def stamp_ac(self, w, Y):
-        s = self.net.interp([w / (2 * np.pi)]).s[0]
-        self._stamp_s(s, Y)
+        self._stamp_s(self._s_at(w / (2 * np.pi)), Y)
+
+    def _s_at(self, f):
+        """S interpolated at ``f``, cached (sweeps and envelope snapshots revisit frequencies)."""
+        cache = self.__dict__.setdefault("_scache", {})
+        s = cache.get(f)
+        if s is None:
+            if len(cache) > 8192:
+                cache.clear()
+            s = cache[f] = self.net.interp([f]).s[0]
+        return s
 
     def init_history(self, x):
         pass
@@ -595,7 +604,7 @@ class SParamElement(Element):
 class RFPort(Element):
     """RF source or load: ``z0`` from ``nodes[0]`` to ``nodes[1]`` (RF side only).
 
-    A source also has a carrier ``f`` (Hz) and ``amp(t)``, the open-circuit peak phasor of its
+    A source also has carriers ``f`` (a tuple, Hz) and ``amp(t)``, the open-circuit peak phasor of its
     Thevenin voltage (complex volts), driven in the envelope as the Norton current amp / z0.
     ``active`` False removes the termination (an S-parameter snapshot puts its own there).
     """

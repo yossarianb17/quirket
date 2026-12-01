@@ -38,12 +38,14 @@ def static_payload(data) -> dict:
            "t": _pack(res.t), "y": _pack(block), "digital": digital}
     rf = getattr(res, "rf", None)
     if rf is not None:
-        dbm = np.stack([rf.dbm(n).y for n in rf.nets])
+        rows = rf.rows()
+        dbm = np.stack([rf.dbm(n, f=f).y for _name, n, f in rows])
         s = rf.s
-        out["rf"] = {"nets": ["rf:" + n for n in rf.nets], "n": int(rf.t.size), "t": _pack(rf.t),
-                     "y": _pack(dbm), "state": [int(x) for x in rf.state],
-                     "f": rf.f.tolist(), "ports": rf.ports, "fc": rf.fc,
-                     "shape": list(s.shape), "re": _pack(s.real), "im": _pack(s.imag)}
+        out["rf"] = {"nets": [name for name, _n, _f in rows], "base": [n for _name, n, _f in rows],
+                     "n": int(rf.t.size), "t": _pack(rf.t), "y": _pack(dbm),
+                     "state": [int(x) for x in rf.state], "f": rf.f.tolist(), "ports": rf.ports,
+                     "fc": rf.fc, "carriers": list(rf.carriers), "shape": list(s.shape), "re": _pack(s.real),
+                     "im": _pack(s.imag)}
     return out
 
 

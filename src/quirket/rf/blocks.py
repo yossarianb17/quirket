@@ -121,14 +121,15 @@ class _Amplitude:
 class RFSource(Block):
     """RF generator: carrier ``f``, available power ``p_dbm`` behind ``z0``.
 
-    ``p_dbm`` is a number or a list of ``(t, dBm)`` points (None or -inf for off); the envelope
-    amplitude (sqrt of power) is linear between points. In AC / S-parameter analysis it is its
-    ``z0`` termination.
+    ``f`` may be a list of carriers (test tones): each gets ``p_dbm`` and is solved on its own
+    (the RF side is linear). ``p_dbm`` is a number or a list of ``(t, dBm)`` points (None or -inf
+    for off); the envelope amplitude (sqrt of power) is linear between points. In AC /
+    S-parameter analysis the source is its ``z0`` termination.
     """
 
     out = RF(number="1")
     ref = RF(number="2")
-    f = Param(1e9, "Hz", "carrier frequency")
+    f = Param(1e9, "Hz", "carrier frequency, or a list of carriers")
     p_dbm = Param(-20.0, "dBm", "available power, or [(t, dBm), ...]")
     z0 = Param(50.0, "ohm", "source impedance")
     phase = Param(0.0, "deg", "carrier phase")
@@ -137,7 +138,8 @@ class RFSource(Block):
         super().__init__(name, ref=ref, **kw)
 
     def build(self, b):
-        b._add(E.RFPort(self.name, [self.out.net, self.ref.net], self.z0, self.f,
+        tones = tuple(float(x) for x in np.atleast_1d(self.f))
+        b._add(E.RFPort(self.name, [self.out.net, self.ref.net], self.z0, tones,
                         _Amplitude(self.p_dbm, self.z0, self.phase)))
 
 
@@ -241,7 +243,13 @@ class SPnT(Block):
     def _s(self, on, f):
         net = self.states.get(on)
         if net is not None:
-            return net.interp([f]).s[0]
+            cache = self.__dict__.setdefault("_scache", {})
+            s = cache.get((on, f))
+            if s is None:
+                if len(cache) > 16384:
+                    cache.clear()
+                s = cache[(on, f)] = net.interp([f]).s[0]
+            return s
         return throw_matrix(self.throws, on, self.il_db, self.iso_db, self.rl_db,
                             self.absorptive)
 
@@ -326,8 +334,15 @@ class RFAmp(Block):
         self._k = 1.0
         off = 10 ** (self.s21_off_db / 20.0)
 
+        cache = {}
+
         def s_func(f):
-            s = self.network.interp([f]).s[0].copy()
+            s0 = cache.get(f)
+            if s0 is None:
+                if len(cache) > 8192:
+                    cache.clear()
+                s0 = cache[f] = self.network.interp([f]).s[0]
+            s = s0.copy()
             on = s[1, 0]
             s_off = off * on / abs(on) if abs(on) > 0 else off
             s[1, 0] = s_off + self._k * (on - s_off)

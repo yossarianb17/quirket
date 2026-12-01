@@ -88,11 +88,35 @@ def test_amp_gain_follows_supply():
     assert -r.i("VS").at(2.5e-6) == pytest.approx(5.0 / (4.0 / 40e-3), rel=1e-6)
 
 
+def lc_filter(f, name="lc"):
+    c = Circuit(name)
+    c.add(RFSource("SRC", out="IN", f=f, p_dbm=-10.0))
+    c.add(Inductor("L1", "IN", "OUT", 4e-9))
+    c.add(Capacitor("C1", "OUT", "GND", 2e-12))
+    c.add(RFLoad("L", inp="OUT"))
+    return c
+
+
+def test_several_carriers_are_solved_one_by_one():
+    tones = [1e9, 2e9, 3.5e9]
+    multi = lc_filter(tones).run(1e-7, rf_points=11).rf
+    assert multi.carriers == tones
+    for f in tones:
+        one = lc_filter(f).run(1e-7, rf_points=11).rf
+        assert np.allclose(multi.phasor("OUT", f), one.phasor("OUT"), rtol=1e-12, atol=0)
+        s21 = one.snapshot(0.0, [f]).s[0, 1, 0]
+        assert multi.gain_db("OUT", "SRC", f=f).at(5e-8) == pytest.approx(
+            20 * np.log10(abs(s21)), abs=1e-9)
+    with pytest.raises(ValueError, match="pass f="):
+        multi.dbm("OUT")
+    with pytest.raises(KeyError, match="no carrier"):
+        multi.dbm("OUT", f=1.5e9)
+    t = np.linspace(0, 1e-9, 7)
+    want = sum(lc_filter(f).run(1e-7, rf_points=11).rf.demodulate("OUT", t) for f in tones)
+    assert np.allclose(multi.demodulate("OUT", t), want, atol=1e-15)
+
+
 def test_rf_errors():
-    c = spdt()
-    c.add(RFSource("SRC2", out="O2", f=3e9))
-    with pytest.raises(ValueError, match="one carrier"):
-        c.run(1e-7)
 
     class Logic(Block):
         y = Digital(out=True)
@@ -152,3 +176,23 @@ def test_saved_run_carries_envelope_and_snapshots(tmp_path):
     assert "rf" in static_payload(data)
     html = export_html(data, tmp_path / "v.html").read_text()
     assert "rfsnap" in html and "__QUIRKET_STATIC" in html
+
+
+def test_viewer_rows_for_several_carriers(tmp_path):
+    from quirket.results import load, save
+    from quirket.viewer.data import ViewerData
+
+    tones = [1e9, 3e9]
+    res = lc_filter(tones).run(1e-7, rf_points=11)
+    back = load(save(res, tmp_path / "lc.qres", rf_freqs=np.linspace(0.5e9, 4e9, 51)))
+    assert back.rf.carriers == tones
+    data = ViewerData(back)
+    names = {n["name"] for n in data.info()["nets"] if n["kind"] == "rf"}
+    assert {"rf:OUT@1GHz", "rf:OUT@3GHz", "rf:IN@1GHz"} <= names
+    v = data.values(5e-8)
+    for f in tones:
+        want = res.rf.dbm("OUT", f=f).at(5e-8)
+        assert v["v"][f"rf:OUT@{f / 1e9:.6g}GHz"] == pytest.approx(want, abs=1e-3)
+    assert v["rf"]["OUT"] == pytest.approx(max(res.rf.dbm("OUT", f=f).at(5e-8) for f in tones),
+                                           abs=1e-3)
+    assert data.snap(5e-8)["carriers"] == tones

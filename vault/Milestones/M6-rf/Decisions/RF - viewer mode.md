@@ -1,5 +1,28 @@
 # Decisions: RF / viewer mode
 
+## 2026-12-01: one row per carrier, board coloured by RF power at the cursor
+
+- **What:**
+  - With several carriers, each RF net has one row per carrier, `rf:NET@1.485GHz`; with one
+    carrier the name stays `rf:NET`. Adding a net by name adds all its carrier rows.
+  - Board nets link to their RF base net, so clicking an RF track on the layout selects it.
+  - A board mode "RF power at cursor A" colours each RF net by its strongest carrier's
+    power (dBm) at cursor A, over the top 60 dB of the run; the legend shows the range. The
+    active path lights up as the switch states change. `meta["view"]["board"] = "rf"` or the
+    URL `vcolor=rf` opens in it.
+  - The snapshot pane marks every carrier and lists the values at each.
+  - Snapshot values are no longer rounded (B5 had found a 5e-5 dB gap from rounding).
+- **Why:**
+  - Sam asked to see the band selector board "showing how it selectively filters the signal for
+    all 4 bands"; a lit path on the real layout shows it at a glance.
+  - The strongest carrier per net keeps one colour per track; the per-carrier rows give the
+    numbers.
+- **Evidence:** B5 and B6 in [[Run 20261201-m6b3-checks]]; the private SP4T band-select page
+  in project files (not in the repo: no board design data is published).
+- **Who decided:** Sam asked for the board view ("id like my version of quirket to be pointed at
+  the band selector board..."). Design: Claude, confirmed: no.
+- **Supersedes:** none
+
 ## 2026-12-01: RF power traces on the timeline, one stored snapshot per RF state at the cursor
 
 - **What:**

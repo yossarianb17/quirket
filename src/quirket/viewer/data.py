@@ -26,8 +26,14 @@ class ViewerData:
         self._analog = [n for n in result.info["analog"] if not n.startswith("#")]
         # board net name -> simulation net name
         self.board_to_sim = {}
+        rf = getattr(result, "rf", None)
+        # RF rows: name -> (net, carrier); board nets link to the RF net's base name
+        self._rf_rows = {name: (n, f) for name, n, f in rf.rows()} if rf is not None else {}
+        self._rf_base = {}
+        for name, (n, _f) in self._rf_rows.items():
+            self._rf_base.setdefault(n, []).append(name)
         if pcb is not None:
-            sim = set(self._analog) | self._digital | {"GND"}
+            sim = set(self._analog) | self._digital | {"GND"} | set(self._rf_base)
             for bn in set(pcb.nets.values()):
                 sn = net_name(bn)
                 if bn and sn in sim:
@@ -57,12 +63,17 @@ class ViewerData:
         rf = getattr(self.res, "rf", None)
         rf_info = None
         if rf is not None:
-            for n in rf.nets:
-                y = rf.dbm(n).y
-                nets.append({"name": "rf:" + n, "kind": "rf", "pins": groups.get(n, []),
-                             "board": False, "vmin": _r(y.min(), 3), "vmax": _r(y.max(), 3)})
-            rf_info = {"fc": rf.fc, "ports": rf.ports, "z0": list(rf.z0),
-                       "f0": float(rf.f[0]), "f1": float(rf.f[-1]), "states": int(rf.s.shape[0])}
+            hi = -np.inf
+            for name, (n, f) in self._rf_rows.items():
+                y = rf.dbm(n, f=f).y
+                hi = max(hi, float(y.max()))
+                nets.append({"name": name, "kind": "rf", "pins": groups.get(n, []),
+                             "board": n in on_board, "vmin": _r(y.min(), 3),
+                             "vmax": _r(y.max(), 3), "base": n, "f": f})
+            rf_info = {"fc": rf.fc, "carriers": list(rf.carriers), "ports": rf.ports,
+                       "z0": list(rf.z0), "f0": float(rf.f[0]), "f1": float(rf.f[-1]),
+                       "states": int(rf.s.shape[0]), "base": self._rf_base,
+                       "prange": [_r(hi - 60.0, 3), _r(hi, 3)]}
         return {"rf": rf_info, "title": self.title, "t0": float(t[0]), "t1": float(t[-1]), "nets": nets,
                 "currents": currents, "has_pcb": self.pcb is not None,
                 "board_to_sim": self.board_to_sim, "meta": self.res.meta,
@@ -75,8 +86,9 @@ class ViewerData:
         if net.startswith("i:"):
             w = self.res.i(net[2:])
             return self._analog_window(w.t, w.y, t0, t1, px, net)
-        if net.startswith("rf:"):
-            w = self.res.rf.dbm(net[3:])
+        if net in self._rf_rows:
+            n, f = self._rf_rows[net]
+            w = self.res.rf.dbm(n, f=f)
             return self._analog_window(w.t, w.y, t0, t1, px, net)
         if net in self._digital and net not in self._analog:
             ev = self.res.d(net).events
@@ -117,7 +129,13 @@ class ViewerData:
         for n in self._digital - set(self._analog):
             lv = res.d(n).at(t)
             out[n] = lv if isinstance(lv, int) else str(lv)
-        return {"t": t, "v": out}
+        rf_out = {}
+        if self._rf_rows:  # dBm of every RF row, and per RF net the strongest carrier
+            for name, (n, f) in self._rf_rows.items():
+                w = res.rf.dbm(n, f=f)
+                out[name] = _r(np.interp(t, w.t, w.y), 4)
+                rf_out[n] = max(rf_out.get(n, -np.inf), out[name])
+        return {"t": t, "v": out, "rf": rf_out}
 
     def snap(self, t: float) -> dict:
         """S-parameters (dB and degrees) of the RF network in its state at time ``t``."""
@@ -130,6 +148,7 @@ class ViewerData:
         deg = np.degrees(np.angle(s))
         n = s.shape[1]
         return {"t": t, "state": k, "f": rf.f.tolist(), "ports": rf.ports, "fc": rf.fc,
+                "carriers": list(rf.carriers),
                 "db": [[db[:, i, j].tolist() for j in range(n)] for i in range(n)],
                 "deg": [[deg[:, i, j].tolist() for j in range(n)] for i in range(n)]}
 
