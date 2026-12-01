@@ -2,13 +2,19 @@
 "use strict";
 
 const PALETTE = ["#5aa9ff", "#ff7a59", "#5fd18b", "#f2c94c", "#c77dff", "#3fd0d4",
-  "#ff6fae", "#b5d45a", "#ffa94d", "#8fa3ff"];
+  "#ff6fae", "#b5d45a", "#ffa94d", "#8fa3ff", "#e8e8e8", "#d4a373", "#4fc3a1", "#ff9e9e",
+  "#a0d2ff", "#e0c3fc"];
 const ROW_H = 64, DIG_H = 30, LABEL_W = 170, AXIS_H = 26;
 
 const S = {
   info: null, t0: 0, t1: 1, full: [0, 1], rows: [], sel: -1, cursorA: null, cursorB: null,
   colorIdx: 0, board: null, values: null, vcolor: false, layersOn: {}, flip: false,
-  view: null, sim2board: {}, hover: null, showRefs: true,
+  view: null, sim2board: {}, hover: null, showRefs: true, open: new Set(), zsel: null,
+};
+// per-viewer conveniences (pane sizes, open groups); the page works without them
+const store = {
+  get(k, d) { try { const v = localStorage.getItem("quirket." + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem("quirket." + k, JSON.stringify(v)); } catch { /* private window */ } },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -111,35 +117,118 @@ function niceStep(span, target) {
 // ---------------------------------------------------------------------------------- nets
 function netEntry(name) { return S.info.nets.find((n) => n.name === name); }
 
+// Nets are grouped generically: category (on the board, off the board, currents), then the
+// name stem (the first "_"-separated word without trailing digits: RX1_P -> RX, TXD3 -> TXD).
+function netCategory(n) {
+  if (n.kind === "current") return "Supply currents";
+  return n.board ? "On the board" : "Off the board";
+}
+function netStem(name) {
+  name = name.replace(/^i:/, "");
+  if (/^[+-]?\d|^(GND|VCC|VDD|VSS|VBUS|VIN)/i.test(name)) return "Power and ground";
+  const w = name.replace(/^[/~]+/, "").split(/[_.\/]/)[0].replace(/\d+$/, "");
+  return w || name;
+}
+function netGroups(items) {
+  const cats = new Map();
+  for (const n of items) {
+    const c = netCategory(n), g = netStem(n.name);
+    if (!cats.has(c)) cats.set(c, new Map());
+    const gm = cats.get(c);
+    if (!gm.has(g)) gm.set(g, []);
+    gm.get(g).push(n);
+  }
+  for (const gm of cats.values()) {  // fold single-net groups into "Other"
+    const other = [];
+    for (const [g, ns] of [...gm]) if (ns.length === 1 && gm.size > 1) { other.push(...ns); gm.delete(g); }
+    if (other.length) gm.set("Other", other);
+  }
+  return cats;
+}
+
+function netLi(n, added) {
+  const li = document.createElement("li");
+  li.className = "net" + (added ? " added" : "");
+  const k = document.createElement("span");
+  k.className = "k";
+  k.textContent = n.kind === "digital" ? "D" : n.kind === "current" ? "I" : "V";
+  const nm = document.createElement("span");
+  nm.textContent = n.name;
+  li.append(k, nm);
+  const row = S.rows.find((r) => r.net === n.name);
+  if (row) {
+    const sw = document.createElement("span");
+    sw.className = "sw"; sw.style.background = row.color; sw.title = "Change colour";
+    sw.onclick = (e) => { e.stopPropagation(); pickColor(row); };
+    li.insertBefore(sw, nm);
+  }
+  if (n.board) {
+    const b = document.createElement("span");
+    b.className = "b";
+    b.textContent = "board";
+    li.append(b);
+  }
+  li.title = n.pins && n.pins.length ? n.name + "\n" + n.pins.join(", ") : n.name;
+  li.onclick = () => addRow(n.name);
+  return li;
+}
+
+function headLi(cls, key, label, members, open) {
+  const li = document.createElement("li");
+  li.className = cls;
+  const tw = document.createElement("span");
+  tw.className = "tw"; tw.textContent = open ? "▾" : "▸";
+  const nm = document.createElement("span");
+  nm.textContent = label;
+  const cnt = document.createElement("span");
+  cnt.className = "n"; cnt.textContent = members.length;
+  const add = document.createElement("button");
+  add.className = "add"; add.textContent = "+ all"; add.title = `Add all ${members.length} to the waveforms`;
+  add.onclick = async (e) => {
+    e.stopPropagation();
+    for (const n of members.slice(0, 32)) await addRow(n.name);
+  };
+  li.append(tw, nm, cnt, add);
+  li.onclick = () => {
+    if (S.open.has(key)) S.open.delete(key); else S.open.add(key);
+    store.set("open", [...S.open]); renderNetList();
+  };
+  return li;
+}
+
 function renderNetList() {
   const q = $("search").value.trim().toLowerCase();
   const ul = $("nets");
   ul.textContent = "";
   const added = new Set(S.rows.map((r) => r.net));
+  const items = S.info.nets.concat(S.info.currents.map((c) => ({ name: "i:" + c, kind: "current", pins: [] })))
+    .filter((n) => !q || n.name.toLowerCase().includes(q));
   let shown = 0;
-  const items = S.info.nets.concat(S.info.currents.map((c) => ({ name: "i:" + c, kind: "current", pins: [] })));
-  for (const n of items) {
-    if (q && !n.name.toLowerCase().includes(q)) continue;
-    if (++shown > 600) break;
-    const li = document.createElement("li");
-    if (added.has(n.name)) li.className = "added";
-    const k = document.createElement("span");
-    k.className = "k";
-    k.textContent = n.kind === "digital" ? "D" : n.kind === "current" ? "I" : "V";
-    const nm = document.createElement("span");
-    nm.textContent = n.name;
-    li.append(k, nm);
-    if (n.board) {
-      const b = document.createElement("span");
-      b.className = "b";
-      b.textContent = "board";
-      li.append(b);
+  for (const [cat, gm] of netGroups(items)) {
+    const all = [...gm.values()].flat();
+    const ck = "c:" + cat, copen = q || !S.open.has("x" + ck);  // categories start open
+    const ch = headLi("cat", "x" + ck, cat, all, copen);
+    ch.onclick = () => {
+      if (S.open.has("x" + ck)) S.open.delete("x" + ck); else S.open.add("x" + ck);
+      store.set("open", [...S.open]); renderNetList();
+    };
+    ul.append(ch);
+    if (!copen) continue;
+    const flat = gm.size === 1;
+    for (const [g, ns] of gm) {
+      const gk = "g:" + cat + "/" + g, gopen = q || flat || S.open.has(gk);
+      if (!flat) ul.append(headLi("grp", gk, g, ns, gopen));
+      if (!gopen) continue;
+      for (const n of ns) {
+        if (++shown > 600) break;
+        const li = netLi(n, added.has(n.name));
+        if (flat) li.style.paddingLeft = "18px";
+        ul.append(li);
+      }
     }
-    li.title = n.pins && n.pins.length ? n.name + "\n" + n.pins.join(", ") : n.name;
-    li.onclick = () => addRow(n.name);
-    ul.append(li);
   }
-  $("netcount").textContent = `${S.info.nets.length} nets` + (q ? `, ${shown} shown` : "");
+  const total = S.info.nets.length + S.info.currents.length;
+  $("netcount").textContent = `${total} signals` + (q ? `, ${items.length} match` : "");
 }
 
 async function addRow(net) {
@@ -148,7 +237,8 @@ async function addRow(net) {
   const e = netEntry(net);
   const kind = net.startsWith("i:") ? "analog" : e ? e.kind : "analog";
   const row = { net, kind, color: PALETTE[S.colorIdx++ % PALETTE.length], data: null,
-    lo: null, hi: null, unit: net.startsWith("i:") ? "A" : "V" };
+    lo: null, hi: null, unit: net.startsWith("i:") ? "A" : "V", full: null,
+    h: kind === "digital" ? DIG_H : ROW_H };
   S.rows.push(row);
   S.sel = S.rows.length - 1;
   if (kind !== "digital") {  // fixed vertical scale from the whole run
@@ -157,6 +247,7 @@ async function addRow(net) {
       console.error(`wave ${net}: ${full.error || "kind " + full.kind}`);
       S.rows.pop(); renderNetList(); return;
     }
+    row.full = full;
     const ys = full.kind === "minmax" ? full.lo.concat(full.hi) : full.y;
     let lo = Math.min(...ys), hi = Math.max(...ys);
     if (hi - lo < 1e-9) { lo -= 0.5; hi += 0.5; }
@@ -190,7 +281,7 @@ function refetch() {
 }
 
 // ---------------------------------------------------------------------------------- waves
-function rowHeight(r) { return r.kind === "digital" ? DIG_H : ROW_H; }
+function rowHeight(r) { return r.h || (r.kind === "digital" ? DIG_H : ROW_H); }
 
 function layoutCanvas(cv, h) {
   const dpr = window.devicePixelRatio || 1, w = cv.clientWidth;
@@ -227,7 +318,7 @@ function drawWaves() {
     if (i === S.sel) { ctx.fillStyle = "#1f242b"; ctx.fillRect(0, y, w, rh); }
     ctx.strokeStyle = "#2c3036"; ctx.beginPath(); ctx.moveTo(0, y + rh + 0.5); ctx.lineTo(w, y + rh + 0.5); ctx.stroke();
     // label
-    ctx.fillStyle = r.color; ctx.fillRect(8, y + rh / 2 - 5, 10, 10);
+    ctx.fillStyle = r.color; ctx.fillRect(8, y + rh / 2 - 6, 12, 12);
     ctx.fillStyle = "#d9dde3"; ctx.textAlign = "left"; ctx.font = "12px system-ui";
     ctx.fillText(clip(ctx, r.net, LABEL_W - 44), 24, y + rh / 2 + 4);
     ctx.fillStyle = "#8a919b"; ctx.fillText("×", LABEL_W - 16, y + rh / 2 + 4);
@@ -241,12 +332,21 @@ function drawWaves() {
     ctx.restore();
     y += rh;
   });
+  if (S.zsel) {
+    const xa = tx(Math.min(...S.zsel), w), xb = tx(Math.max(...S.zsel), w);
+    ctx.fillStyle = "rgba(90,169,255,0.16)"; ctx.fillRect(xa, 0, xb - xa, h);
+    ctx.strokeStyle = "#5aa9ff"; ctx.strokeRect(xa + 0.5, 0.5, xb - xa - 1, h - 1);
+  }
+  ctx.fillStyle = "#1b1e22"; ctx.fillRect(LABEL_W, h - AXIS_H + 2, w - LABEL_W, AXIS_H - 2);  // time ruler
+  ctx.fillStyle = "#8a919b"; ctx.textAlign = "center"; ctx.font = "11px system-ui";
+  for (let t = Math.ceil(S.t0 / step) * step; t <= S.t1; t += step) ctx.fillText(fmtT(t), tx(t, w), h - 9);
   for (const [c, col] of [[S.cursorA, "#f2c94c"], [S.cursorB, "#9b8cff"]]) {
     if (c === null || c < S.t0 || c > S.t1) continue;
     const x = tx(c, w);
     ctx.strokeStyle = col; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h - AXIS_H); ctx.stroke(); ctx.setLineDash([]);
   }
   updateReadout();
+  drawOverview();
 }
 
 function clip(ctx, s, maxw) {
@@ -331,51 +431,251 @@ function updateReadout() {
   el.innerHTML = parts.length ? parts.join(" &nbsp; ") : "Click on the waveforms to place cursor A (shift-click for B).";
 }
 
+function setTime(t0, t1) {
+  const minSpan = (S.full[1] - S.full[0]) * 1e-7;
+  if (t1 - t0 < minSpan) { const m = (t0 + t1) / 2; t0 = m - minSpan / 2; t1 = m + minSpan / 2; }
+  const span = Math.min(t1 - t0, S.full[1] - S.full[0]);
+  if (t0 < S.full[0]) { t0 = S.full[0]; t1 = t0 + span; }
+  if (t1 > S.full[1]) { t1 = S.full[1]; t0 = t1 - span; }
+  S.t0 = t0; S.t1 = t1;
+  drawWaves(); refetch(); updateRange();
+}
+
+function rowAt(y) {
+  let top = 0;
+  for (let i = 0; i < S.rows.length; i++) {
+    const rh = rowHeight(S.rows[i]);
+    if (y >= top && y < top + rh) return { i, top, rh };
+    top += rh;
+  }
+  return null;
+}
+function rowEdgeAt(y) {  // index of the row whose bottom edge is within 4 px of y
+  let top = 0;
+  for (let i = 0; i < S.rows.length; i++) {
+    top += rowHeight(S.rows[i]);
+    if (Math.abs(y - top) <= 4) return i;
+  }
+  return -1;
+}
+
+function waveHitMode(x, y, e) {
+  const cv = $("wavecanvas"), w = cv.clientWidth, h = cv.clientHeight;
+  if (rowEdgeAt(y) >= 0) return "rowh";
+  if (x < LABEL_W) return "label";
+  if (y > h - AXIS_H || e.ctrlKey || e.metaKey) return "zoomsel";
+  for (const [k, c] of [["cursorA", S.cursorA], ["cursorB", S.cursorB]]) {
+    if (c !== null && c >= S.t0 && c <= S.t1 && Math.abs(x - tx(c, w)) <= 4) return k;
+  }
+  return "pan";
+}
+const MODE_CURSOR = { rowh: "ns-resize", zoomsel: "zoom-in", cursorA: "ew-resize", cursorB: "ew-resize",
+  pan: "grab", label: "pointer" };
+
 function setupWaveEvents() {
   const cv = $("wavecanvas");
   let drag = null;
+  const pos = (e) => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
   cv.addEventListener("wheel", (e) => {
     e.preventDefault();
-    const w = cv.clientWidth, t = xt(Math.max(LABEL_W, e.offsetX), w);
+    const w = cv.clientWidth, t = xt(Math.max(LABEL_W, pos(e)[0]), w);
+    if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {  // horizontal scroll pans
+      const d = (e.deltaX || e.deltaY) / (w - LABEL_W) * (S.t1 - S.t0);
+      return setTime(S.t0 + d, S.t1 + d);
+    }
     const k = e.deltaY > 0 ? 1.25 : 0.8;
-    let t0 = t - (t - S.t0) * k, t1 = t + (S.t1 - t) * k;
-    const minSpan = (S.full[1] - S.full[0]) * 1e-7;
-    if (t1 - t0 < minSpan) return;
-    S.t0 = Math.max(S.full[0], t0); S.t1 = Math.min(S.full[1], t1);
-    drawWaves(); refetch(); updateRange();
+    setTime(t - (t - S.t0) * k, t + (S.t1 - t) * k);
   }, { passive: false });
-  cv.addEventListener("mousedown", (e) => { drag = { x: e.offsetX, y: e.offsetY, t0: S.t0, t1: S.t1, moved: false }; });
-  window.addEventListener("mousemove", (e) => {
-    if (!drag) return;
-    const dx = e.clientX - cv.getBoundingClientRect().left - drag.x;
-    if (Math.abs(dx) > 3) drag.moved = true;
-    if (!drag.moved) return;
-    const w = cv.clientWidth, span = drag.t1 - drag.t0;
-    let dt = (-dx / (w - LABEL_W - 8)) * span;
-    dt = Math.max(S.full[0] - drag.t0, Math.min(S.full[1] - drag.t1, dt));
-    S.t0 = drag.t0 + dt; S.t1 = drag.t1 + dt;
-    drawWaves(); refetch(); updateRange();
+  cv.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    const [x, y] = pos(e);
+    drag = { x, y, t0: S.t0, t1: S.t1, moved: false, mode: waveHitMode(x, y, e), shift: e.shiftKey };
+    if (drag.mode === "rowh") { drag.row = rowEdgeAt(y); drag.h0 = rowHeight(S.rows[drag.row]); }
+    cv.setPointerCapture(e.pointerId);
+    if (drag.mode === "pan") cv.style.cursor = "grabbing";
+    e.preventDefault();
   });
-  window.addEventListener("mouseup", (e) => {
+  cv.addEventListener("pointermove", (e) => {
+    const [x, y] = pos(e), w = cv.clientWidth;
+    if (!drag) { cv.style.cursor = MODE_CURSOR[waveHitMode(x, y, e)]; return; }
+    const dx = x - drag.x, dy = y - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+    if (!drag.moved) return;
+    const span = drag.t1 - drag.t0, pxw = w - LABEL_W - 8;
+    if (drag.mode === "pan") {
+      const dt = (-dx / pxw) * span;
+      setTime(drag.t0 + dt, drag.t1 + dt);
+    } else if (drag.mode === "zoomsel") {
+      S.zsel = [xt(Math.max(LABEL_W, drag.x), w), xt(Math.max(LABEL_W, x), w)];
+      drawWaves();
+    } else if (drag.mode === "cursorA" || drag.mode === "cursorB") {
+      const t = Math.max(S.t0, Math.min(S.t1, xt(x, w)));
+      S[drag.mode] = t;
+      drawWaves();
+      if (drag.mode === "cursorA" && S.vcolor) loadValues();
+    } else if (drag.mode === "rowh") {
+      const r = S.rows[drag.row];
+      r.h = Math.max(r.kind === "digital" ? 18 : 28, Math.min(600, drag.h0 + dy));
+      drawWaves();
+    }
+  });
+  const end = (e) => {
     if (!drag) return;
     const d = drag; drag = null;
-    if (d.moved) return;
-    const w = cv.clientWidth;
-    let y = 0, idx = -1;
-    S.rows.forEach((r, i) => { if (d.y >= y && d.y < y + rowHeight(r)) idx = i; y += rowHeight(r); });
-    if (d.x < LABEL_W) {
-      if (idx >= 0 && d.x > LABEL_W - 26) return removeRow(idx);
-      S.sel = idx; drawWaves(); drawBoard(); return;
+    cv.style.cursor = "";
+    if (d.mode === "zoomsel") {
+      const z = S.zsel; S.zsel = null;
+      if (z && Math.abs(tx(z[1], cv.clientWidth) - tx(z[0], cv.clientWidth)) > 4) return setTime(Math.min(...z), Math.max(...z));
+      return drawWaves();
     }
-    if (idx >= 0) S.sel = idx;
-    const t = xt(d.x, w);
-    if (e.shiftKey) S.cursorB = t; else { S.cursorA = t; if (S.vcolor) loadValues(); }
-    drawWaves(); drawBoard();
-  });
+    if (d.moved || e.type === "pointercancel") return;
+    clickWaves(d.x, d.y, d.shift);
+  };
+  cv.addEventListener("pointerup", end);
+  cv.addEventListener("pointercancel", end);
+  cv.addEventListener("dblclick", (e) => { if (pos(e)[0] > LABEL_W) fitTime(); });
   window.addEventListener("keydown", (e) => {
-    if (e.target.tagName === "INPUT") return;
+    if (["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName)) return;
     if ((e.key === "Delete" || e.key === "Backspace") && S.sel >= 0) removeRow(S.sel);
     if (e.key === "f" || e.key === "F") fitTime();
+    const span = S.t1 - S.t0;
+    if (e.key === "ArrowLeft") setTime(S.t0 - span * 0.2, S.t1 - span * 0.2);
+    if (e.key === "ArrowRight") setTime(S.t0 + span * 0.2, S.t1 + span * 0.2);
+    if (e.key === "+" || e.key === "=") setTime(S.t0 + span * 0.2, S.t1 - span * 0.2);
+    if (e.key === "-") setTime(S.t0 - span * 0.25, S.t1 + span * 0.25);
+  });
+}
+
+function clickWaves(x, y, shift) {
+  const w = $("wavecanvas").clientWidth, hit = rowAt(y), idx = hit ? hit.i : -1;
+  if (x < LABEL_W) {
+    if (idx < 0) return;
+    if (x > LABEL_W - 26) return removeRow(idx);
+    if (x >= 4 && x <= 24 && Math.abs(y - (hit.top + hit.rh / 2)) <= 9) { S.sel = idx; drawWaves(); return pickColor(S.rows[idx]); }
+    S.sel = idx; drawWaves(); drawBoard(); return;
+  }
+  if (idx >= 0) S.sel = idx;
+  const t = xt(x, w);
+  if (shift) S.cursorB = t; else { S.cursorA = t; if (S.vcolor) loadValues(); }
+  drawWaves(); drawBoard();
+}
+
+// ------------------------------------------------------------------------- colour picker
+function pickColor(row) {
+  const cp = $("colorpick");
+  cp.value = row.color;
+  cp.oninput = () => { row.color = cp.value; drawWaves(); drawBoard(); renderNetList(); if (AN.on) drawAnalysis(); };
+  cp.onchange = cp.oninput;
+  cp.click();
+}
+
+// ------------------------------------------------------------------------- overview strip
+// The whole run, with the visible window as a box: drag the box to move it, its edges to
+// resize it, or anywhere else to choose a new window. Double-click fits.
+function drawOverview() {
+  const cv = $("ovcanvas");
+  if (!cv || cv.offsetParent === null) return;
+  const [ctx, w, h] = layoutCanvas(cv);
+  const X = (t) => ((t - S.full[0]) / (S.full[1] - S.full[0] || 1)) * (w - 2) + 1;
+  ctx.fillStyle = "#121417"; ctx.fillRect(0, 0, w, h);
+  const r = S.rows[S.sel] && S.rows[S.sel].full ? S.rows[S.sel] : S.rows.find((q) => q.full);
+  if (r) {  // the selected row's whole run, faint
+    const f = r.full, ys = f.kind === "minmax" ? f.hi : f.y, lo = f.kind === "minmax" ? f.lo : f.y;
+    const Y = (v) => h - 3 - ((v - r.lo) / (r.hi - r.lo || 1)) * (h - 6);
+    ctx.strokeStyle = r.color; ctx.globalAlpha = 0.55; ctx.lineWidth = 1; ctx.beginPath();
+    for (let i = 0; i < f.t.length; i++) { const x = X(f.t[i]); ctx.moveTo(x, Y(ys[i])); ctx.lineTo(x, Y(lo[i]) + 0.5); }
+    ctx.stroke(); ctx.globalAlpha = 1;
+  }
+  const xa = X(S.t0), xb = X(S.t1);
+  ctx.fillStyle = "rgba(0,0,0,0.45)"; ctx.fillRect(0, 0, xa, h); ctx.fillRect(xb, 0, w - xb, h);
+  ctx.strokeStyle = "#5aa9ff"; ctx.lineWidth = 1.5; ctx.strokeRect(xa, 1, Math.max(2, xb - xa), h - 2);
+  ctx.fillStyle = "#5aa9ff"; ctx.fillRect(xa - 1, h / 2 - 6, 3, 12); ctx.fillRect(xb - 2, h / 2 - 6, 3, 12);
+  for (const [c, col] of [[S.cursorA, "#f2c94c"], [S.cursorB, "#9b8cff"]]) {
+    if (c === null) continue;
+    ctx.fillStyle = col; ctx.fillRect(X(c) - 0.5, 0, 1, h);
+  }
+}
+
+function setupOverviewEvents() {
+  const cv = $("ovcanvas");
+  let drag = null;
+  const T = (x) => S.full[0] + ((x - 1) / (cv.clientWidth - 2)) * (S.full[1] - S.full[0]);
+  const X = (t) => ((t - S.full[0]) / (S.full[1] - S.full[0] || 1)) * (cv.clientWidth - 2) + 1;
+  const mode = (x) => {
+    const xa = X(S.t0), xb = X(S.t1);
+    if (Math.abs(x - xa) <= 5) return "left";
+    if (Math.abs(x - xb) <= 5) return "right";
+    if (x > xa && x < xb && xb - xa < cv.clientWidth * 0.95) return "move";
+    return "new";
+  };
+  const px = (e) => e.clientX - cv.getBoundingClientRect().left;
+  cv.addEventListener("pointermove", (e) => {
+    const x = px(e);
+    if (!drag) { cv.style.cursor = { left: "ew-resize", right: "ew-resize", move: "grab", new: "crosshair" }[mode(x)]; return; }
+    const t = T(x), dt = t - drag.t;
+    if (Math.abs(x - drag.x) > 2) drag.moved = true;
+    if (drag.mode === "move") setTime(drag.t0 + dt, drag.t1 + dt);
+    else if (drag.mode === "left") setTime(Math.min(t, drag.t1 - (S.full[1] - S.full[0]) * 1e-6), drag.t1);
+    else if (drag.mode === "right") setTime(drag.t0, Math.max(t, drag.t0 + (S.full[1] - S.full[0]) * 1e-6));
+    else if (drag.moved) setTime(Math.min(drag.t, t), Math.max(drag.t, t));
+  });
+  cv.addEventListener("pointerdown", (e) => {
+    const x = px(e);
+    drag = { x, t: T(x), t0: S.t0, t1: S.t1, mode: mode(x), moved: false };
+    cv.setPointerCapture(e.pointerId); e.preventDefault();
+  });
+  const end = () => {
+    if (!drag) return;
+    const d = drag; drag = null;
+    if (d.mode === "new" && !d.moved) {  // click: centre the window there
+      const half = (S.t1 - S.t0) / 2; setTime(d.t - half, d.t + half);
+    }
+  };
+  cv.addEventListener("pointerup", end);
+  cv.addEventListener("pointercancel", end);
+  cv.addEventListener("dblclick", fitTime);
+}
+
+// ------------------------------------------------------------------------- pane splitters
+function setupSplitters() {
+  const side = $("side"), board = $("board");
+  const sw = store.get("sideW", null), bw = store.get("boardW", null);
+  if (sw) side.style.width = sw + "px";
+  if (bw && !board.hidden) board.style.flex = `0 0 ${bw}px`;
+  $("split-board").classList.toggle("off", board.hidden);
+  for (const [id, apply] of [
+    ["split-side", (x0, w0, dx) => { const v = Math.max(140, Math.min(innerWidth * 0.5, w0 + dx)); side.style.width = v + "px"; return v; }],
+    ["split-board", (x0, w0, dx) => { const v = Math.max(220, Math.min(innerWidth * 0.75, w0 - dx)); board.style.flex = `0 0 ${v}px`; return v; }],
+  ]) {
+    const el = $(id);
+    let drag = null;
+    el.addEventListener("pointerdown", (e) => {
+      drag = { x: e.clientX, w0: (id === "split-side" ? side : board).getBoundingClientRect().width };
+      el.setPointerCapture(e.pointerId); el.classList.add("drag"); document.body.classList.add("dragging");
+      e.preventDefault();
+    });
+    el.addEventListener("pointermove", (e) => {
+      if (!drag) return;
+      drag.v = apply(drag.x, drag.w0, e.clientX - drag.x);
+      relayout();
+    });
+    const end = () => {
+      if (!drag) return;
+      if (drag.v) store.set(id === "split-side" ? "sideW" : "boardW", Math.round(drag.v));
+      drag = null; el.classList.remove("drag"); document.body.classList.remove("dragging");
+      refetch(); if (S.board) fitBoard();
+    };
+    el.addEventListener("pointerup", end);
+    el.addEventListener("pointercancel", end);
+  }
+}
+let relayoutQueued = false;
+function relayout() {
+  if (relayoutQueued) return;
+  relayoutQueued = true;
+  requestAnimationFrame(() => {
+    relayoutQueued = false;
+    drawWaves(); drawBoard(); if (AN.on) drawAnalysis();
   });
 }
 
@@ -654,6 +954,349 @@ async function initBoard() {
   requestAnimationFrame(fitBoard);
 }
 
+// ---------------------------------------------------------------------------------- analysis
+// Generic views of one signal (optionally minus another) over a span of time: eye diagram,
+// histogram, spectrum, XY. They use the raw samples, resampled on a uniform time grid so that
+// every view is time-weighted whatever step sizes the solver took.
+const AN = { on: false, cache: new Map(), busy: false };
+
+function parseSI(s) {
+  const m = String(s).trim().match(/^([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)\s*([pnuµmkMG]?)/i);
+  if (!m) return NaN;
+  const k = { p: 1e-12, n: 1e-9, u: 1e-6, "µ": 1e-6, m: 1e-3, k: 1e3, M: 1e6, G: 1e9 }[m[2]] || 1;
+  return parseFloat(m[1]) * k;
+}
+function fmtSI(v, unit, digits = 3) {
+  if (!isFinite(v)) return "–";
+  const a = Math.abs(v);
+  if (a < 1e-15) return "0 " + unit;
+  const pre = [[1e9, "G"], [1e6, "M"], [1e3, "k"], [1, ""], [1e-3, "m"], [1e-6, "µ"], [1e-9, "n"], [1e-12, "p"]];
+  for (const [k, p] of pre) {
+    if (a < k && k !== 1e-12) continue;
+    let txt = (v / k).toPrecision(digits);
+    if (txt.includes("e")) txt = String(+txt);
+    return txt + " " + p + unit;
+  }
+  return v + " " + unit;
+}
+
+function anSignals() {
+  const nets = S.info.nets.filter((n) => n.kind !== "digital" || true).map((n) => n.name)
+    .concat(S.info.currents.map((c) => "i:" + c));
+  return nets;
+}
+function fillSelect(sel, names, keep, none) {
+  const v = keep !== undefined ? keep : sel.value;
+  sel.textContent = "";
+  if (none) { const o = document.createElement("option"); o.value = ""; o.textContent = "(none)"; sel.append(o); }
+  const rowsFirst = S.rows.map((r) => r.net);
+  for (const n of [...new Set(rowsFirst.concat(names))]) {
+    const o = document.createElement("option"); o.value = n; o.textContent = n; sel.append(o);
+  }
+  if ([...sel.options].some((o) => o.value === v)) sel.value = v;
+}
+function refreshAnalysisControls() {
+  const names = anSignals();
+  const sig = $("an-sig"), minus = $("an-minus");
+  const selNet = S.rows[S.sel] ? S.rows[S.sel].net : undefined;
+  fillSelect(sig, names, sig.value || selNet);
+  fillSelect(minus, names, minus.value, true);
+  const type = $("an-type").value;
+  $("an-sig-l").textContent = type === "xy" ? "X" : "Signal";
+  $("an-minus-l").firstChild.textContent = type === "xy" ? "Y " : "minus ";
+  $("an-minus-l").title = type === "xy" ? "Signal on the vertical axis" : "Subtract this signal (for a differential pair)";
+  $("an-ui-l").hidden = type !== "eye";
+  $("an-bins-l").hidden = type !== "hist";
+  $("an-logf-l").hidden = type !== "fft";
+}
+
+function anSpan() {
+  const m = $("an-span").value;
+  if (m === "all") return [S.full[0], S.full[1]];
+  if (m === "cursors" && S.cursorA !== null && S.cursorB !== null) return [Math.min(S.cursorA, S.cursorB), Math.max(S.cursorA, S.cursorB)];
+  return [S.t0, S.t1];
+}
+
+async function rawWave(net, t0, t1) {
+  const key = `${net}|${t0}|${t1}`;
+  if (AN.cache.has(key)) return AN.cache.get(key);
+  const d = await api(`/api/wave?net=${encodeURIComponent(net)}&t0=${t0}&t1=${t1}&px=8000`);
+  let out;
+  if (d.error) out = { error: d.error };
+  else if (d.kind === "digital") {  // levels as 1 / 0 steps
+    const lv = (v) => (v === "1" || v === "H" ? 1 : v === "0" || v === "L" ? 0 : 0.5);
+    const t = [t0], y = [lv(d.start)];
+    for (const [te, v] of d.events) { t.push(te, te); y.push(y[y.length - 1], lv(v)); }
+    t.push(t1); y.push(y[y.length - 1]);
+    out = { t, y, unit: "", decimated: false };
+  } else if (d.kind === "minmax") {
+    out = { t: d.t, y: d.t.map((_, i) => (d.lo[i] + d.hi[i]) / 2), unit: net.startsWith("i:") ? "A" : "V", decimated: true };
+  } else out = { t: d.t, y: d.y, unit: net.startsWith("i:") ? "A" : "V", decimated: false };
+  if (AN.cache.size > 40) AN.cache.clear();
+  AN.cache.set(key, out);
+  return out;
+}
+
+function resample(w, t0, t1, n) {  // linear interpolation on n uniform points
+  const out = new Float64Array(n), dt = (t1 - t0) / (n - 1);
+  let k = 0;
+  for (let i = 0; i < n; i++) {
+    const t = t0 + i * dt;
+    while (k + 1 < w.t.length && w.t[k + 1] < t) k++;
+    if (k + 1 >= w.t.length) { out[i] = w.y[w.t.length - 1]; continue; }
+    const ta = w.t[k], tb = w.t[k + 1];
+    const f = tb > ta ? Math.max(0, Math.min(1, (t - ta) / (tb - ta))) : 0;
+    out[i] = w.y[k] + f * (w.y[k + 1] - w.y[k]);
+  }
+  return out;
+}
+
+async function anData(n) {
+  const [t0, t1] = anSpan();
+  const a = $("an-sig").value, b = $("an-minus").value;
+  if (!a) return null;
+  const wa = await rawWave(a, t0, t1);
+  if (wa.error) return { error: wa.error };
+  let y = resample(wa, t0, t1, n), yb = null, label = a;
+  if (b) {
+    const wb = await rawWave(b, t0, t1);
+    if (wb.error) return { error: wb.error };
+    yb = resample(wb, t0, t1, n);
+    if ($("an-type").value !== "xy") { y = y.map((v, i) => v - yb[i]); label = `${a} − ${b}`; }
+  }
+  return { t0, t1, y, yb, label, unit: wa.unit, decimated: wa.decimated, color: (S.rows.find((r) => r.net === a) || {}).color || "#5aa9ff" };
+}
+
+function plotFrame(ctx, w, h, xr, yr, fx, fy, xlabel, ylabel, logx) {
+  const L = 64, R = 14, T = 12, B = 34, pw = w - L - R, ph = h - T - B;
+  const X = logx ? (x) => L + (Math.log10(x) - Math.log10(xr[0])) / (Math.log10(xr[1]) - Math.log10(xr[0])) * pw
+    : (x) => L + ((x - xr[0]) / (xr[1] - xr[0] || 1)) * pw;
+  const Y = (y) => T + (1 - (y - yr[0]) / (yr[1] - yr[0] || 1)) * ph;
+  ctx.fillStyle = "#15171a"; ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = "#262a30"; ctx.fillStyle = "#8a919b"; ctx.font = "11px system-ui"; ctx.lineWidth = 1;
+  const xs = [];
+  if (logx) { for (let e = Math.floor(Math.log10(xr[0])); e <= Math.ceil(Math.log10(xr[1])); e++) if (10 ** e >= xr[0] && 10 ** e <= xr[1]) xs.push(10 ** e); }
+  else { const st = niceStep(xr[1] - xr[0], Math.max(2, Math.floor(pw / 90))); for (let k = Math.ceil(xr[0] / st - 1e-9); k * st <= xr[1] + st * 1e-9; k++) xs.push(k * st); }
+  ctx.textAlign = "center";
+  for (const x of xs) { const px = X(x); ctx.beginPath(); ctx.moveTo(px, T); ctx.lineTo(px, T + ph); ctx.stroke(); ctx.fillText(fx(x), px, T + ph + 15); }
+  const sty = niceStep(yr[1] - yr[0], Math.max(2, Math.floor(ph / 40)));
+  ctx.textAlign = "right";
+  for (let k = Math.ceil(yr[0] / sty - 1e-9); k * sty <= yr[1] + sty * 1e-9; k++) { const y = k * sty, py = Y(y); ctx.beginPath(); ctx.moveTo(L, py); ctx.lineTo(L + pw, py); ctx.stroke(); ctx.fillText(fy(y), L - 6, py + 4); }
+  ctx.strokeStyle = "#39404a"; ctx.strokeRect(L + 0.5, T + 0.5, pw, ph);
+  ctx.textAlign = "center"; ctx.fillText(xlabel, L + pw / 2, h - 4);
+  ctx.save(); ctx.translate(12, T + ph / 2); ctx.rotate(-Math.PI / 2); ctx.fillText(ylabel, 0, 0); ctx.restore();
+  return { X, Y, L, T, pw, ph };
+}
+
+function crossings(y, t0, dt, mid) {
+  const out = [];
+  for (let i = 1; i < y.length; i++) {
+    const a = y[i - 1] - mid, b = y[i] - mid;
+    if ((a < 0 && b >= 0) || (a >= 0 && b < 0)) out.push(t0 + (i - 1 + a / (a - b)) * dt);
+  }
+  return out;
+}
+function autoUI(cr) {
+  if (cr.length < 3) return NaN;
+  const d = [];
+  for (let i = 1; i < cr.length; i++) d.push(cr[i] - cr[i - 1]);
+  const sorted = d.slice().sort((p, q) => p - q);
+  let ui = sorted[Math.floor(sorted.length * 0.1)];  // the shortest common spacing is one bit
+  for (let it = 0; it < 3; it++) {  // refine: each spacing is a whole number of bits
+    let num = 0, den = 0;
+    for (const x of d) { const k = Math.round(x / ui); if (k >= 1 && k <= 20) { num += x; den += k; } }
+    if (den) ui = num / den;
+  }
+  return ui;
+}
+
+function densityImage(ctx, grid, gw, gh, x, y, w, h, rgb) {
+  let mx = 0;
+  for (const c of grid) if (c > mx) mx = c;
+  const img = ctx.createImageData(gw, gh), lm = Math.log1p(mx || 1);
+  for (let i = 0; i < grid.length; i++) {
+    if (!grid[i]) continue;
+    const f = 0.45 + 0.55 * Math.sqrt(Math.log1p(grid[i]) / lm), j = i * 4;
+    img.data[j] = rgb[0] * (0.35 + 0.65 * f) + 255 * f * f * 0.5;
+    img.data[j + 1] = rgb[1] * (0.35 + 0.65 * f) + 255 * f * f * 0.5;
+    img.data[j + 2] = rgb[2] * (0.35 + 0.65 * f) + 255 * f * f * 0.5;
+    img.data[j + 3] = 90 + 165 * f;
+  }
+  const off = document.createElement("canvas");
+  off.width = gw; off.height = gh; off.getContext("2d").putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = false; ctx.drawImage(off, x, y, w, h);
+}
+const hexRgb = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+
+async function drawAnalysis() {
+  if (!AN.on || AN.busy) { AN.again = AN.on; return; }
+  AN.busy = true;
+  try { await drawAnalysisNow(); } finally {
+    AN.busy = false;
+    if (AN.again) { AN.again = false; drawAnalysis(); }
+  }
+}
+
+async function drawAnalysisNow() {
+  refreshAnalysisControls();
+  const cv = $("ancanvas"), [ctx, w, h] = layoutCanvas(cv), type = $("an-type").value;
+  const stats = $("anstats");
+  const msg = (m) => { ctx.fillStyle = "#15171a"; ctx.fillRect(0, 0, w, h); ctx.fillStyle = "#8a919b"; ctx.font = "13px system-ui"; ctx.textAlign = "center"; ctx.fillText(m, w / 2, h / 2); };
+  if (!$("an-sig").value) { msg("Add a signal to the waveforms, or pick one above."); stats.textContent = ""; return; }
+  if (type === "xy" && !$("an-minus").value) { msg("Pick a Y signal."); stats.textContent = ""; return; }
+  const [t0, t1] = anSpan();
+  if (!(t1 > t0)) { msg("The span is empty."); return; }
+  if (type === "eye") return drawEye(ctx, w, h, stats);
+  const n = type === "fft" ? 16384 : 8192;
+  const d = await anData(n);
+  if (!d || d.error) { msg(d ? d.error : "No data"); return; }
+  const note = d.decimated ? " (from per-pixel min/max: zoom in for raw samples)" : "";
+  const fv = (v) => fmtSI(v, d.unit, 3);
+  if (type === "hist") {
+    const bins = Math.max(4, Math.min(400, parseInt($("an-bins").value, 10) || 80));
+    let lo = Infinity, hi = -Infinity, sum = 0, sq = 0;
+    for (const v of d.y) { if (v < lo) lo = v; if (v > hi) hi = v; sum += v; sq += v * v; }
+    if (hi - lo < 1e-15) { hi = lo + 1e-3; lo -= 1e-3; }
+    const c = new Float64Array(bins);
+    for (const v of d.y) c[Math.min(bins - 1, Math.floor(((v - lo) / (hi - lo)) * bins))]++;
+    const tot = d.y.length, pct = Array.from(c, (x) => (100 * x) / tot), mx = Math.max(...pct);
+    const f = plotFrame(ctx, w, h, [lo, hi], [0, mx * 1.08], fv, (y) => y.toFixed(y < 10 ? 1 : 0) + " %", `${d.label} (${d.unit})`, "share of time", false);
+    ctx.fillStyle = d.color; ctx.globalAlpha = 0.85;
+    pct.forEach((p, i) => { const xa = f.X(lo + (i / bins) * (hi - lo)), xb = f.X(lo + ((i + 1) / bins) * (hi - lo)); ctx.fillRect(xa, f.Y(p), Math.max(1, xb - xa - 1), f.Y(0) - f.Y(p)); });
+    ctx.globalAlpha = 1;
+    const mean = sum / tot, rms = Math.sqrt(sq / tot), sd = Math.sqrt(Math.max(0, sq / tot - mean * mean));
+    stats.innerHTML = `${d.label}: min <b>${fv(lo)}</b> max <b>${fv(hi)}</b> mean <b>${fv(mean)}</b> rms <b>${fv(rms)}</b> std dev <b>${fv(sd)}</b> over <b>${fmtT(t1 - t0)}</b>${note}`;
+  } else if (type === "fft") {
+    const N = d.y.length, re = new Float64Array(N), im = new Float64Array(N);
+    let wsum = 0, mean = 0;
+    for (const v of d.y) mean += v / N;
+    for (let i = 0; i < N; i++) { const wv = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (N - 1)); wsum += wv; re[i] = (d.y[i] - mean) * wv; }
+    fft(re, im);
+    const fs = (N - 1) / (t1 - t0), df = fs / N, half = N / 2;
+    const db = new Float64Array(half);
+    for (let k = 1; k < half; k++) db[k] = 20 * Math.log10(Math.max(1e-15, (2 * Math.hypot(re[k], im[k])) / wsum));
+    const logf = $("an-logf").checked, f0 = logf ? df : 0;
+    let top = -Infinity; for (let k = 1; k < half; k++) top = Math.max(top, db[k]);
+    const yr = [Math.floor((top - 100) / 10) * 10, Math.ceil((top + 5) / 10) * 10];
+    const f = plotFrame(ctx, w, h, [f0, df * (half - 1)], yr, (x) => fmtSI(x, "Hz", 2), (y) => y.toFixed(0), "frequency", `dB${d.unit} (peak)`, logf);
+    ctx.strokeStyle = d.color; ctx.lineWidth = 1.2; ctx.beginPath();
+    for (let k = 1; k < half; k++) { const x = f.X(k * df), y = f.Y(Math.max(yr[0], db[k])); k === 1 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); }
+    ctx.stroke();
+    let kp = 1; for (let k = 2; k < half; k++) if (db[k] > db[kp]) kp = k;
+    stats.innerHTML = `${d.label}: strongest component <b>${fmtSI(kp * df, "Hz")}</b> at <b>${db[kp].toFixed(1)} dB${d.unit}</b>; DC <b>${fv(mean)}</b>; resolution <b>${fmtSI(df, "Hz")}</b>, Hann window, ${N} points over <b>${fmtT(t1 - t0)}</b>${note}`;
+  } else if (type === "xy") {
+    const xs = d.y, ys = d.yb;
+    const rng = (a) => { let lo = Infinity, hi = -Infinity; for (const v of a) { if (v < lo) lo = v; if (v > hi) hi = v; } const p = (hi - lo || 1) * 0.05; return [lo - p, hi + p]; };
+    const ylab = $("an-minus").value;
+    const f = plotFrame(ctx, w, h, rng(xs), rng(ys), fv, fv, `${$("an-sig").value} (${d.unit})`, `${ylab}`, false);
+    const gw = Math.max(1, Math.floor(f.pw)), gh = Math.max(1, Math.floor(f.ph)), grid = new Float32Array(gw * gh);
+    const [x0, x1] = rng(xs), [y0, y1] = rng(ys);
+    for (let i = 0; i < xs.length; i++) {
+      const gx = Math.floor(((xs[i] - x0) / (x1 - x0)) * (gw - 1)), gy = Math.floor((1 - (ys[i] - y0) / (y1 - y0)) * (gh - 1));
+      if (gx >= 0 && gy >= 0 && gx < gw && gy < gh) grid[gy * gw + gx]++;
+    }
+    densityImage(ctx, grid, gw, gh, f.L, f.T, f.pw, f.ph, hexRgb(d.color));
+    stats.innerHTML = `${ylab} against ${$("an-sig").value} over <b>${fmtT(t1 - t0)}</b>, brightness is time spent${note}`;
+  }
+}
+
+async function drawEye(ctx, w, h, stats) {
+  const [t0, t1] = anSpan();
+  // resolution: about 600 points per bit, at most 4 M points
+  const base = await anData(16384);
+  if (!base || base.error) return;
+  let lo = Infinity, hi = -Infinity;
+  for (const v of base.y) { if (v < lo) lo = v; if (v > hi) hi = v; }
+  const mid = (lo + hi) / 2, dt0 = (t1 - t0) / (base.y.length - 1);
+  let ui = parseSI($("an-ui").value);
+  if (!(ui > 0)) {
+    ui = autoUI(crossings(base.y, t0, dt0, mid));
+    if (ui > 0) $("an-ui").value = fmtSI(ui, "s", 4).replace(" ", "");
+  }
+  const fv = (v) => fmtSI(v, base.unit, 3);
+  if (!(ui > 0) || (t1 - t0) / ui < 2) {
+    ctx.fillStyle = "#15171a"; ctx.fillRect(0, 0, w, h); ctx.fillStyle = "#8a919b"; ctx.textAlign = "center";
+    ctx.fillText("Not enough edges in this span to find the bit time. Enter a UI or widen the span.", w / 2, h / 2);
+    stats.textContent = ""; return;
+  }
+  const n = Math.min(4e6, Math.max(base.y.length, Math.ceil(((t1 - t0) / ui) * 600)));
+  const d = n > base.y.length ? await anData(n) : base, y = d.y, dt = (t1 - t0) / (y.length - 1);
+  const cr = crossings(y, t0, dt, mid);
+  // phase: put the crossings at 0.5 and 1.5 UI, so the eye opens around 1 UI
+  let sx = 0, sy = 0;
+  for (const c of cr) { const a = 2 * Math.PI * (c / ui); sx += Math.cos(a); sy += Math.sin(a); }
+  const phase = (Math.atan2(sy, sx) / (2 * Math.PI)) * ui;
+  const pad = (hi - lo) * 0.08;
+  const f = plotFrame(ctx, w, h, [0, 2], [lo - pad, hi + pad], (x) => x.toFixed(1), fv, "time (UI)", `${d.label} (${d.unit})`, false);
+  const gw = Math.max(1, Math.floor(f.pw)), gh = Math.max(1, Math.floor(f.ph)), grid = new Float32Array(gw * gh);
+  const gy = (v) => Math.round((1 - (v - (lo - pad)) / (hi - lo + 2 * pad)) * (gh - 1));
+  let pu = -1, pyy = 0;
+  for (let i = 0; i < y.length; i++) {
+    let u = ((t0 + i * dt - phase) / ui + 0.5) % 2; if (u < 0) u += 2;
+    const gx = Math.min(gw - 1, Math.floor((u / 2) * gw)), yy = gy(y[i]);
+    if (pu >= 0 && gx >= pu && gx - pu <= 2) {  // join to the previous point with a vertical run
+      const a = Math.min(pyy, yy), b = Math.max(pyy, yy);
+      for (let r = a - 1; r <= b + 1; r++) if (r >= 0 && r < gh) grid[r * gw + gx]++;
+    } else for (let r = yy - 1; r <= yy + 1; r++) if (r >= 0 && r < gh) grid[r * gw + gx]++;
+    pu = gx; pyy = yy;
+  }
+  densityImage(ctx, grid, gw, gh, f.L, f.T, f.pw, f.ph, hexRgb(d.color));
+  ctx.strokeStyle = "#8a919b"; ctx.setLineDash([3, 4]); ctx.beginPath(); ctx.moveTo(f.L, f.Y(mid)); ctx.lineTo(f.L + f.pw, f.Y(mid)); ctx.stroke(); ctx.setLineDash([]);
+  // measurements: eye height at the centre (1 UI), eye width at the threshold
+  const up = [], dn = [], left = [], right = [];
+  for (let i = 0; i < y.length; i++) {
+    let u = ((t0 + i * dt - phase) / ui + 0.5) % 2; if (u < 0) u += 2;
+    if (Math.abs(u - 1) < 0.05) (y[i] >= mid ? up : dn).push(y[i]);
+  }
+  for (const c of cr) { let u = ((c - phase) / ui + 0.5) % 2; if (u < 0) u += 2; (u < 1 ? left : right).push(u); }
+  const eh = up.length && dn.length ? Math.min(...up) - Math.max(...dn) : NaN;
+  const ew = left.length && right.length ? Math.min(...right) - Math.max(...left) : NaN;
+  const nUI = Math.floor((t1 - t0) / ui);
+  stats.innerHTML = `${d.label}: UI <b>${fmtSI(ui, "s", 4)}</b> (${fmtSI(1 / ui, "Bd", 4)}), <b>${nUI}</b> bits, <b>${cr.length}</b> crossings of <b>${fv(mid)}</b>; ` +
+    `eye height at centre <b>${isFinite(eh) ? fv(eh) : "–"}</b>, eye width <b>${isFinite(ew) ? ew.toFixed(3) + " UI (" + fmtT(ew * ui) + ")" : "–"}</b>` +
+    (d.decimated ? " (from per-pixel min/max: zoom in for raw samples)" : "");
+}
+
+function fft(re, im) {  // in place, radix 2
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const a = (-2 * Math.PI) / len, wr = Math.cos(a), wi = Math.sin(a);
+    for (let i = 0; i < n; i += len) {
+      let cr = 1, ci = 0;
+      for (let k = 0; k < len / 2; k++) {
+        const ur = re[i + k], ui = im[i + k];
+        const vr = re[i + k + len / 2] * cr - im[i + k + len / 2] * ci, vi = re[i + k + len / 2] * ci + im[i + k + len / 2] * cr;
+        re[i + k] = ur + vr; im[i + k] = ui + vi; re[i + k + len / 2] = ur - vr; im[i + k + len / 2] = ui - vi;
+        const nr = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = nr;
+      }
+    }
+  }
+}
+
+function setupAnalysis() {
+  const show = (an) => {
+    AN.on = an;
+    $("tab-waves").classList.toggle("on", !an); $("tab-an").classList.toggle("on", an);
+    $("wavepane").hidden = an; $("anpane").hidden = !an;
+    if (an) drawAnalysis(); else drawWaves();
+  };
+  $("tab-waves").onclick = () => show(false);
+  $("tab-an").onclick = () => show(true);
+  for (const id of ["an-type", "an-sig", "an-minus", "an-span", "an-logf"]) $(id).onchange = () => drawAnalysis();
+  $("an-sig").addEventListener("change", () => { $("an-ui").value = ""; });
+  $("an-minus").addEventListener("change", () => { $("an-ui").value = ""; });
+  $("an-ui").onchange = () => drawAnalysis();
+  $("an-bins").onchange = () => drawAnalysis();
+  $("an-auto").onclick = () => { $("an-ui").value = ""; drawAnalysis(); };
+  refreshAnalysisControls();
+}
+
 // ---------------------------------------------------------------------------------- start
 let playing = null;
 function togglePlay() {
@@ -684,10 +1327,15 @@ async function main() {
   $("fit").onclick = fitTime;
   $("vcolor").onchange = (e) => { S.vcolor = e.target.checked; if (S.vcolor) loadValues(); else drawBoard(); };
   $("play").onclick = togglePlay;
+  S.open = new Set(store.get("open", []));
+  renderNetList();
   setupWaveEvents();
-  window.addEventListener("resize", () => { drawWaves(); drawBoard(); refetch(); });
+  setupOverviewEvents();
+  setupAnalysis();
+  window.addEventListener("resize", () => { relayout(); refetch(); });
   if (S.info.has_pcb) await initBoard();
-  window.__quirket = { S, addRow, drawWaves, drawBoard, toScreen, fitTime };
+  setupSplitters();
+  window.__quirket = { S, addRow, drawWaves, drawBoard, toScreen, fitTime, setTime, drawAnalysis, AN };
   const params = new URLSearchParams(location.search);
   for (const n of (params.get("nets") || "").split(",").filter(Boolean)) await addRow(n);
   if (params.has("a")) S.cursorA = parseFloat(params.get("a"));

@@ -16,8 +16,8 @@ button:hover { background: #333a43; }
 button.on { background: var(--accent); color: #0b1320; border-color: var(--accent); }
 .tog { color: var(--muted); user-select: none; cursor: pointer; }
 main { display: flex; height: calc(100% - 40px); }
-#side { width: 250px; min-width: 180px; display: flex; flex-direction: column;
-  border-right: 1px solid var(--line); background: var(--panel); }
+#side { width: 250px; min-width: 140px; flex: none; display: flex; flex-direction: column;
+  background: var(--panel); }
 #search { margin: 8px; padding: 5px 8px; background: var(--bg); color: var(--text);
   border: 1px solid var(--line); border-radius: 4px; font: inherit; }
 #netcount { color: var(--muted); padding: 0 10px 4px; font-size: 12px; }
@@ -28,14 +28,14 @@ main { display: flex; height: calc(100% - 40px); }
 #nets li.added { color: var(--accent); }
 #nets li .k { color: var(--muted); font-size: 11px; width: 14px; text-align: center; }
 #nets li .b { margin-left: auto; color: var(--muted); font-size: 11px; }
-#waves { flex: 1.25; display: flex; flex-direction: column; min-width: 0; }
+#waves { flex: 1.25 1 0; display: flex; flex-direction: column; min-width: 0; }
 #readout { padding: 6px 10px; min-height: 30px; color: var(--muted);
   border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 #readout b { color: var(--text); font-weight: 500; }
 #wavewrap { flex: 1; position: relative; overflow-y: auto; }
 #wavecanvas { display: block; width: 100%; }
 #hint { color: var(--muted); padding: 6px 10px; font-size: 12px; border-top: 1px solid var(--line); }
-#board { flex: 1; display: flex; flex-direction: column; border-left: 1px solid var(--line);
+#board { flex: 1 1 0; display: flex; flex-direction: column;
   min-width: 0; }
 #board[hidden] { display: none; }
 #boardbar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; flex-wrap: wrap;
@@ -52,3 +52,41 @@ main { display: flex; height: calc(100% - 40px); }
 }
 .pcbname { color: var(--muted); font-size: 12px; margin-right: 6px; max-width: 40%; overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap; }
+
+/* splitters between the panes */
+.split { flex: none; width: 5px; cursor: col-resize; background: var(--line); touch-action: none; }
+.split:hover, .split.drag { background: var(--accent); }
+#board[hidden] + .split, .split.off { display: none; }
+body.dragging, body.dragging * { user-select: none; }
+/* net list groups */
+#nets li.cat { color: var(--text); font-weight: 600; font-size: 12px; text-transform: uppercase;
+  letter-spacing: 0.04em; padding-top: 8px; }
+#nets li.grp { color: var(--text); padding-left: 18px; }
+#nets li.net { padding-left: 34px; }
+#nets li.cat.flat ~ li.net { padding-left: 18px; }
+#nets li .tw { width: 10px; color: var(--muted); font-size: 10px; }
+#nets li .n { color: var(--muted); font-size: 11px; }
+#nets li .add { margin-left: auto; padding: 0 6px; font-size: 11px; line-height: 16px; }
+#nets li .sw { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+#colorpick { position: fixed; left: -100px; top: 0; width: 1px; height: 1px; opacity: 0; border: 0;
+  padding: 0; }
+/* overview strip and tabs */
+#ovcanvas { display: block; width: 100%; height: 30px; border-bottom: 1px solid var(--line);
+  cursor: pointer; touch-action: none; }
+#wavecanvas { touch-action: none; }
+#tabs { display: flex; gap: 2px; padding: 4px 8px 0; background: var(--panel);
+  border-bottom: 1px solid var(--line); }
+.tab { border-radius: 4px 4px 0 0; border-bottom: 0; background: transparent; color: var(--muted); }
+.tab.on { background: var(--bg); color: var(--text); border-color: var(--line); }
+#wavepane, #anpane { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+#wavepane[hidden], #anpane[hidden] { display: none; }
+#anbar { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 6px 10px;
+  border-bottom: 1px solid var(--line); color: var(--muted); }
+#anbar select, #anbar input:not([type]) , #anbar input[size] { background: var(--bg); color: var(--text);
+  border: 1px solid var(--line); border-radius: 4px; font: inherit; padding: 2px 4px; }
+#anwrap { flex: 1; position: relative; min-height: 0; }
+#ancanvas { display: block; width: 100%; height: 100%; }
+#anstats { padding: 6px 10px; color: var(--muted); border-top: 1px solid var(--line);
+  font-variant-numeric: tabular-nums; min-height: 30px; }
+#anstats b { color: var(--text); font-weight: 500; }
+@media (max-width: 900px) { .split { display: none; } #board { flex: none !important; } }

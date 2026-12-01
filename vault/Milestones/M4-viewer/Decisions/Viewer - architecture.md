@@ -11,6 +11,14 @@
   --html OUT` writes the same page as one file with the run embedded (float64, gzip), answering
   the four requests in the browser; checked against the server on 463 requests over every rev C
   net (worst difference 4.7e-7 V, the server's 6-decimal rounding of `/api/values`).
+- **Controls (Sam's review, 2026-12-01):** an overview strip of the whole run (drag the box to
+  move, its edges to resize, elsewhere to pick a range), drag to pan, drag on the time ruler or
+  ctrl-drag to zoom to a range, draggable cursors, splitters between panes, drag a row's edge to
+  resize it, net list grouped by category (on the board, off the board, currents) then name
+  stem, a colour picker per signal. An Analysis tab gives generic views of one signal, or one
+  minus another, over the visible window, the cursors or the whole run: eye diagram (bit time
+  found from threshold crossings, or typed), time-weighted histogram, spectrum (Hann window) and
+  XY. All resample the raw samples on a uniform grid, so solver step sizes do not bias them.
 - **Why:** no install beyond Quirket, works offline, shareable later as a static export; canvas
   keeps redraws in a few ms on the rev C board.
 - **Evidence:** [[Run 20261201-m4-checks]] on the real rev C: every pad of each of 52 nets drawn
@@ -22,3 +30,4 @@
 | date | decision | replaced because | who |
 |---|---|---|---|
 | 2026-12-01 | added the self-contained HTML export | Sam asked to view a run without installing | Claude |
+| 2026-12-01 | added the controls and the Analysis tab above | Sam's review of the first page | Claude |

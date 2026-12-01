@@ -22,12 +22,45 @@
     <div id="netcount"></div>
     <ul id="nets"></ul>
   </aside>
+  <div class="split" id="split-side" title="Drag to resize"></div>
   <section id="waves">
-    <div id="readout"></div>
-    <div id="wavewrap"><canvas id="wavecanvas"></canvas></div>
-    <div id="hint">Click a net to add it. Wheel zooms, drag pans, click sets cursor A,
-      shift-click cursor B, Delete removes the selected row.</div>
+    <div id="tabs">
+      <button class="tab on" id="tab-waves">Waveforms</button>
+      <button class="tab" id="tab-an">Analysis</button>
+    </div>
+    <div id="wavepane">
+      <div id="readout"></div>
+      <canvas id="ovcanvas" title="Whole run. Drag the box to move, its edges to resize, elsewhere to pick a range. Double-click to fit."></canvas>
+      <div id="wavewrap"><canvas id="wavecanvas"></canvas></div>
+      <div id="hint">Drag to pan. Drag on the time ruler (or ctrl-drag) to zoom to a range. Wheel zooms.
+        Click sets cursor A, shift-click B; drag a cursor to move it. Drag a row's bottom edge to
+        resize it. Click a colour square to change the colour. Delete removes the selected row.</div>
+    </div>
+    <div id="anpane" hidden>
+      <div id="anbar">
+        <label>View <select id="an-type">
+          <option value="eye">Eye diagram</option>
+          <option value="hist">Histogram</option>
+          <option value="fft">Spectrum</option>
+          <option value="xy">XY plot</option>
+        </select></label>
+        <label><span id="an-sig-l">Signal</span> <select id="an-sig"></select></label>
+        <label id="an-minus-l">minus <select id="an-minus"></select></label>
+        <label id="an-ui-l" title="Unit interval (bit time). Accepts 8.68u, 1e-6, 115200 baud is 8.68u.">UI
+          <input id="an-ui" size="8"> <button id="an-auto">Auto</button></label>
+        <label id="an-bins-l">Bins <input id="an-bins" size="4" value="80"></label>
+        <label id="an-logf-l" class="tog"><input type="checkbox" id="an-logf" checked> log f</label>
+        <label>Span <select id="an-span">
+          <option value="view">Visible window</option>
+          <option value="cursors">Between cursors A and B</option>
+          <option value="all">Whole run</option>
+        </select></label>
+      </div>
+      <div id="anwrap"><canvas id="ancanvas"></canvas></div>
+      <div id="anstats"></div>
+    </div>
   </section>
+  <div class="split" id="split-board" title="Drag to resize"></div>
   <section id="board" hidden>
     <div id="boardbar">
       <span id="layers"></span>
@@ -39,6 +72,7 @@
     <div id="boardwrap"><canvas id="boardcanvas"></canvas><div id="tip" hidden></div></div>
   </section>
 </main>
+<input type="color" id="colorpick" tabindex="-1" aria-label="Signal colour">
 <script src="app.js"></script>
 </body>
 </html>
