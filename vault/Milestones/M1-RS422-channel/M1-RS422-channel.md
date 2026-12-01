@@ -1,7 +1,7 @@
 ---
 milestone: M1-RS422-channel
 phase: 1
-status: in progress
+status: gate passed
 release_of_record: none yet
 ---
 # M1-RS422-channel
@@ -22,10 +22,10 @@ AM26C31 driver, twisted-pair cable, 120 ohm termination with 1 k idle bias, AM26
 ## Targets and gate
 | Target | Reference | Tolerance | Status |
 |---|---|---|---|
-| Same netlist (driver/receiver as SPICE macromodels) | ngspice 42 via InSpice | 1 % voltage, 50 ps edge time | see latest run in Runs/ |
-| Open cable idles receiver high through 1 k bias | Expected behavior | RXD = 1, VID >= 200 mV | see latest run |
-| Removing the 120 ohm shows reflections | Expected behavior | overshoot >= 10 % off, <= 5 % on | see latest run |
-| Long cable at high baud closes the eye | Expected behavior | height falls; 1000 m 10 Mbit/s closed | see latest run |
+| Same netlist (driver/receiver as SPICE macromodels) | ngspice 42 via InSpice | 1 % voltage, 50 ps edge time | pass, 8/8 cases ([[Run 20261201-m1-gate]]) |
+| Open cable idles receiver high through 1 k bias | Expected behavior | RXD = 1, VID >= 200 mV | pass |
+| Removing the 120 ohm shows reflections | Expected behavior | overshoot >= 10 % off, <= 5 % on | pass |
+| Long cable at high baud closes the eye | Expected behavior | height falls; 1000 m 10 Mbit/s closed | pass |
 
 Method: [[Validation - gate method]].
 

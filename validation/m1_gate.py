@@ -345,8 +345,8 @@ def report(out: Path, run_id: str):
         "slide on TXA, TXB, RXA, RXB; TX/RX differential 0 V crossings and receiver threshold "
         "crossings within 50 ps. Behavior checks as in the script docstring."),
         f"- **Commit:** {meta['commit']}", "", "## ngspice comparison", "",
-        ("| cable | length | baud | worst V err (% p-p) | worst edge err (ps) | bit errors | "
-        "Quirket s | ngspice s | pass |"), "|---|---|---|---|---|---|---|---|---|"]
+        ("| cable | length | baud | bytes | worst V err (% p-p) | worst edge err (ps) | bit errors | "
+        "Quirket s | ngspice s | pass |"), "|---|---|---|---|---|---|---|---|---|---|"]
     for r in comp:
         v = max(x["tube_err_rel"] for x in r["nets"].values()) * 100
         e = max(x["max_dt_s"] for x in r["edges"].values()) * 1e12
@@ -358,17 +358,17 @@ def report(out: Path, run_id: str):
     if beh:
         oc = beh["open_cable"]
         lines += ["## Behavior checks", "",
-                  (f"1. **Open cable idles high:** RXD levels {oc['rxd_levels']}, receiver VID "
+                  (f"- **Check 1, open cable idles high:** RXD levels {oc['rxd_levels']}, receiver VID "
                   f"{oc['vid_min_V']:.3f} V (needs >= 0.200 V). "
                   f"{'pass' if oc['pass'] else 'FAIL'}.")]
         for t in beh["termination"]:
             lines.append(
-                f"2. **No terminator, {t['length_m']:g} m:** overshoot "
+                f"- **Check 2, no terminator, {t['length_m']:g} m:** overshoot "
                 f"{t['open']['overshoot'] * 100:.1f} % without 120 ohm, "
                 f"{t['terminated']['overshoot'] * 100:.1f} % with it. "
                 f"{'pass' if t['pass'] else 'FAIL'}. Plot `termination_{int(t['length_m'])}m.png`.")
     if swp:
-        lines += [("3. **Long cable at high baud closes the eye** (lossy cable): "
+        lines += [("- **Check 3, long cable at high baud closes the eye** (lossy cable): "
                   f"{'pass' if swp['pass'] else 'FAIL'}. Plot `eye_grid.png`."), "",
                   "| length | baud | eye height (V) | width at 0.4 V (UI) | bit errors |",
                   "|---|---|---|---|---|"]

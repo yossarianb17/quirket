@@ -1,0 +1,41 @@
+{
+ "open_cable": {
+  "rxd_levels": [
+   1
+  ],
+  "vid_min_V": 0.2820796460017778,
+  "vid_max_V": 0.2820796460017898,
+  "pass": true
+ },
+ "termination": [
+  {
+   "length_m": 10.0,
+   "terminated": {
+    "settled_V": -3.1405385246943807,
+    "peak_V": -3.2225815546898438,
+    "overshoot": 0.026123873135244235
+   },
+   "open": {
+    "settled_V": -4.694402821004519,
+    "peak_V": -7.538222564254405,
+    "overshoot": 0.6057894585708687
+   },
+   "pass": true
+  },
+  {
+   "length_m": 100.0,
+   "terminated": {
+    "settled_V": -3.14053852469438,
+    "peak_V": -3.2224607146186504,
+    "overshoot": 0.02608539563520952
+   },
+   "open": {
+    "settled_V": -4.694515861505997,
+    "peak_V": -7.538280462035363,
+    "overshoot": 0.6057631254050313
+   },
+   "pass": true
+  }
+ ],
+ "pass": true
+}

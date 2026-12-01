@@ -1,7 +1,7 @@
 ---
 milestone: M2-board
 phase: 2
-status: in progress
+status: gate passed
 release_of_record: none yet
 ---
 # M2-board
@@ -21,9 +21,9 @@ all eight channels, the board imported from its KiCad netlist, and the 5 V suppl
 ## Targets and gate
 | Target | Reference | Tolerance | Status |
 |---|---|---|---|
-| Every part maps or is flagged | import report | none unmapped | see latest run in Runs/ |
-| 8 channels both ways | sent bytes | 0 bit / framing errors | see latest run |
-| 5 V draw | design review ~300 mA | +/-20 % | see latest run |
+| Every part maps or is flagged | import report | none unmapped | pass on the RECONSTRUCTED netlist ([[Run 20261201-m2-gate]]) |
+| 8 channels both ways | sent bytes | 0 bit / framing errors | pass |
+| 5 V draw | design review ~300 mA | +/-20 % | pass (rerun on the real export) |
 
 ## Design today
 - Import: `quirket.io.kicad` ([[Import - rev C netlist]]). The netlist is RECONSTRUCTED from
