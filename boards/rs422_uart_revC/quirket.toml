@@ -1,0 +1,85 @@
+# rs422_uart rev C simulation setup: what the schematic cannot say.
+# The board itself comes from the netlist below; swap in `kicad = "<name>.kicad_pro"` once the
+# real rev C project is in this folder.
+
+[board]
+name = "rs422_uart_revC"
+netlist = "rs422_uart_revC_RECONSTRUCTED.net"
+
+[[supply]]
+name = "V5"
+net = "+5V"
+volts = 5.0
+
+[[supply]]  # the far boards' own supply, so V5 carries only this board's current
+name = "V_FAR"
+net = "VCC_FAR"
+volts = 5.0
+
+[params.U1]
+baud = 115200
+
+[stimulus.U1]
+type = "uart_prbs"
+bytes = 4
+start = 20e-6
+
+[run]
+stop = "auto"
+record = "all"
+
+[[fixture]]
+type = "rs422_far_end"
+channel = 1
+tx = ["TX1_A", "TX1_B"]
+rx = ["RX1_A", "RX1_B"]
+cable_m = 10
+
+[[fixture]]
+type = "rs422_far_end"
+channel = 2
+tx = ["TX2_A", "TX2_B"]
+rx = ["RX2_A", "RX2_B"]
+cable_m = 10
+
+[[fixture]]
+type = "rs422_far_end"
+channel = 3
+tx = ["TX3_A", "TX3_B"]
+rx = ["RX3_A", "RX3_B"]
+cable_m = 10
+
+[[fixture]]
+type = "rs422_far_end"
+channel = 4
+tx = ["TX4_A", "TX4_B"]
+rx = ["RX4_A", "RX4_B"]
+cable_m = 10
+
+[[fixture]]
+type = "rs422_far_end"
+channel = 5
+tx = ["TX5_A", "TX5_B"]
+rx = ["RX5_A", "RX5_B"]
+cable_m = 10
+
+[[fixture]]
+type = "rs422_far_end"
+channel = 6
+tx = ["TX6_A", "TX6_B"]
+rx = ["RX6_A", "RX6_B"]
+cable_m = 10
+
+[[fixture]]
+type = "rs422_far_end"
+channel = 7
+tx = ["TX7_A", "TX7_B"]
+rx = ["RX7_A", "RX7_B"]
+cable_m = 10
+
+[[fixture]]
+type = "rs422_far_end"
+channel = 8
+tx = ["TX8_A", "TX8_B"]
+rx = ["RX8_A", "RX8_B"]
+cable_m = 10

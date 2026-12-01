@@ -131,3 +131,33 @@ def test_read_project_via_kicad_cli(tmp_path):
     nl = read_project(demo)
     rows = _rows(nl)
     assert rows["R1"].blocks == ["R1"] and rows["D1"].flag  # 1N4148 needs a model
+
+
+def test_project_toml_reproduces_m2_board(tmp_path):
+    """quirket.toml for rev C builds the same circuit as the M2 Python board."""
+    import numpy as np
+
+    from quirket.boards.rs422_revc import make_board
+    from quirket.project import load
+    from quirket.results import load as load_result
+
+    pr = load(Path(__file__).parents[1] / "boards" / "rs422_uart_revC")
+    pr.config["stimulus"]["U1"]["bytes"] = 1
+    circuit, r = pr.run(save_to=tmp_path / "revc.qres")
+    board, _, _ = make_board(n_bytes=1)
+    r2 = board.run(r.stop, record="all")
+    assert np.array_equal(r.v("TX1_A").y, r2.v("TX1_A").y)
+    assert all(bytes(r.block(f"F{ch}RX").received) == circuit.data[ch] for ch in range(1, 9))
+    saved = load_result(tmp_path / "revc.qres")
+    assert np.array_equal(saved.v("RX5_A").y, r.v("RX5_A").y)
+    assert saved.d("F1_RXD").events == r.d("F1_RXD").events
+    assert saved.blocks["U2.1"]["Y"] == "TX1_A"
+
+
+def test_cli_import_and_check(capsys):
+    from quirket.cli import main
+
+    assert main(["import", str(MINI / "mini.net")]) == 0
+    assert "6 parts" in capsys.readouterr().out
+    assert main(["check", str(MINI / "mini.net"), "--pcb", str(MINI / "mini.kicad_pcb")]) == 1
+    assert "on schematic, not on board" in capsys.readouterr().out

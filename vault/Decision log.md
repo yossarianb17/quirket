@@ -34,3 +34,4 @@ One row per decision, appended, never rewritten. Detail lives in the milestone's
 | 2026-12-01 | M4-viewer | board view | Board view draws from .kicad_pcb; Gerber X2 reader later | [[Board view - geometry source]] | Sam |
 | 2026-12-01 | M3-kicad-import | import | Parts map through one generic rule list (Quirket field, KiCad Sim fields, part library, passives, flags); no board Python | [[Import - mapping rules]] | Claude, confirmed: no |
 | 2026-12-01 | M3-kicad-import | import | Own .kicad_pcb reader, validated pad by pad against KiCad Gerber X2; schematic-to-board cross-check | [[PCB reader]] | Claude, confirmed: no |
+| 2026-12-01 | M3-kicad-import | toolchain | quirket.toml beside the KiCad project; .qres result files; quirket import/check/run CLI; CI workflow template | [[Project file, results file and CLI]] | Claude, confirmed: no |

@@ -33,6 +33,8 @@ Plan: [[Roadmap - priorities after M2]] and the plan doc
 - `read_project()` takes `.kicad_pro` / `.kicad_sch` (via kicad-cli) or `.net`; parts map
   through `quirket.library.default_rules` ([[Import - mapping rules]]); rev C uses them.
 - `.kicad_pcb` reader and schematic-to-board cross-check ([[PCB reader]]).
+- `quirket.toml` + `.qres` results + `quirket import|check|run`
+  ([[Project file, results file and CLI]]); rev C setup in `boards/rs422_uart_revC/`.
 - Gate checks without rev C: `validation/m3_gate.py` ([[Run 20261201-m3-checks]]).
 
 ## Open items
