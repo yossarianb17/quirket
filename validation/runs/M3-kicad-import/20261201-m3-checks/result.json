@@ -1,0 +1,1049 @@
+{
+ "commit": "2a8fb1b102-dirty",
+ "kicad": "7.0.11",
+ "imports": [
+  {
+   "project": "complex_hierarchy.kicad_pro",
+   "components": 68,
+   "mapped": 37,
+   "flags": {
+    "no model in the part library": 25,
+    "board edge; a fixture or supply attaches to its nets": 6
+   },
+   "silent": [],
+   "pass": true
+  },
+  {
+   "project": "custom_pads_test.kicad_pro",
+   "components": 4,
+   "mapped": 0,
+   "flags": {
+    "no model in the part library": 4
+   },
+   "silent": [],
+   "pass": true
+  },
+  {
+   "project": "ecc83-pp.kicad_pro",
+   "components": 15,
+   "mapped": 6,
+   "flags": {
+    "board edge; a fixture or supply attaches to its nets": 8,
+    "no model in the part library": 1
+   },
+   "silent": [],
+   "pass": true
+  },
+  {
+   "project": "ecc83-pp_v2.kicad_pro",
+   "components": 15,
+   "mapped": 6,
+   "flags": {
+    "board edge; a fixture or supply attaches to its nets": 8,
+    "no model in the part library": 1
+   },
+   "silent": [],
+   "pass": true
+  },
+  {
+   "project": "electric.kicad_pro",
+   "components": 97,
+   "mapped": 0,
+   "flags": {
+    "no model in the part library": 97
+   },
+   "silent": [],
+   "pass": true
+  },
+  {
+   "project": "flat_hierarchy.kicad_pro",
+   "components": 58,
+   "mapped": 29,
+   "flags": {
+    "no model in the part library": 25,
+    "board edge; a fixture or supply attaches to its nets": 4
+   },
+   "silent": [],
+   "pass": true
+  },
+  {
+   "project": "interf_u.kicad_pro",
+   "components": 24,
+   "mapped": 11,
+   "flags": {
+    "no model in the part library": 11,
+    "board edge; a fixture or supply attaches to its nets": 2
+   },
+   "silent": [],
+   "pass": true
+  },
+  {
+   "project": "kit-dev-coldfire-xilinx_5213.kicad_pro",
+   "components": 160,
+   "mapped": 97,
+   "flags": {
+    "no model in the part library": 58,
+    "board edge; a fixture or supply attaches to its nets": 4,
+    "no analog model; the clock is a part parameter": 1
+   },
+   "silent": [],
+   "pass": true
+  },
+  {
+   "project": "microwave.kicad_pro",
+   "skipped": "no root schematic (board-only demo)"
+  },
+  {
+   "project": "pic_programmer.kicad_pro",
+   "components": 63,
+   "mapped": 28,
+   "flags": {
+    "no model in the part library": 25,
+    "board edge; a fixture or supply attaches to its nets": 10
+   },
+   "silent": [],
+   "pass": true
+  },
+  {
+   "project": "laser_driver.kicad_pro",
+   "components": 13,
+   "mapped": 9,
+   "flags": {
+    "no model in the part library": 3,
+    "KiCad sim model 'V PULSE' has no Quirket equivalent yet": 1
+   },
+   "silent": [],
+   "pass": true
+  },
+  {
+   "project": "pspice.kicad_pro",
+   "components": 23,
+   "mapped": 17,
+   "flags": {
+    "no model in the part library": 5,
+    "KiCad SPICE model 'dc 0 ac 1' has no Quirket equivalent yet": 1
+   },
+   "silent": [],
+   "pass": true
+  },
+  {
+   "project": "rectifier.kicad_pro",
+   "components": 5,
+   "mapped": 3,
+   "flags": {
+    "no model in the part library": 1,
+    "KiCad SPICE model 'SINE(0 1.5 1k 0 0 0 0)' has no Quirket equivalent yet": 1
+   },
+   "silent": [],
+   "pass": true
+  },
+  {
+   "project": "sallen_key.kicad_pro",
+   "components": 8,
+   "mapped": 7,
+   "flags": {
+    "no model in the part library": 1
+   },
+   "silent": [],
+   "pass": true
+  },
+  {
+   "project": "v_i_sources.kicad_pro",
+   "components": 36,
+   "mapped": 20,
+   "flags": {
+    "KiCad SPICE model 'am(0.5 1 10meg 50meg 20n)' has no Quirket equivalent yet": 2,
+    "KiCad sim model 'I EXP' has no Quirket equivalent yet": 1,
+    "KiCad sim model 'I PULSE' has no Quirket equivalent yet": 1,
+    "KiCad SPICE model 'pwl(0 -7 50n -7 51n -3 97n -4 171n -6.5 200n -6.5)' has no Quirket equivalent yet": 2,
+    "KiCad SPICE model 'sffm(-5 1 100meg 5 10meg)' has no Quirket equivalent yet": 2,
+    "KiCad sim model 'I SIN' has no Quirket equivalent yet": 1,
+    "KiCad sim model 'I WHITENOISE' has no Quirket equivalent yet": 1,
+    "KiCad sim model 'I RANDUNIFORM' has no Quirket equivalent yet": 1,
+    "KiCad sim model 'V EXP' has no Quirket equivalent yet": 1,
+    "KiCad sim model 'V PULSE' has no Quirket equivalent yet": 1,
+    "KiCad sim model 'V SIN' has no Quirket equivalent yet": 1,
+    "KiCad sim model 'V WHITENOISE' has no Quirket equivalent yet": 1,
+    "KiCad sim model 'V RANDUNIFORM' has no Quirket equivalent yet": 1
+   },
+   "silent": [],
+   "pass": true
+  },
+  {
+   "project": "sonde xilinx.kicad_pro",
+   "components": 25,
+   "mapped": 18,
+   "flags": {
+    "no model in the part library": 4,
+    "board edge; a fixture or supply attaches to its nets": 3
+   },
+   "silent": [],
+   "pass": true
+  },
+  {
+   "project": "StickHub.kicad_pro",
+   "components": 94,
+   "mapped": 51,
+   "flags": {
+    "no model in the part library": 28,
+    "mechanical part, no electrical model": 5,
+    "board edge; a fixture or supply attaches to its nets": 9,
+    "no analog model; the clock is a part parameter": 1
+   },
+   "silent": [],
+   "pass": true
+  },
+  {
+   "project": "test_pads_inside_pads.kicad_pro",
+   "components": 4,
+   "mapped": 0,
+   "flags": {
+    "board edge; a fixture or supply attaches to its nets": 4
+   },
+   "silent": [],
+   "pass": true
+  },
+  {
+   "project": "carte_test.kicad_pro",
+   "components": 42,
+   "mapped": 23,
+   "flags": {
+    "no model in the part library": 13,
+    "board edge; a fixture or supply attaches to its nets": 6
+   },
+   "silent": [],
+   "pass": true
+  },
+  {
+   "project": "video.kicad_pro",
+   "components": 189,
+   "mapped": 126,
+   "flags": {
+    "no model in the part library": 49,
+    "board edge; a fixture or supply attaches to its nets": 14
+   },
+   "silent": [],
+   "pass": true
+  }
+ ],
+ "gerber": [
+  {
+   "board": "complex_hierarchy.kicad_pcb",
+   "flashed_pads": 330,
+   "worst_mm": 3.1776437161565096e-14,
+   "missing": [],
+   "wrong_net": [],
+   "far": [],
+   "pass": true
+  },
+  {
+   "board": "custom_pads_test.kicad_pcb",
+   "flashed_pads": 15,
+   "worst_mm": 2.842170943040401e-14,
+   "missing": [],
+   "wrong_net": [],
+   "far": [],
+   "pass": true
+  },
+  {
+   "board": "ecc83-pp.kicad_pcb",
+   "flashed_pads": 66,
+   "worst_mm": 3.1776437161565096e-14,
+   "missing": [],
+   "wrong_net": [],
+   "far": [],
+   "pass": true
+  },
+  {
+   "board": "ecc83-pp_v2.kicad_pcb",
+   "flashed_pads": 68,
+   "worst_mm": 2.842170943040401e-14,
+   "missing": [],
+   "wrong_net": [],
+   "far": [],
+   "pass": true
+  },
+  {
+   "board": "flat_hierarchy.kicad_pcb",
+   "flashed_pads": 482,
+   "worst_mm": 3.1776437161565096e-14,
+   "missing": [],
+   "wrong_net": [],
+   "far": [],
+   "pass": true
+  },
+  {
+   "board": "interf_u.kicad_pcb",
+   "flashed_pads": 696,
+   "worst_mm": 3.1776437161565096e-14,
+   "missing": [],
+   "wrong_net": [],
+   "far": [],
+   "pass": true
+  },
+  {
+   "board": "kit-dev-coldfire-xilinx_5213.kicad_pcb",
+   "flashed_pads": 1094,
+   "worst_mm": 3.1776437161565096e-14,
+   "missing": [],
+   "wrong_net": [],
+   "far": [],
+   "pass": true
+  },
+  {
+   "board": "microwave.kicad_pcb",
+   "flashed_pads": 8,
+   "worst_mm": 5.684341886080802e-14,
+   "missing": [],
+   "wrong_net": [],
+   "far": [],
+   "pass": true
+  },
+  {
+   "board": "pic_programmer.kicad_pcb",
+   "flashed_pads": 478,
+   "worst_mm": 4.0194366942304644e-14,
+   "missing": [],
+   "wrong_net": [],
+   "far": [],
+   "pass": true
+  },
+  {
+   "board": "sonde xilinx.kicad_pcb",
+   "flashed_pads": 182,
+   "worst_mm": 3.1776437161565096e-14,
+   "missing": [],
+   "wrong_net": [],
+   "far": [],
+   "pass": true
+  },
+  {
+   "board": "StickHub.kicad_pcb",
+   "flashed_pads": 273,
+   "worst_mm": 6.746549394820388e-07,
+   "missing": [],
+   "wrong_net": [],
+   "far": [],
+   "pass": true
+  },
+  {
+   "board": "test_pads_inside_pads.kicad_pcb",
+   "flashed_pads": 27,
+   "worst_mm": 1.5888218580782548e-14,
+   "missing": [],
+   "wrong_net": [],
+   "far": [],
+   "pass": true
+  },
+  {
+   "board": "carte_test.kicad_pcb",
+   "flashed_pads": 546,
+   "worst_mm": 3.1776437161565096e-14,
+   "missing": [],
+   "wrong_net": [],
+   "far": [],
+   "pass": true
+  },
+  {
+   "board": "video.kicad_pcb",
+   "flashed_pads": 3150,
+   "worst_mm": 6.355287432313019e-14,
+   "missing": [],
+   "wrong_net": [],
+   "far": [],
+   "pass": true
+  }
+ ],
+ "crosscheck": [
+  {
+   "board": "complex_hierarchy.kicad_pcb",
+   "clean": true,
+   "report": "schematic and board agree"
+  },
+  {
+   "board": "custom_pads_test.kicad_pcb",
+   "clean": false,
+   "report": "on board, not on schematic: U***"
+  },
+  {
+   "board": "ecc83-pp.kicad_pcb",
+   "clean": true,
+   "report": "schematic and board agree"
+  },
+  {
+   "board": "ecc83-pp_v2.kicad_pcb",
+   "clean": true,
+   "report": "schematic and board agree"
+  },
+  {
+   "board": "flat_hierarchy.kicad_pcb",
+   "clean": false,
+   "report": "on board, not on schematic: HOLE1, HOLE2, HOLE3, HOLE4, HOLE5, HOLE6"
+  },
+  {
+   "board": "interf_u.kicad_pcb",
+   "clean": true,
+   "report": "schematic and board agree"
+  },
+  {
+   "board": "kit-dev-coldfire-xilinx_5213.kicad_pcb",
+   "clean": true,
+   "report": "schematic and board agree"
+  },
+  {
+   "board": "pic_programmer.kicad_pcb",
+   "clean": true,
+   "report": "schematic and board agree"
+  },
+  {
+   "board": "sonde xilinx.kicad_pcb",
+   "clean": true,
+   "report": "schematic and board agree"
+  },
+  {
+   "board": "StickHub.kicad_pcb",
+   "clean": true,
+   "report": "schematic and board agree"
+  },
+  {
+   "board": "test_pads_inside_pads.kicad_pcb",
+   "clean": true,
+   "report": "schematic and board agree"
+  },
+  {
+   "board": "carte_test.kicad_pcb",
+   "clean": true,
+   "report": "schematic and board agree"
+  },
+  {
+   "board": "video.kicad_pcb",
+   "clean": true,
+   "report": "schematic and board agree"
+  }
+ ],
+ "broken_copy": {
+  "board": "pic_programmer.kicad_pcb",
+  "baseline_clean": true,
+  "renamed": "C1.1 'VCC'",
+  "caught_rename": true,
+  "shorted": "C1.2 'GND' -> 'VCC'",
+  "caught_short": true,
+  "pass": true
+ },
+ "revc_m2": {
+  "commit": "2a8fb1b102-dirty",
+  "netlist": "boards/rs422_uart_revC/rs422_uart_revC_RECONSTRUCTED.net",
+  "netlist_source": "rs422_uart_revC RECONSTRUCTED by tools/make_revC_netlist.py; not the real board files",
+  "run_s": 5.836461067199707,
+  "stats": {
+   "steps": 19108,
+   "rejected": 5545,
+   "newton": 24654,
+   "breakpoints": 802,
+   "digital_events": 3130,
+   "late_events": 0
+  },
+  "mapping": [
+   {
+    "ref": "C1",
+    "value": "22p",
+    "rule": "passive",
+    "blocks": [
+     "C1"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "C2",
+    "value": "22p",
+    "rule": "passive",
+    "blocks": [
+     "C2"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "C3",
+    "value": "100n",
+    "rule": "passive",
+    "blocks": [
+     "C3"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "C4",
+    "value": "100n",
+    "rule": "passive",
+    "blocks": [
+     "C4"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "C5",
+    "value": "100n",
+    "rule": "passive",
+    "blocks": [
+     "C5"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "C6",
+    "value": "100n",
+    "rule": "passive",
+    "blocks": [
+     "C6"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "C7",
+    "value": "100n",
+    "rule": "passive",
+    "blocks": [
+     "C7"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "C8",
+    "value": "100n",
+    "rule": "passive",
+    "blocks": [
+     "C8"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "C9",
+    "value": "100n",
+    "rule": "passive",
+    "blocks": [
+     "C9"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "C10",
+    "value": "100n",
+    "rule": "passive",
+    "blocks": [
+     "C10"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "C11",
+    "value": "10u",
+    "rule": "passive",
+    "blocks": [
+     "C11"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "J1",
+    "value": "CH1",
+    "rule": "connector",
+    "blocks": [],
+    "flag": "board edge; a fixture or supply attaches to its nets"
+   },
+   {
+    "ref": "J2",
+    "value": "CH2",
+    "rule": "connector",
+    "blocks": [],
+    "flag": "board edge; a fixture or supply attaches to its nets"
+   },
+   {
+    "ref": "J3",
+    "value": "CH3",
+    "rule": "connector",
+    "blocks": [],
+    "flag": "board edge; a fixture or supply attaches to its nets"
+   },
+   {
+    "ref": "J4",
+    "value": "CH4",
+    "rule": "connector",
+    "blocks": [],
+    "flag": "board edge; a fixture or supply attaches to its nets"
+   },
+   {
+    "ref": "J5",
+    "value": "CH5",
+    "rule": "connector",
+    "blocks": [],
+    "flag": "board edge; a fixture or supply attaches to its nets"
+   },
+   {
+    "ref": "J6",
+    "value": "CH6",
+    "rule": "connector",
+    "blocks": [],
+    "flag": "board edge; a fixture or supply attaches to its nets"
+   },
+   {
+    "ref": "J7",
+    "value": "CH7",
+    "rule": "connector",
+    "blocks": [],
+    "flag": "board edge; a fixture or supply attaches to its nets"
+   },
+   {
+    "ref": "J8",
+    "value": "CH8",
+    "rule": "connector",
+    "blocks": [],
+    "flag": "board edge; a fixture or supply attaches to its nets"
+   },
+   {
+    "ref": "J9",
+    "value": "Power_5V",
+    "rule": "connector",
+    "blocks": [],
+    "flag": "board edge; a fixture or supply attaches to its nets"
+   },
+   {
+    "ref": "R1",
+    "value": "10k",
+    "rule": "passive",
+    "blocks": [
+     "R1"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "R11",
+    "value": "120",
+    "rule": "passive",
+    "blocks": [
+     "R11"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "R12",
+    "value": "120",
+    "rule": "passive",
+    "blocks": [
+     "R12"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "R13",
+    "value": "120",
+    "rule": "passive",
+    "blocks": [
+     "R13"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "R14",
+    "value": "120",
+    "rule": "passive",
+    "blocks": [
+     "R14"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "R15",
+    "value": "120",
+    "rule": "passive",
+    "blocks": [
+     "R15"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "R16",
+    "value": "120",
+    "rule": "passive",
+    "blocks": [
+     "R16"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "R17",
+    "value": "120",
+    "rule": "passive",
+    "blocks": [
+     "R17"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "R18",
+    "value": "120",
+    "rule": "passive",
+    "blocks": [
+     "R18"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "R21",
+    "value": "1k",
+    "rule": "passive",
+    "blocks": [
+     "R21"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "R22",
+    "value": "1k",
+    "rule": "passive",
+    "blocks": [
+     "R22"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "R23",
+    "value": "1k",
+    "rule": "passive",
+    "blocks": [
+     "R23"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "R24",
+    "value": "1k",
+    "rule": "passive",
+    "blocks": [
+     "R24"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "R25",
+    "value": "1k",
+    "rule": "passive",
+    "blocks": [
+     "R25"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "R26",
+    "value": "1k",
+    "rule": "passive",
+    "blocks": [
+     "R26"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "R27",
+    "value": "1k",
+    "rule": "passive",
+    "blocks": [
+     "R27"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "R28",
+    "value": "1k",
+    "rule": "passive",
+    "blocks": [
+     "R28"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "R31",
+    "value": "1k",
+    "rule": "passive",
+    "blocks": [
+     "R31"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "R32",
+    "value": "1k",
+    "rule": "passive",
+    "blocks": [
+     "R32"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "R33",
+    "value": "1k",
+    "rule": "passive",
+    "blocks": [
+     "R33"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "R34",
+    "value": "1k",
+    "rule": "passive",
+    "blocks": [
+     "R34"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "R35",
+    "value": "1k",
+    "rule": "passive",
+    "blocks": [
+     "R35"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "R36",
+    "value": "1k",
+    "rule": "passive",
+    "blocks": [
+     "R36"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "R37",
+    "value": "1k",
+    "rule": "passive",
+    "blocks": [
+     "R37"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "R38",
+    "value": "1k",
+    "rule": "passive",
+    "blocks": [
+     "R38"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "U1",
+    "value": "ATmega2560-16AU",
+    "rule": "part library",
+    "blocks": [
+     "U1"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "U2",
+    "value": "AM26C31IDR",
+    "rule": "part library",
+    "blocks": [
+     "U2.1",
+     "U2.2",
+     "U2.3",
+     "U2.4"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "U3",
+    "value": "AM26C31IDR",
+    "rule": "part library",
+    "blocks": [
+     "U3.1",
+     "U3.2",
+     "U3.3",
+     "U3.4"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "U4",
+    "value": "AM26C32IDR",
+    "rule": "part library",
+    "blocks": [
+     "U4.1",
+     "U4.2",
+     "U4.3",
+     "U4.4"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "U5",
+    "value": "AM26C32IDR",
+    "rule": "part library",
+    "blocks": [
+     "U5.1",
+     "U5.2",
+     "U5.3",
+     "U5.4"
+    ],
+    "flag": ""
+   },
+   {
+    "ref": "Y1",
+    "value": "16MHz",
+    "rule": "crystal",
+    "blocks": [],
+    "flag": "no analog model; the clock is a part parameter"
+   }
+  ],
+  "unmapped": [],
+  "channels": [
+   {
+    "channel": 1,
+    "kind": "USART",
+    "baud_actual": 117647.05882352941,
+    "baud_error": 0.0212418300653594,
+    "tx_bit_errors": 0,
+    "tx_bits": 32,
+    "rx_bit_errors": 0,
+    "rx_bits": 32,
+    "framing_errors": 0
+   },
+   {
+    "channel": 2,
+    "kind": "USART",
+    "baud_actual": 117647.05882352941,
+    "baud_error": 0.0212418300653594,
+    "tx_bit_errors": 0,
+    "tx_bits": 32,
+    "rx_bit_errors": 0,
+    "rx_bits": 32,
+    "framing_errors": 0
+   },
+   {
+    "channel": 3,
+    "kind": "USART",
+    "baud_actual": 117647.05882352941,
+    "baud_error": 0.0212418300653594,
+    "tx_bit_errors": 0,
+    "tx_bits": 32,
+    "rx_bit_errors": 0,
+    "rx_bits": 32,
+    "framing_errors": 0
+   },
+   {
+    "channel": 4,
+    "kind": "USART",
+    "baud_actual": 117647.05882352941,
+    "baud_error": 0.0212418300653594,
+    "tx_bit_errors": 0,
+    "tx_bits": 32,
+    "rx_bit_errors": 0,
+    "rx_bits": 32,
+    "framing_errors": 0
+   },
+   {
+    "channel": 5,
+    "kind": "soft UART",
+    "baud_actual": 115200,
+    "baud_error": 0.0,
+    "tx_bit_errors": 0,
+    "tx_bits": 32,
+    "rx_bit_errors": 0,
+    "rx_bits": 32,
+    "framing_errors": 0
+   },
+   {
+    "channel": 6,
+    "kind": "soft UART",
+    "baud_actual": 115200,
+    "baud_error": 0.0,
+    "tx_bit_errors": 0,
+    "tx_bits": 32,
+    "rx_bit_errors": 0,
+    "rx_bits": 32,
+    "framing_errors": 0
+   },
+   {
+    "channel": 7,
+    "kind": "soft UART",
+    "baud_actual": 115200,
+    "baud_error": 0.0,
+    "tx_bit_errors": 0,
+    "tx_bits": 32,
+    "rx_bit_errors": 0,
+    "rx_bits": 32,
+    "framing_errors": 0
+   },
+   {
+    "channel": 8,
+    "kind": "soft UART",
+    "baud_actual": 115200,
+    "baud_error": 0.0,
+    "tx_bit_errors": 0,
+    "tx_bits": 32,
+    "rx_bit_errors": 0,
+    "rx_bits": 32,
+    "framing_errors": 0
+   }
+  ],
+  "i_idle_A": 0.257595059759101,
+  "i_traffic_A": 0.2838985693363644,
+  "groups_A": {
+   "U3": 0.11564016452310613,
+   "U2": 0.11439960148123532,
+   "RX idle bias (R21-R28)": 0.019858803313474276,
+   "U1": 0.014,
+   "U5": 0.010000000004545453,
+   "U4": 0.010000000004545453,
+   "R1": 5.000000226919708e-12,
+   "capacitors": -5.798615304233859e-13
+  },
+  "breakdown_A": {
+   "U3.1": 0.028949862818254103,
+   "U3.2": 0.028949845433490124,
+   "U3.3": 0.028870237506624766,
+   "U3.4": 0.02887021876473714,
+   "U2.3": 0.028677858788213672,
+   "U2.1": 0.028599917174914526,
+   "U2.2": 0.02859990181631673,
+   "U2.4": 0.028521923701790398,
+   "U1": 0.014,
+   "R26": 0.002661474599579765,
+   "R25": 0.0026614740083626873,
+   "R27": 0.002581863990460535,
+   "R28": 0.0025818618426540064,
+   "U5.3": 0.0025000000011363636,
+   "U4.1": 0.002500000001136363,
+   "U4.2": 0.002500000001136363,
+   "U4.3": 0.002500000001136363,
+   "U4.4": 0.002500000001136363,
+   "U5.1": 0.002500000001136363,
+   "U5.2": 0.002500000001136363,
+   "U5.4": 0.0025000000011363628,
+   "R23": 0.002422642525451158,
+   "R21": 0.0023430318958570138,
+   "R22": 0.0023430317789531335,
+   "R24": 0.0022634226721559786,
+   "R1": 5.000000226919708e-12,
+   "C11": -5.369088244660983e-13,
+   "C3": -5.369088244660985e-15,
+   "C4": -5.369088244660985e-15,
+   "C5": -5.369088244660985e-15,
+   "C6": -5.369088244660985e-15,
+   "C7": -5.369088244660985e-15,
+   "C8": -5.369088244660985e-15,
+   "C9": -5.369088244660985e-15,
+   "C10": -5.369088244660985e-15
+  },
+  "pass_map": true,
+  "pass_channels": true,
+  "pass_supply": true,
+  "pass": true
+ },
+ "pass_import": true,
+ "pass_pcb": true,
+ "pass_crosscheck": true,
+ "pass_revc": true,
+ "pass": true
+}

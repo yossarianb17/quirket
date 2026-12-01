@@ -1,7 +1,6 @@
 """rs422_uart rev C, imported from its KiCad netlist, with far-end test fixtures (M2).
 
-``revc_rules()`` maps every rev C part to blocks or flags it. ``make_board()`` imports the
-netlist, adds the 5 V supply and, on each channel connector, a far-end fixture: a cable from
+``make_board()`` imports the netlist with the generic KiCad rules (``quirket.library``), adds the 5 V supply and, on each channel connector, a far-end fixture: a cable from
 our TX pair to a far board's 120 ohm + 1 k bias termination and AM26C32 + UART decoder, and a
 far AM26C31 + UART source driving a cable into our RX pair. The far board has its own supply
 (V_FAR), so ``V5`` carries only this board's current.
@@ -15,6 +14,7 @@ from quirket.blocks import Capacitor, Resistor, VSource
 from quirket.bridges import TwistedPair
 from quirket.digital import UartRx, UartTx, prbs_bytes
 from quirket.io.kicad import Rule, build_circuit, parse_value, read_netlist
+from quirket.library import default_rules
 from quirket.parts.microchip import ATmega2560
 from quirket.parts.ti import AM26C31, AM26C32, am26c31_channels, am26c32_channels
 
@@ -36,6 +36,7 @@ def _two_pin(cls):
 
 
 def revc_rules(mcu_params=None):
+    """The hand-written M2 rules, kept as the reference the generic rules are tested against."""
     mcu_params = mcu_params or {}
 
     def mcu(comp, pins):
@@ -76,7 +77,8 @@ def make_board(netlist=DEFAULT_NETLIST, n_bytes=4, baud=115_200, cable_m=10.0,
 
     mcu_params.setdefault("firmware", firmware)
     mcu_params.setdefault("baud", baud)
-    board, rows = build_circuit(nl, revc_rules(mcu_params), name="rs422_uart_revC")
+    board, rows = build_circuit(nl, default_rules(params={"U1": mcu_params}),
+                                name="rs422_uart_revC")
     board.add(VSource("V5", p="+5V", n="GND", dc=5.0))
     board.data = data
     if far_end:

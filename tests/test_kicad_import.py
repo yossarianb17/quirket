@@ -1,0 +1,133 @@
+"""M3: KiCad project import (default mapping rules, PCB reader, schematic/board cross-check)."""
+
+import dataclasses
+import math
+from pathlib import Path
+
+import pytest
+
+from quirket.boards.rs422_revc import DEFAULT_NETLIST, revc_rules
+from quirket.io.kicad import Component, build_circuit, find_kicad_cli, read_netlist, read_project
+from quirket.io.kicad_pcb import crosscheck, read_pcb, to_board
+from quirket.library import default_rules
+
+MINI = Path(__file__).parent / "fixtures" / "kicad_mini"
+
+
+def _rows(nl, **kw):
+    _, rows = build_circuit(nl, default_rules(**kw))
+    return {r.ref: r for r in rows}
+
+
+def test_default_rules_map_the_fixture():
+    rows = _rows(read_netlist(MINI / "mini.net"))
+    assert rows["R1"].rule == "passive" and rows["R1"].blocks == ["R1"]
+    assert rows["C1"].blocks == ["C1"]  # '4,7uF 10V' reads as 4.7 uF
+    assert rows["U1"].rule == "part library" and rows["U1"].blocks == ["U1.1"]
+    assert rows["J1"].rule == "connector" and rows["J1"].flag
+    assert rows["Q1"].rule == "no model" and "2N3904" in rows["Q1"].flag
+
+
+def test_quirket_field_params_and_overrides():
+    nl = read_netlist(MINI / "mini.net")
+    c, _ = build_circuit(nl, default_rules())
+    assert math.isclose(c.blocks["U1.1"].t_pd, 20e-9)
+    c, _ = build_circuit(nl, default_rules(params={"U1": {"t_pd": 30e-9}}))
+    assert math.isclose(c.blocks["U1.1"].t_pd, 30e-9)
+
+
+def test_quirket_field_skip_and_unknown():
+    rules = default_rules()
+
+    def first(comp):
+        return next(r for r in rules if r.match(comp))
+
+    skip = Component("U9", "LM358", fields={"Quirket": "skip: op-amp not on the signal path"})
+    assert first(skip).make(skip, {}) == "op-amp not on the signal path"
+    bad = Component("U9", "LM358", fields={"Quirket": "nosuchpart"})
+    assert "not in the part library" in first(bad).make(bad, {})
+
+
+def test_kicad_sim_fields():
+    rules = default_rules()
+    cases = [
+        (Component("V1", "5", fields={"Sim.Device": "V", "Sim.Params": "dc=5"}), "VSource"),
+        (Component("C3", "22uF 10V", fields={"Sim.Device": "SPICE",
+                                             "Sim.Params": 'type="C" model="100n" lib=""'}),
+         "Capacitor"),
+        (Component("V2", "x", fields={"Sim.Device": "V", "Sim.Type": "SIN"}), None),
+    ]
+    for comp, cls in cases:
+        rule = next(r for r in rules if r.match(comp))
+        out = rule.make(comp, {"1": "A", "2": "GND"})
+        if cls is None:
+            assert isinstance(out, str) and "SIN" in out
+        else:
+            assert type(out[0]).__name__ == cls
+
+
+def test_default_rules_match_revc_rules():
+    """The generic rules map the rev C netlist exactly as the hand-written rev C rules did."""
+    nl = read_netlist(DEFAULT_NETLIST)
+    _, a = build_circuit(nl, revc_rules())
+    _, b = build_circuit(nl, default_rules())
+    assert [(r.ref, r.blocks, bool(r.flag)) for r in a] == [(r.ref, r.blocks, bool(r.flag))
+                                                          for r in b]
+
+
+def test_pcb_reader_fixture():
+    pcb = read_pcb(MINI / "mini.kicad_pcb")
+    assert pcb.copper == ["F.Cu", "B.Cu"]
+    assert pcb.stackup[1]["epsilon_r"] == 4.5
+    r1, r2 = pcb.footprints["R1"], pcb.footprints["R2"]  # fp_text and KiCad 8 property refs
+    p = {q.number: q for q in r1.pads}
+    assert (p["2"].x, p["2"].y, p["2"].net) == (10.8, 20.0, "/SIG")
+    q = {q.number: q for q in r2.pads}
+    # footprint at 90 deg: local (5, 0) -> board (20, 15); drill offset (0, 0.4) in the pad's
+    # 90 deg frame moves the copper to (20.4, 15)
+    assert math.isclose(q["2"].x, 20.0, abs_tol=1e-12) and math.isclose(q["2"].y, 15.0)
+    assert math.isclose(q["2"].cx, 20.4) and math.isclose(q["2"].cy, 15.0, abs_tol=1e-12)
+    items = pcb.net_items("/SIG")
+    assert len(items["pads"]) == 2 and len(items["tracks"]) == 2
+    assert math.isclose(pcb.routed_length("/SIG"), 4.2 + math.pi * 2.5)  # line + half circle
+    gnd = pcb.net_items("GND")
+    assert len(gnd["vias"]) == 1 and len(gnd["zones"]) == 1
+    assert len(pcb.outline) == 4
+
+
+def test_to_board_rotation():
+    x, y = to_board(0, 0, 90, 1, 0)
+    assert math.isclose(x, 0, abs_tol=1e-12) and math.isclose(y, -1)
+
+
+def test_crosscheck_fixture_and_broken_copy():
+    nl = read_netlist(MINI / "mini.net")
+    pcb = read_pcb(MINI / "mini.kicad_pcb")
+    cc = crosscheck(nl, pcb)
+    assert cc.missing_on_board == ["C1", "J1", "Q1", "U1"]
+    assert not cc.pin_mismatch and not cc.extra_on_board
+    # rename the SIG net on R2's pad only: a broken board
+    r2 = pcb.footprints["R2"]
+    r2.pads[0] = dataclasses.replace(r2.pads[0], net="/SIG_RENAMED")
+    cc = crosscheck(nl, pcb)
+    assert ("R2", "1", "/SIG", "/SIG_RENAMED") in cc.pin_mismatch
+    assert not cc.clean and "SIG_RENAMED" in cc.report()
+
+
+def test_crosscheck_detects_short():
+    nl = read_netlist(MINI / "mini.net")
+    pcb = read_pcb(MINI / "mini.kicad_pcb")
+    r1 = pcb.footprints["R1"]
+    r1.pads[0] = dataclasses.replace(r1.pads[0], net="/SIG")  # +5V pad on SIG
+    cc = crosscheck(nl, pcb)
+    assert cc.pin_mismatch and not cc.clean
+
+
+@pytest.mark.skipif(find_kicad_cli() is None, reason="kicad-cli not installed")
+def test_read_project_via_kicad_cli(tmp_path):
+    demo = Path("/usr/share/kicad/demos/simulation/rectifier/rectifier.kicad_pro")
+    if not demo.exists():
+        pytest.skip("KiCad demo projects not installed")
+    nl = read_project(demo)
+    rows = _rows(nl)
+    assert rows["R1"].blocks == ["R1"] and rows["D1"].flag  # 1N4148 needs a model

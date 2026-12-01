@@ -31,8 +31,8 @@ cursor time. The aim is to scrutinize a real PCB, not just the circuit.
 Plan: [[Roadmap - priorities after M2]].
 
 ## Design today
-none yet. Proposed: local browser app (`quirket view`), board drawn from `.kicad_pcb`, Gerber X2
-reader later (waiting on Sam's choice).
+none yet. Proposed: local browser app (`quirket view`). Board drawn from `.kicad_pcb`, Gerber X2
+reader later ([[Board view - geometry source]], Sam).
 
 ## Open items
-- [ ] Sam: board view source, PCB file or Gerbers
+- [x] Sam: board view source: PCB file, Gerber X2 later

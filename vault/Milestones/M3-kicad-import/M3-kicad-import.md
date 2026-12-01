@@ -22,16 +22,20 @@ a board development toolchain.
 |---|---|---|---|
 | Real rev C project imports | import report | no unflagged parts, no board Python | waiting on the rev C project |
 | M2 gate on the real export | M2 gate | passes; diff vs reconstruction reported | waiting on the rev C project |
-| Schematic vs PCB cross-check | `.kicad_pcb` nets | clean on rev C; catches a renamed net | not started |
-| Parser robustness | 3+ open KiCad projects | no crash; unmapped parts flagged | not started |
+| Schematic vs PCB cross-check | `.kicad_pcb` nets | clean on rev C; catches a renamed net | catches rename and short on a demo; rev C waiting |
+| Parser robustness | 3+ open KiCad projects | no crash; unmapped parts flagged | pass, KiCad demos |
+| PCB reader geometry | KiCad Gerber X2 pad flashes | 0.001 mm, same net | pass, 13 demo boards |
 
 Plan: [[Roadmap - priorities after M2]] and the plan doc
 (https://claude.ai/artifact/TdWW9EoimythpyouapYYUC).
 
 ## Design today
-- `quirket.io.kicad` reads exported `.net` files; mapping is the per-board `revc_rules` list.
+- `read_project()` takes `.kicad_pro` / `.kicad_sch` (via kicad-cli) or `.net`; parts map
+  through `quirket.library.default_rules` ([[Import - mapping rules]]); rev C uses them.
+- `.kicad_pcb` reader and schematic-to-board cross-check ([[PCB reader]]).
+- Gate checks without rev C: `validation/m3_gate.py` ([[Run 20261201-m3-checks]]).
 
 ## Open items
 - [ ] Sam: rev C KiCad project (schematic + PCB) into `boards/rs422_uart_revC/`
 - [ ] Sam: KiCad version and how board repositories run CI
-- [ ] Sam: board view source, PCB file (proposed) or Gerbers
+- [x] Sam: board view source: PCB file, Gerber X2 later

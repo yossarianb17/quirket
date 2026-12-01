@@ -31,3 +31,6 @@ One row per decision, appended, never rewritten. Detail lives in the milestone's
 | 2026-12-01 | M1-RS422-channel | validation | Gate runs Quirket at reltol 1e-5 (was 1e-4) after a self-convergence check on lossy 100 m | [[Validation - gate method]] | Claude, confirmed: no |
 | 2026-12-01 | M1-RS422-channel | validation | Lossy 100 m ngspice comparisons run 4 bytes instead of 16 (ngspice T-line history made 16 bytes take over 2 h) | [[Validation - gate method]] | Claude, confirmed: no |
 | 2026-12-01 | all | roadmap | After M2: KiCad import (M3) first, then linked waveform + board viewer (M4), then layout-aware sim (M5), then RF bridge | [[Roadmap - priorities after M2]] | Sam (import first); order after that Claude, confirmed: no |
+| 2026-12-01 | M4-viewer | board view | Board view draws from .kicad_pcb; Gerber X2 reader later | [[Board view - geometry source]] | Sam |
+| 2026-12-01 | M3-kicad-import | import | Parts map through one generic rule list (Quirket field, KiCad Sim fields, part library, passives, flags); no board Python | [[Import - mapping rules]] | Claude, confirmed: no |
+| 2026-12-01 | M3-kicad-import | import | Own .kicad_pcb reader, validated pad by pad against KiCad Gerber X2; schematic-to-board cross-check | [[PCB reader]] | Claude, confirmed: no |

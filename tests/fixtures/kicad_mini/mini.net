@@ -1,0 +1,17 @@
+(export (version "E")
+  (design (source "mini.kicad_sch") (tool "hand-written test fixture"))
+  (components
+    (comp (ref "R1") (value "1k") (libsource (lib "Device") (part "R")))
+    (comp (ref "R2") (value "2k")
+      (libsource (lib "Device") (part "R")))
+    (comp (ref "J1") (value "Conn_01x02") (libsource (lib "Connector") (part "Conn_01x02")))
+    (comp (ref "U1") (value "AM26C32") (fields (field (name "Quirket.t_pd") "20n")) (libsource (lib "Interface_UART") (part "AM26C32")))
+    (comp (ref "C1") (value "4,7uF 10V") (libsource (lib "Device") (part "C_Small")))
+    (comp (ref "Q1") (value "2N3904") (libsource (lib "Transistor_BJT") (part "2N3904"))))
+  (nets
+    (net (code "1") (name "/SIG") (node (ref "R1") (pin "2")) (node (ref "R2") (pin "1")))
+    (net (code "2") (name "GND") (node (ref "R2") (pin "2")) (node (ref "U1") (pin "8")) (node (ref "C1") (pin "2")))
+    (net (code "3") (name "+5V") (node (ref "R1") (pin "1")) (node (ref "U1") (pin "16")) (node (ref "C1") (pin "1")))
+    (net (code "4") (name "/RX_A") (node (ref "U1") (pin "2")) (node (ref "J1") (pin "1")))
+    (net (code "5") (name "/RX_B") (node (ref "U1") (pin "1")) (node (ref "J1") (pin "2")))
+    (net (code "6") (name "/RXD") (node (ref "U1") (pin "3")))))
