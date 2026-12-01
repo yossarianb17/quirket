@@ -1,7 +1,7 @@
 ---
 milestone: M3-kicad-import
 run_id: 20261201-m3-checks
-commit: 6f9a2bc832
+commit: 429b9a9160
 result: pass (checks without the real rev C)
 ---
 # Run 20261201-m3-checks: do KiCad projects import, and does the PCB reader agree with KiCad?
@@ -12,7 +12,7 @@ result: pass (checks without the real rev C)
 - **Setup:** 7.0.11 demo projects (`kicad-demos` package): 20 projects, 14 boards.
 - **Reference:** KiCad's own outputs: `kicad-cli sch export netlist` for the schematics and Gerber X2 pad flashes (`%TO.P`, `%TO.N`) for the boards.
 - **Tolerance (stated before the run):** no exception and no silent part on import; every flashed pad found within 0.001 mm with the same net; a renamed net and a short both caught; the M2 gate passes with the generic rules.
-- **Commit:** 6f9a2bc832
+- **Commit:** 429b9a9160
 
 ## Result
 
@@ -64,10 +64,10 @@ result: pass (checks without the real rev C)
 Schematic-to-board differences on the unmodified demos (facts about the demos, reported, not judged):
 
 - complex_hierarchy.kicad_pcb: schematic and board agree
-- custom_pads_test.kicad_pcb: on board, not on schematic: U***
+- custom_pads_test.kicad_pcb: schematic and board agree
 - ecc83-pp.kicad_pcb: schematic and board agree
 - ecc83-pp_v2.kicad_pcb: schematic and board agree
-- flat_hierarchy.kicad_pcb: on board, not on schematic: HOLE1, HOLE2, HOLE3, HOLE4, HOLE5, HOLE6
+- flat_hierarchy.kicad_pcb: schematic and board agree
 - interf_u.kicad_pcb: schematic and board agree
 - kit-dev-coldfire-xilinx_5213.kicad_pcb: schematic and board agree
 - pic_programmer.kicad_pcb: schematic and board agree

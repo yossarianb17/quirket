@@ -21,7 +21,7 @@ jobs:
           python-version: "3.13"
       - name: KiCad command line (kicad-cli)
         run: |
-          sudo add-apt-repository -y ppa:kicad/kicad-8.0-releases
+          sudo add-apt-repository -y ppa:kicad/kicad-9.0-releases
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends kicad
       - name: Quirket

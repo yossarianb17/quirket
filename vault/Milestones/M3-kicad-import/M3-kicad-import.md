@@ -1,7 +1,7 @@
 ---
 milestone: M3-kicad-import
 phase: 3
-status: in progress
+status: gate passed
 release_of_record: none yet
 ---
 # M3-kicad-import
@@ -20,11 +20,12 @@ a board development toolchain.
 ## Targets and gate (proposed, confirmed: no)
 | Target | Reference | Tolerance | Status |
 |---|---|---|---|
-| Real rev C project imports | import report | no unflagged parts, no board Python | waiting on the rev C project |
-| M2 gate on the real export | M2 gate | passes; diff vs reconstruction reported | waiting on the rev C project |
-| Schematic vs PCB cross-check | `.kicad_pcb` nets | clean on rev C; catches a renamed net | catches rename and short on a demo; rev C waiting |
+| Real rev C project imports | import report | no unflagged parts, no board Python | pass ([[Run 20261201-revc-gate]]) |
+| M2 gate on the real export | M2 gate | passes; diff vs reconstruction reported | pass, 273.0 mA vs ~300 mA; it is a Mega shield ([[Rev C setup]]) |
+| Schematic vs PCB cross-check | `.kicad_pcb` nets | clean on rev C; catches a renamed net | pass on rev C; catches rename and short on a demo |
 | Parser robustness | 3+ open KiCad projects | no crash; unmapped parts flagged | pass, KiCad demos |
-| PCB reader geometry | KiCad Gerber X2 pad flashes | 0.001 mm, same net | pass, 13 demo boards |
+| PCB reader geometry | KiCad Gerber X2 pad flashes | 0.001 mm, same net | pass, 13 demo boards + rev C fab Gerbers |
+| Pair lengths | rev C `pair_skew.txt` | 0.01 mm | pass, 16 pairs |
 
 Plan: [[Roadmap - priorities after M2]] and the plan doc
 (https://claude.ai/artifact/TdWW9EoimythpyouapYYUC).
@@ -38,6 +39,7 @@ Plan: [[Roadmap - priorities after M2]] and the plan doc
 - Gate checks without rev C: `validation/m3_gate.py` ([[Run 20261201-m3-checks]]).
 
 ## Open items
-- [ ] Sam: rev C KiCad project (schematic + PCB) into `boards/rs422_uart_revC/`
+- [x] Sam: rev C KiCad project (uploaded 2026-12-01; in `boards/rs422_uart_revC/kicad/`)
+- [ ] Sam: review the rev C setup assumptions ([[Rev C setup]])
 - [ ] Sam: KiCad version and how board repositories run CI
 - [x] Sam: board view source: PCB file, Gerber X2 later

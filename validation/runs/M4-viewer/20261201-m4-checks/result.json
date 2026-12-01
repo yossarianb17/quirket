@@ -1,0 +1,497 @@
+{
+ "commit": "429b9a9160",
+ "pcb": "boards/rs422_uart_revC/kicad/rs422_uart.kicad_pcb",
+ "values": {
+  "nets": 35,
+  "worst_raw_V": 0.0,
+  "worst_minmax_V": 0.0,
+  "pass": true
+ },
+ "items": {
+  "nets": 52,
+  "mismatched": [],
+  "pass": true
+ },
+ "highlight": [
+  {
+   "net": "+5V",
+   "own": 33,
+   "litOwn": 33,
+   "other": 208,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "DE",
+   "own": 4,
+   "litOwn": 4,
+   "other": 237,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "GND",
+   "own": 30,
+   "litOwn": 30,
+   "other": 211,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "LED_A",
+   "own": 2,
+   "litOwn": 2,
+   "other": 239,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "RX1_N",
+   "own": 4,
+   "litOwn": 4,
+   "other": 237,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "RX1_P",
+   "own": 4,
+   "litOwn": 4,
+   "other": 237,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "RX2_N",
+   "own": 4,
+   "litOwn": 4,
+   "other": 237,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "RX2_P",
+   "own": 4,
+   "litOwn": 4,
+   "other": 237,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "RX3_N",
+   "own": 4,
+   "litOwn": 4,
+   "other": 237,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "RX3_P",
+   "own": 4,
+   "litOwn": 4,
+   "other": 237,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "RX4_N",
+   "own": 4,
+   "litOwn": 4,
+   "other": 237,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "RX4_P",
+   "own": 4,
+   "litOwn": 4,
+   "other": 237,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "RX5_N",
+   "own": 4,
+   "litOwn": 4,
+   "other": 237,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "RX5_P",
+   "own": 4,
+   "litOwn": 4,
+   "other": 237,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "RX6_N",
+   "own": 4,
+   "litOwn": 4,
+   "other": 237,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "RX6_P",
+   "own": 4,
+   "litOwn": 4,
+   "other": 237,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "RX7_N",
+   "own": 4,
+   "litOwn": 4,
+   "other": 237,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "RX7_P",
+   "own": 4,
+   "litOwn": 4,
+   "other": 237,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "RX8_N",
+   "own": 4,
+   "litOwn": 4,
+   "other": 237,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "RX8_P",
+   "own": 4,
+   "litOwn": 4,
+   "other": 237,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "RXD1",
+   "own": 2,
+   "litOwn": 2,
+   "other": 239,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "RXD2",
+   "own": 2,
+   "litOwn": 2,
+   "other": 239,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "RXD3",
+   "own": 2,
+   "litOwn": 2,
+   "other": 239,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "RXD4",
+   "own": 2,
+   "litOwn": 2,
+   "other": 239,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "RXD5",
+   "own": 2,
+   "litOwn": 2,
+   "other": 239,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "RXD6",
+   "own": 2,
+   "litOwn": 2,
+   "other": 239,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "RXD7",
+   "own": 2,
+   "litOwn": 2,
+   "other": 239,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "RXD8",
+   "own": 2,
+   "litOwn": 2,
+   "other": 239,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "TX1_N",
+   "own": 2,
+   "litOwn": 2,
+   "other": 239,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "TX1_P",
+   "own": 2,
+   "litOwn": 2,
+   "other": 239,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "TX2_N",
+   "own": 2,
+   "litOwn": 2,
+   "other": 239,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "TX2_P",
+   "own": 2,
+   "litOwn": 2,
+   "other": 239,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "TX3_N",
+   "own": 2,
+   "litOwn": 2,
+   "other": 239,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "TX3_P",
+   "own": 2,
+   "litOwn": 2,
+   "other": 239,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "TX4_N",
+   "own": 2,
+   "litOwn": 2,
+   "other": 239,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "TX4_P",
+   "own": 2,
+   "litOwn": 2,
+   "other": 239,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "TX5_N",
+   "own": 2,
+   "litOwn": 2,
+   "other": 239,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "TX5_P",
+   "own": 2,
+   "litOwn": 2,
+   "other": 239,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "TX6_N",
+   "own": 2,
+   "litOwn": 2,
+   "other": 239,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "TX6_P",
+   "own": 2,
+   "litOwn": 2,
+   "other": 239,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "TX7_N",
+   "own": 2,
+   "litOwn": 2,
+   "other": 239,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "TX7_P",
+   "own": 2,
+   "litOwn": 2,
+   "other": 239,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "TX8_N",
+   "own": 2,
+   "litOwn": 2,
+   "other": 239,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "TX8_P",
+   "own": 2,
+   "litOwn": 2,
+   "other": 239,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "TXD1",
+   "own": 3,
+   "litOwn": 3,
+   "other": 238,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "TXD2",
+   "own": 3,
+   "litOwn": 3,
+   "other": 238,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "TXD3",
+   "own": 3,
+   "litOwn": 3,
+   "other": 238,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "TXD4",
+   "own": 3,
+   "litOwn": 3,
+   "other": 238,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "TXD5",
+   "own": 3,
+   "litOwn": 3,
+   "other": 238,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "TXD6",
+   "own": 3,
+   "litOwn": 3,
+   "other": 238,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "TXD7",
+   "own": 3,
+   "litOwn": 3,
+   "other": 238,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  },
+  {
+   "net": "TXD8",
+   "own": 3,
+   "litOwn": 3,
+   "other": 238,
+   "litOther": 0,
+   "missed": [],
+   "wrong": []
+  }
+ ],
+ "highlight_failures": [],
+ "timing": {
+  "rows": 16,
+  "waves_ms": 0.9000000001396984,
+  "board_ms": 1.9000000001396984
+ },
+ "browser_errors": [],
+ "pass_values": true,
+ "pass_items": true,
+ "pass_highlight": true,
+ "pass_timing": true,
+ "pass": true
+}

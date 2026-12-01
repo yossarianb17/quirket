@@ -35,3 +35,6 @@ One row per decision, appended, never rewritten. Detail lives in the milestone's
 | 2026-12-01 | M3-kicad-import | import | Parts map through one generic rule list (Quirket field, KiCad Sim fields, part library, passives, flags); no board Python | [[Import - mapping rules]] | Claude, confirmed: no |
 | 2026-12-01 | M3-kicad-import | import | Own .kicad_pcb reader, validated pad by pad against KiCad Gerber X2; schematic-to-board cross-check | [[PCB reader]] | Claude, confirmed: no |
 | 2026-12-01 | M3-kicad-import | toolchain | quirket.toml beside the KiCad project; .qres result files; quirket import/check/run CLI; CI workflow template | [[Project file, results file and CLI]] | Claude, confirmed: no |
+| 2026-12-01 | M3-kicad-import | rev C | Real rev C simulates as a Mega half shield: Arduino Mega fixture on A1, MCU on its own supply, TXD pull-ups as weak digital pulls, LED model; KiCad 9 netlist export used | [[Rev C setup]] | Claude, confirmed: no |
+| 2026-12-01 | M4-viewer | viewer | Local browser viewer (stdlib server, canvas), .qres results, highlight both ways, voltage colouring | [[Viewer - architecture]] | Claude, confirmed: no |
+| 2026-12-01 | all | tooling | Lesson: KiCad 9 files need kicad-cli 9; commit the design's netlist export | [[KiCad 9 files need kicad-cli 9]] | Claude, confirmed: no |

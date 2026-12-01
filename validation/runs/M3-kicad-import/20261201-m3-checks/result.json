@@ -1,5 +1,5 @@
 {
- "commit": "6f9a2bc832",
+ "commit": "429b9a9160",
  "kicad": "7.0.11",
  "imports": [
   {
@@ -362,8 +362,8 @@
   },
   {
    "board": "custom_pads_test.kicad_pcb",
-   "clean": false,
-   "report": "on board, not on schematic: U***"
+   "clean": true,
+   "report": "schematic and board agree"
   },
   {
    "board": "ecc83-pp.kicad_pcb",
@@ -377,8 +377,8 @@
   },
   {
    "board": "flat_hierarchy.kicad_pcb",
-   "clean": false,
-   "report": "on board, not on schematic: HOLE1, HOLE2, HOLE3, HOLE4, HOLE5, HOLE6"
+   "clean": true,
+   "report": "schematic and board agree"
   },
   {
    "board": "interf_u.kicad_pcb",
@@ -431,10 +431,10 @@
   "pass": true
  },
  "revc_m2": {
-  "commit": "6f9a2bc832",
+  "commit": "429b9a9160",
   "netlist": "boards/rs422_uart_revC/rs422_uart_revC_RECONSTRUCTED.net",
   "netlist_source": "rs422_uart_revC RECONSTRUCTED by tools/make_revC_netlist.py; not the real board files",
-  "run_s": 6.294349670410156,
+  "run_s": 6.70513653755188,
   "stats": {
    "steps": 19108,
    "rejected": 5545,
