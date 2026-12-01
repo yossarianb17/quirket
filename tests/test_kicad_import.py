@@ -254,6 +254,9 @@ def test_viewer_session_opens_projects_and_results(tmp_path):
                 return {"http": e.code}
 
         assert post(str(q), header=False) == {"http": 404}  # other pages cannot load things
+        req = urllib.request.Request(url + "api/ls", headers={"X-Quirket": "1", "Host": "evil.example"})
+        with pytest.raises(urllib.error.HTTPError):  # DNS rebinding: wrong Host is refused
+            urllib.request.urlopen(req)
         assert "error" in post(str(tmp_path / "nope"))
         st = post(str(q))
         for _ in range(100):

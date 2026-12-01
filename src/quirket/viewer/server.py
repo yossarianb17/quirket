@@ -41,10 +41,16 @@ def make_handler(session):
         def _json(self, obj, code=200):
             self._send(json.dumps(obj, separators=(",", ":")).encode(), "application/json", code)
 
+        def _local(self) -> bool:
+            # only this page: a custom header (which forces a CORS preflight this server never
+            # grants) and a Host of 127.0.0.1 or localhost (which stops DNS rebinding)
+            host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
+            return self.headers.get("X-Quirket") == "1" and host in ("127.0.0.1", "localhost")
+
         def do_POST(self):
             # a custom header forces a CORS preflight, which this server never grants, so
             # other web pages cannot make it load or run anything
-            if urlparse(self.path).path != "/api/load" or self.headers.get("X-Quirket") != "1":
+            if urlparse(self.path).path != "/api/load" or not self._local():
                 return self._send(b"not found", "text/plain", 404)
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
@@ -60,7 +66,7 @@ def make_handler(session):
                 if u.path == "/api/status":
                     return self._json(session.status())
                 if u.path == "/api/ls":  # local file browser; same custom-header guard as load
-                    if self.headers.get("X-Quirket") != "1":
+                    if not self._local():
                         return self._send(b"not found", "text/plain", 404)
                     from quirket.viewer.session import list_dir
 
