@@ -1,0 +1,19 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.ipynb_checkpoints/
+# ngspice / bench scratch
+*.raw
+validation/runs/**/scratch/
+# Obsidian per-user state
+vault/.obsidian/workspace*.json
+vault/.trash/

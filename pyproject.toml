@@ -1,0 +1,35 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "quirket"
+version = "0.0.1"
+description = "Pin-level circuit simulator: every IC is a Python block, one engine runs digital, analog and RF."
+readme = "README.md"
+requires-python = ">=3.11"
+# No license yet: private repo, all rights reserved. See vault/Decision log.md.
+dependencies = [
+    "numpy>=2.0",
+    "scipy>=1.13",
+]
+
+[project.optional-dependencies]
+rf = ["scikit-rf>=2.2"]
+plot = ["matplotlib>=3.8"]
+# Reference oracle for tests only; needs ngspice installed (shared library).
+reference = ["InSpice>=1.7"]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/quirket"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "reference: compares against ngspice; skipped when ngspice is not installed",
+]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]

@@ -1,0 +1,27 @@
+# Decisions: core / solver
+
+## 2026-12-01: Our own MNA solver (option B); ngspice only as the test reference
+
+- **What:** Write the analog engine ourselves in Python: modified nodal analysis, implicit
+  integration (trapezoidal, with Gear-2 available for ringing-prone nets), Newton iteration for
+  nonlinear blocks, variable time step that shrinks around signal edges, and breakpoints so the
+  solver lands exactly on digital edges. numpy + scipy sparse LU. ngspice (driven by InSpice)
+  runs only in the test suite as the reference oracle.
+- **Why:** The pin API is the product, and no existing engine exposes Python blocks at their
+  pins. Implicit integration stays stable on stiff boards (1 pF nodes next to 10 us bits).
+  Wrapping ngspice (C) would push custom parts into C code models or Verilog-A and call Python
+  every Newton iteration, which is slow. PathSim (D) is signal-flow, not conserving nets.
+  Fixed-step explicit (A) blows up on stiff nets.
+- **Cost accepted:** We own convergence, step-size control and their bugs. Every phase gate
+  compares against ngspice before results are trusted. Speed is revisited after phase 2
+  (numba or a compiled stamp kernel) if a board-level run takes over a minute.
+- **Evidence:** Scope doc, "Architecture options" section 1
+  (https://claude.ai/artifact/8LnsaTsQhJNTqCQaPp7thB); tool re-check
+  [[Existing tools (2026-12)]].
+- **Who decided:** Sam, 2026-12-01. Options B and C were explained to him with B recommended;
+  he replied "lets do it".
+- **Supersedes:** none
+
+## History
+| date | decision | replaced because | who |
+|---|---|---|---|
