@@ -1,5 +1,5 @@
 {
- "commit": "2a8fb1b102-dirty",
+ "commit": "6f9a2bc832",
  "kicad": "7.0.11",
  "imports": [
   {
@@ -431,10 +431,10 @@
   "pass": true
  },
  "revc_m2": {
-  "commit": "2a8fb1b102-dirty",
+  "commit": "6f9a2bc832",
   "netlist": "boards/rs422_uart_revC/rs422_uart_revC_RECONSTRUCTED.net",
   "netlist_source": "rs422_uart_revC RECONSTRUCTED by tools/make_revC_netlist.py; not the real board files",
-  "run_s": 5.836461067199707,
+  "run_s": 6.294349670410156,
   "stats": {
    "steps": 19108,
    "rejected": 5545,

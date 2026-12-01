@@ -1,7 +1,7 @@
 ---
 milestone: M3-kicad-import
 run_id: 20261201-m3-checks
-commit: 2a8fb1b102-dirty
+commit: 6f9a2bc832
 result: pass (checks without the real rev C)
 ---
 # Run 20261201-m3-checks: do KiCad projects import, and does the PCB reader agree with KiCad?
@@ -12,7 +12,7 @@ result: pass (checks without the real rev C)
 - **Setup:** 7.0.11 demo projects (`kicad-demos` package): 20 projects, 14 boards.
 - **Reference:** KiCad's own outputs: `kicad-cli sch export netlist` for the schematics and Gerber X2 pad flashes (`%TO.P`, `%TO.N`) for the boards.
 - **Tolerance (stated before the run):** no exception and no silent part on import; every flashed pad found within 0.001 mm with the same net; a renamed net and a short both caught; the M2 gate passes with the generic rules.
-- **Commit:** 2a8fb1b102-dirty
+- **Commit:** 6f9a2bc832
 
 ## Result
 
