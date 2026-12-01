@@ -45,6 +45,7 @@ import numpy as np
 from scipy import signal
 
 from quirket.comms import Channel, Link, Modem, ber_theory, cascade, passive_nf_db
+from quirket.comms.ber import _frac
 from quirket.rf import Network
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -114,7 +115,7 @@ def e3_e5c():
     vals = []
     for _ in range(8):
         u = (rng.standard_normal(n_in) + 1j * rng.standard_normal(n_in)) / np.sqrt(2.0)
-        vals.append(link._filter(u)[c["idx"]] / c["gain"])
+        vals.append(_frac(link._filter(u), c["idx"]) / c["gain"])
     v = np.concatenate(vals)
     var = np.mean(np.abs(v) ** 2)
     rel = abs(var / c["noise_gain"] - 1)

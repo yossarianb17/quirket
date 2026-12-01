@@ -1,5 +1,18 @@
 # Decisions: RF / stage plan
 
+## 2026-12-01: stage E1 (linear BER) starts before B3 and C
+
+- **What:** E1 now: BER vs Eb/N0 through linear channels taken from S21 over the signal band,
+  noise from noise figure, quasi-static across switch states ([[RF - comms]]). The rest of E
+  (compression, phase noise, real sync loops) stays after B3 and C.
+- **Why:** Sam asked for bit-error tests through the LNA and band-selector boards now. ISI of
+  a linear path needs only H(f), which stage A gives; B3 is needed only for ringing across a
+  switch change and C for compression.
+- **Evidence:** [[Run 20261201-m6e1-checks]].
+- **Who decided:** Sam ("can we work towards bit error style tests now?"); E1 scope: Claude,
+  confirmed: no.
+- **Supersedes:** the order "E after B and C" of the entry below, for E1 only (see History).
+
 ## 2026-12-01: add stage E, communication figures of merit (Eb/N0, BER) on the envelope
 
 - **What:** After the envelope stages (B1 to B3), stage E carries modulated signals through the
@@ -42,3 +55,4 @@
 | date | decision | replaced because | who |
 |---|---|---|---|
 | 2026-12-01 | Start the RF bridge as M6 in four gated stages (A frequency domain, B transient S-parameters, C nonlinear, D PCB microstrip) | stage B changed to the circuit envelope; A, C, D unchanged | Sam (start), Claude (stages), confirmed: no |
+| 2026-12-01 | stage E after B3 and C | linear BER needs only H(f); Sam asked for BER now | Claude, confirmed: no |
