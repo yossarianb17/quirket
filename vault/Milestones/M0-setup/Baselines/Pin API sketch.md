@@ -1,9 +1,13 @@
 ---
 milestone: M0-setup
-status: draft v0.1, not adopted (waiting on Sam's sign-off)
+status: adopted v0.1 (Sam signed off 2026-12-01)
 date: 2026-12-01
 ---
 # Pin API sketch (v0.1)
+
+> **Adopted 2026-12-01.** Sam: "Signed off". He gave no answers to the questions below, so the
+> recommended defaults stand (see Resolution at the end). Changes now go through a decision
+> in [[Pin API]].
 
 How a part, a board and a simulation look in Quirket. Nothing here runs yet: this is the
 interface phase 1 will build, so it's cheap to change now and expensive later. Questions for
@@ -238,3 +242,12 @@ board.run(stop, max_step=None, method="trap",   # "trap" or "gear2"
 6. Anything you expected to see that isn't here?
 
 Sign-off on this sketch (with your changes) closes phase 0.
+
+## Resolution (2026-12-01)
+
+Sam signed off without changes. Defaults taken:
+1. Pins are class attributes.
+2. Both wiring styles; examples use net names in the constructor.
+3. Plain SI floats plus optional `k, n, p` multipliers; no unit strings.
+4. Digital blocks may use `async` processes and `@Block.on(pin)` callbacks.
+5. Names as written: `Block`, `Circuit`, `Param`, `build`, `run`, `Waveform`.

@@ -13,7 +13,7 @@ is a **release of record** (git tag + commit hash).
 ## Milestones
 | Milestone | Roadmap phase | Goal | Status | Gate |
 |---|---|---|---|---|
-| [[M0-setup]] | 0 | Repo, vault, tool survey, pin API sketch, solver decision | in progress | Sam signs off the API sketch and solver decision |
+| [[M0-setup]] | 0 | Repo, vault, tool survey, pin API sketch, solver decision | gate passed 2026-12-01 | Sam signs off the API sketch and solver decision |
 | [[M1-RS422-channel]] | 1 | One RS422 channel of rs422_uart rev C, eye diagram + bit check | not started | Matches ngspice within 1 % / 50 ps, plus 3 behavior checks |
 
 Phases 2 to 4 (mixed digital + KiCad import, RF bridge, library + release) get milestones

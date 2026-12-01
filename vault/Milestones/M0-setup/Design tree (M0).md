@@ -8,7 +8,7 @@ Solver core
 └── [rejected] D. Build on PathSim               signal-flow, no Kirchhoff nets; borrow ideas
 
 Pin API
-└── [open]     v0.1 sketch                       waiting on Sam's review
+└── [ADOPTED]  v0.1 sketch                       Sam, 2026-12-01
 ```
 
 Branch notes: [[Solver A - fixed-step explicit]], [[Solver B - own MNA implicit]],

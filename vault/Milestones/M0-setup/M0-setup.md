@@ -1,7 +1,7 @@
 ---
 milestone: M0-setup
 phase: 0
-status: in progress
+status: gate passed
 release_of_record: none yet
 ---
 # M0-setup
@@ -24,16 +24,16 @@ sketch Sam signs off before any solver code is written.
 | Repo + vault skeleton | Scope doc layout | done |
 | Tool table re-checked | Current releases | done, [[Existing tools (2026-12)]] |
 | Solver core decision | Scope doc options A to D | done, Sam chose B, [[Core - solver]] |
-| Pin API sketch | Sam's review | **waiting on Sam**, [[Pin API sketch]] |
+| Pin API sketch | Sam's review | done, Sam signed off, [[Pin API]] |
 
-Gate: Sam signs off the API sketch and the solver decision.
+Gate: Sam signs off the API sketch and the solver decision. **Passed 2026-12-01.**
 
 ## Design today
 - Solver: own MNA, implicit (trapezoidal / Gear-2), Newton, variable step with breakpoints.
-- Pin API: draft v0.1, not adopted.
+- Pin API: v0.1 adopted ([[Pin API sketch]]).
 
 ## Open items
-- [ ] Sam reviews [[Pin API sketch]] (questions listed at its end)
+- [x] Sam reviews [[Pin API sketch]]: signed off 2026-12-01
 - [ ] M1 test cases: cable length, gauge, baud rates
 - [ ] Bench measurements from the built rev C board?
 - [ ] Speed target for a board-level run

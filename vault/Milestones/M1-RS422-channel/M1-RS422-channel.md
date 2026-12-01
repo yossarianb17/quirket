@@ -27,7 +27,7 @@ AM26C31 driver, twisted-pair cable, 120 ohm termination with 1 k idle bias, AM26
 | Long cable at high baud closes the eye | Expected behavior | eye height falls | not started |
 
 ## Design today
-none yet (pin API sketch in [[Pin API sketch]] awaiting sign-off)
+none yet. Builds on the adopted pin API v0.1 ([[Pin API sketch]]).
 
 ## Open items
 - [ ] Cable lengths, gauge, baud rates for the test cases (Sam)

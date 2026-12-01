@@ -10,3 +10,4 @@ One row per decision, appended, never rewritten. Detail lives in the milestone's
 | 2026-12-01 | M0-setup | core | Solver core is option B: our own MNA solver, implicit (trapezoidal / Gear-2), Newton for nonlinear parts, variable step with breakpoints. ngspice is the test reference only | [[Core - solver]]; scope doc section "Architecture options" | Sam ("lets do it") |
 | 2026-12-01 | M0-setup | process | Milestones M0-setup and M1-RS422-channel created | Scope doc roadmap | Claude, confirmed: no |
 | 2026-12-01 | M0-setup | pin API | Pin API sketch v0.1 drafted for review (not adopted) | [[Pin API sketch]] | Claude, confirmed: no |
+| 2026-12-01 | M0-setup | pin API | Pin API sketch v0.1 adopted as the phase 1 baseline, with the recommended defaults for the six review questions; M0 gate passed | [[Pin API]] | Sam ("Signed off") |
