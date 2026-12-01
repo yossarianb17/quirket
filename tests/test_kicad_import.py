@@ -181,3 +181,36 @@ def test_real_revc_imports_and_matches_its_layout():
     # the design's own length-matching report: RX1 P is 0.43 mm longer than N
     assert math.isclose(pcb.routed_length("/RX1_P") - pcb.routed_length("/RX1_N"), 0.43,
                         abs_tol=1e-3)
+
+
+def test_viewer_html_export_holds_the_run(tmp_path):
+    """The self-contained viewer page carries the stored samples exactly."""
+    import base64
+    import gzip
+    import json
+    import re
+
+    import numpy as np
+
+    from quirket.io.kicad_pcb import read_pcb
+    from quirket.project import load as load_project
+    from quirket.results import load as load_result
+    from quirket.viewer import ViewerData
+    from quirket.viewer.export import export_html
+
+    q = tmp_path / "revc.qres"
+    _, _res = load_project(Path(__file__).parent.parent / "boards" / "rs422_uart_revC").run(
+        save_to=q)
+    saved = load_result(q)
+    data = ViewerData(saved, read_pcb(saved.meta["pcb"]), title="rev C")
+    html = export_html(data, tmp_path / "v.html").read_text()
+    payload = json.loads(re.search(r"window.__QUIRKET_STATIC=(.*?);</script>", html,
+                                   re.DOTALL).group(1).replace("<\\/", "</"))
+    unpack = lambda s: np.frombuffer(gzip.decompress(base64.b64decode(s)), "<f8")
+    t, y = unpack(payload["t"]), unpack(payload["y"]).reshape(len(payload["cols"]), -1)
+    assert np.array_equal(t, saved.t)
+    for k, n in enumerate(payload["cols"]):
+        assert np.array_equal(y[k], saved._analog[:, saved._col[n]]), n
+    assert set(payload["digital"]) == set(saved.info["digital"]) - set(payload["cols"])
+    assert payload["board"]["footprints"]
+    assert "app.js" not in html and "style.css" not in html

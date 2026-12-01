@@ -12,7 +12,78 @@ const S = {
 };
 
 const $ = (id) => document.getElementById(id);
-const api = (path) => fetch(path).then((r) => r.json());
+const api = (path) => (window.__QUIRKET_STATIC ? staticApi(path)
+  : fetch(path).then((r) => r.json()));
+
+// ------------------------------------------------- self-contained page (quirket view --html)
+// Answers the server's four requests from data embedded in the page; mirrors viewer/data.py.
+let STATIC_DATA = null;
+async function unpackF64(b64) {
+  const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  const stream = new Blob([bin]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Float64Array(await new Response(stream).arrayBuffer());
+}
+async function staticData() {
+  if (STATIC_DATA) return STATIC_DATA;
+  const P = window.__QUIRKET_STATIC;
+  const t = await unpackF64(P.t), y = await unpackF64(P.y);
+  const col = {};
+  P.cols.forEach((n, k) => { col[n] = y.subarray(k * P.n, (k + 1) * P.n); });
+  STATIC_DATA = { P, t, col, zero: new Float64Array(P.n) };
+  return STATIC_DATA;
+}
+function bisect(a, x, right) {  // numpy searchsorted, side "left" or "right"
+  let lo = 0, hi = a.length;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (right ? a[m] <= x : a[m] < x) lo = m + 1; else hi = m; }
+  return lo;
+}
+function digitalAt(ev, t) { let lv = "Z"; for (const e of ev) { if (e[0] <= t) lv = e[1]; else break; } return lv; }
+async function staticApi(path) {
+  const D = await staticData(), P = D.P;
+  const u = new URL(path, "http://x"), q = Object.fromEntries(u.searchParams);
+  if (u.pathname === "/api/info") return P.info;
+  if (u.pathname === "/api/board") return P.board;
+  if (u.pathname === "/api/values") {
+    const t = parseFloat(q.t), T = D.t;
+    const k = Math.min(Math.max(bisect(T, t, false), 1), T.length - 1);
+    const ta = T[k - 1], tb = T[k], f = tb === ta ? 0 : (t - ta) / (tb - ta);
+    const v = { GND: 0 };
+    for (const n of P.cols) if (!n.startsWith("#")) { const c = D.col[n]; v[n] = c[k - 1] + f * (c[k] - c[k - 1]); }
+    for (const [n, ev] of Object.entries(P.digital)) v[n] = digitalAt(ev, t);
+    return { t, v };
+  }
+  if (u.pathname === "/api/wave") {
+    const net = q.net, t0 = parseFloat(q.t0), t1 = parseFloat(q.t1);
+    const px = Math.max(16, Math.min(parseInt(q.px || "1000", 10), 8000));
+    if (P.digital[net]) {
+      const ev = P.digital[net];
+      const before = ev.filter((e) => e[0] <= t0);
+      return { net, kind: "digital", start: String(before.length ? before[before.length - 1][1] : "Z"),
+        events: ev.filter((e) => t0 < e[0] && e[0] <= t1).map((e) => [e[0], String(e[1])]) };
+    }
+    const key = net.startsWith("i:") ? "#i:" + net.slice(2) : net;
+    const y = key === "GND" ? D.zero : D.col[key];
+    if (!y) return { error: `net '${net}' was not recorded` };
+    const T = D.t;
+    const i0 = Math.max(0, bisect(T, t0, true) - 1), i1 = Math.min(T.length, bisect(T, t1, false) + 1);
+    const tt = T.subarray(i0, i1), yy = y.subarray(i0, i1);
+    if (tt.length <= 3 * px) return { net, kind: "analog", t: Array.from(tt), y: Array.from(yy) };
+    const starts = [];
+    for (let j = 0; j < px; j++) {
+      const s = bisect(tt, tt[0] + (tt[tt.length - 1] - tt[0]) * j / px, false);
+      if (s < tt.length && (!starts.length || s !== starts[starts.length - 1])) starts.push(s);
+    }
+    const tc = [], lo = [], hi = [];
+    starts.forEach((s, j) => {
+      const e = j + 1 < starts.length ? starts[j + 1] : tt.length;
+      let a = yy[s], b = yy[s];
+      for (let m = s + 1; m < e; m++) { if (yy[m] < a) a = yy[m]; if (yy[m] > b) b = yy[m]; }
+      tc.push(tt[s]); lo.push(a); hi.push(b);
+    });
+    return { net, kind: "minmax", t: tc, lo, hi };
+  }
+  return { error: "not found" };
+}
 
 // ---------------------------------------------------------------------------------- units
 function fmtT(t) {

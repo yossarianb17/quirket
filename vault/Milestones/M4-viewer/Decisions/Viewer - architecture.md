@@ -7,7 +7,10 @@
   per-pixel min/max when denser than the screen, so spikes survive), `/api/values` (all nets at
   one time), `/api/board`. Board nets link to simulation nets by name (`net_name`, leading `/`
   dropped). Adding a net colours its copper; clicking copper adds its net; "Board voltage at
-  cursor" colours every net blue-to-red at cursor A; Play sweeps the cursor.
+  cursor" colours every net blue-to-red at cursor A; Play sweeps the cursor. `quirket view
+  --html OUT` writes the same page as one file with the run embedded (float64, gzip), answering
+  the four requests in the browser; checked against the server on 463 requests over every rev C
+  net (worst difference 4.7e-7 V, the server's 6-decimal rounding of `/api/values`).
 - **Why:** no install beyond Quirket, works offline, shareable later as a static export; canvas
   keeps redraws in a few ms on the rev C board.
 - **Evidence:** [[Run 20261201-m4-checks]] on the real rev C: every pad of each of 52 nets drawn
@@ -18,3 +21,4 @@
 ## History
 | date | decision | replaced because | who |
 |---|---|---|---|
+| 2026-12-01 | added the self-contained HTML export | Sam asked to view a run without installing | Claude |

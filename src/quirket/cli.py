@@ -4,6 +4,7 @@
     quirket check BOARD      schematic vs .kicad_pcb cross-check (exit 1 on differences)
     quirket run SETUP        run a quirket.toml (or its folder), save the result file
     quirket view RESULT      open the waveform viewer, linked to the board when a PCB is known
+                             (--html OUT writes it as one file to open or share instead)
 
 Exit status: 0 on success, 1 when a check fails or a part is unmapped without a flag, 2 on bad
 input. Meant for CI jobs in board repositories as well as for people.
@@ -90,6 +91,11 @@ def cmd_view(a) -> int:
     pcb_path = a.pcb or res.meta.get("pcb") or None
     pcb = read_pcb(pcb_path) if pcb_path else None
     data = ViewerData(res, pcb, title=Path(a.result).stem)
+    if a.html:
+        from quirket.viewer.export import export_html
+
+        print(f"wrote {export_html(data, a.html)}")
+        return 0
     serve(data, port=a.port, open_browser=not a.no_browser)
     return 0
 
@@ -113,6 +119,8 @@ def main(argv=None) -> int:
     p.add_argument("--pcb", help=".kicad_pcb to link (default: the one the run recorded)")
     p.add_argument("--port", type=int, default=0)
     p.add_argument("--no-browser", action="store_true")
+    p.add_argument("--html", metavar="OUT",
+                   help="write a self-contained HTML viewer to OUT instead of serving")
     p.set_defaults(fn=cmd_view)
     a = ap.parse_args(argv)
     try:

@@ -38,3 +38,4 @@ One row per decision, appended, never rewritten. Detail lives in the milestone's
 | 2026-12-01 | M3-kicad-import | rev C | Real rev C simulates as a Mega half shield: Arduino Mega fixture on A1, MCU on its own supply, TXD pull-ups as weak digital pulls, LED model; KiCad 9 netlist export used | [[Rev C setup]] | Claude, confirmed: no |
 | 2026-12-01 | M4-viewer | viewer | Local browser viewer (stdlib server, canvas), .qres results, highlight both ways, voltage colouring | [[Viewer - architecture]] | Claude, confirmed: no |
 | 2026-12-01 | all | tooling | Lesson: KiCad 9 files need kicad-cli 9; commit the design's netlist export | [[KiCad 9 files need kicad-cli 9]] | Claude, confirmed: no |
+| 2026-12-01 | M4-viewer | viewer | `quirket view --html OUT` writes the viewer as one self-contained file (samples embedded, float64 gzip); the page answers the four API requests itself | [[Viewer - architecture]] | Claude, confirmed: no |
