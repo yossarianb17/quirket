@@ -44,7 +44,7 @@ class Part:
     aliases: list[str] = field(default_factory=list)
 
     def matches(self, comp: Component) -> bool:
-        keys = [comp.value.upper(), comp.part.upper()]
+        keys = [comp.value.upper(), comp.part.upper(), _field(comp, "MPN").upper()]
         return any(fnmatch.fnmatchcase(k, p.upper()) for k in keys if k for p in self.patterns)
 
 
@@ -64,6 +64,19 @@ register(Part("AM26C31", ["AM26C31*"], am26c31_channels,
 register(Part("AM26C32", ["AM26C32*"], am26c32_channels,
               "TI quad RS-422 receiver, SOIC-16 pinout; one block per used channel",
               aliases=["ti.AM26C32"]))
+def _led(i_s, n):
+    def make(ref, pins, **kw):
+        kw.setdefault("i_s", i_s)
+        kw.setdefault("n", n)
+        return [Diode(ref, pins.get("2"), pins.get("1"), **kw)]  # KiCad LED: 1 = K, 2 = A
+
+    return make
+
+
+# Lite-On LTST-C191KGKT (AlInGaP green 0603): VF 2.0 V typ at 20 mA; n = 2 assumed, i_s from
+# that point. Datasheet not in the repo; values from memory (confirmed: no).
+register(Part("LTST-C191KGKT", ["LTST-C191KGKT*"], _led(3.2e-19, 2.0),
+              "green 0603 LED, diode fitted to VF = 2.0 V at 20 mA (unverified)"))
 register(Part("ATmega2560", ["ATMEGA2560*"],
               lambda ref, pins, **kw: bind_by_number(ATmega2560, ref, pins, **kw),
               "Microchip ATmega2560, TQFP-100 pin numbers", aliases=["microchip.ATmega2560"]))
@@ -221,3 +234,32 @@ def default_rules(params: dict | None = None) -> list[Rule]:
         Rule("no model", lambda c: True,
              lambda c, p: f"no model for {c.value or c.part!r} in the part library"),
     ]
+
+
+def bridge_pull_resistors(circuit, rails=("+5V", "+3V3", "VCC", "GND")):
+    """Turn resistors between a digital net and a rail into weak digital pulls (``Pull``).
+
+    The engine keeps analog and digital nets apart; a 10 k pull-up on a UART line would join
+    them. Returns the references converted. Call after every block (fixtures too) is added.
+    """
+    from quirket.blocks import Pull
+
+    digital = set()
+    for blk in circuit.blocks.values():
+        for pname, pin in blk.pins().items():
+            net = blk._nets.get(pname)
+            if net and pin.domain == "digital" and not isinstance(blk, Resistor):
+                digital.add(net)
+    done = []
+    for name, blk in list(circuit.blocks.items()):
+        if not isinstance(blk, Resistor):
+            continue
+        a, b = blk._nets.get("a"), blk._nets.get("b")
+        for sig, rail in ((a, b), (b, a)):
+            if sig in digital and rail in rails:
+                del circuit.blocks[name]
+                circuit.add(Pull(name, y=sig, rail=rail, level="L" if rail == "GND" else "H",
+                                 r=blk.r))
+                done.append(name)
+                break
+    return done

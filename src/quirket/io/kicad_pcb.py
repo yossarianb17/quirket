@@ -332,7 +332,8 @@ def crosscheck(nl: Netlist, pcb: Pcb) -> CrossCheck:
     """
     sch_parts = {r for r in nl.components if not r.startswith("#")}
     on_board = {f.ref for f in pcb.footprints.values() if f.ref}
-    board_parts = {f.ref for f in pcb.footprints.values() if f.pads and f.ref}
+    # footprints with at least one connected pad (fiducials and holes are board-only by design)
+    board_parts = {f.ref for f in pcb.footprints.values() if f.ref and any(p.net for p in f.pads)}
     missing = sorted(sch_parts - on_board)
     extra = sorted(board_parts - sch_parts)
     pads: dict[tuple[str, str], str] = {}

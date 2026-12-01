@@ -46,17 +46,19 @@ from quirket.blocks import Resistor, VSource
 from quirket.bridges import TwistedPair
 from quirket.digital import UartRx, UartTx, prbs_bytes
 from quirket.io.kicad import build_circuit, read_netlist, read_project
-from quirket.library import default_rules
+from quirket.library import bridge_pull_resistors, default_rules
 from quirket.parts.ti import AM26C31, AM26C32
 
 # ---------------------------------------------------------------------------------------------
 # fixtures: what plugs into a connector
 
 
-def rs422_far_end(board, ch: int, tx, rx, baud=115_200, cable_m=10.0, cable_model="lossless",
-                  data=None, supply="VCC_FAR", idle=25e-6, termination=120.0, bias=1e3, **_):
+def rs422_far_end(board, channel: int, tx, rx, baud=115_200, cable_m=10.0,
+                  cable_model="lossless", data=None, supply="VCC_FAR", idle=25e-6,
+                  termination=120.0, bias=1e3, **_):
     """Far board on one RS-422 channel: cable from our TX pair into a 120 ohm + 1 k biased
     AM26C32 and UART decoder; an AM26C31 + UART source driving a cable into our RX pair."""
+    ch = channel
     f = f"F{ch}"
     if tx:
         board.add(TwistedPair(f"W{ch}T", a1=tx[0], b1=tx[1], a2=f"{f}_RA", b2=f"{f}_RB",
@@ -75,7 +77,34 @@ def rs422_far_end(board, ch: int, tx, rx, baud=115_200, cable_m=10.0, cable_mode
                               length=cable_m, model=cable_model))
 
 
-FIXTURES = {"rs422_far_end": rs422_far_end}
+def arduino_mega(board, part: str, channels, project=None, params=None, name="MEGA",
+                 supply="+5V", baud=115_200, **_):
+    """An Arduino Mega 2560 under a shield: an ATmega2560 block wired to the nets of the
+    shield's header component ``part`` by Arduino pin name. ``channels`` lists (TX pin, RX pin)
+    per channel, e.g. ``[["D18", "D19"], ["D30", "A8"]]``; pairs on a hardware USART use it, any
+    other pair becomes a soft UART. The MCU's VCC goes on ``supply``."""
+    from quirket.parts.microchip import MEGA_PINS, ATmega2560
+
+    pins = project.netlist.components[part].pins
+    from quirket.io.kicad import net_name
+
+    net = {k: net_name(v) for k, v in pins.items()}
+    kw: dict = {"VCC": supply, "GND": "GND"}
+    soft, order = [], []
+    for tx_name, rx_name in channels:
+        tx, rx = MEGA_PINS[tx_name], MEGA_PINS[rx_name]
+        kw[tx], kw[rx] = net.get(tx_name), net.get(rx_name)
+        if tx.startswith("TXD") and rx == "RXD" + tx[3:]:
+            order.append("USART" + tx[3:])
+        else:
+            order.append(f"SOFT{len(soft)}")
+            soft.append((tx, rx))
+    p = dict((params or {}).get(name, {}))
+    p.setdefault("baud", baud)
+    board.add(ATmega2560(name, soft_pins=tuple(soft), channel_order=tuple(order), **kw, **p))
+
+
+FIXTURES = {"rs422_far_end": rs422_far_end, "arduino_mega": arduino_mega}
 
 
 def uart_prbs_firmware(data: dict[int, bytes], start: float):
@@ -139,10 +168,20 @@ class Project:
             kind = kw.pop("type")
             if kind not in FIXTURES:
                 raise ValueError(f"unknown fixture type {kind!r}; known: {sorted(FIXTURES)}")
-            ch = int(kw.pop("channel"))
+            if "channel" in kw:
+                kw.setdefault("data", self.data.get(int(kw["channel"])))
             kw.setdefault("baud", self.baud)
-            kw.setdefault("data", self.data.get(ch))
-            FIXTURES[kind](circuit, ch, **kw)
+            FIXTURES[kind](circuit, project=self, params=params, **kw)
+        for fx in cfg.get("fixture", []):
+            ref = fx.get("part")
+            for row in self.rows:
+                if ref and row.ref == ref and not row.blocks:
+                    row.rule = "fixture"
+                    row.flag = f"header for the {fx['type']} fixture, which attaches here"
+        self.pulls = bridge_pull_resistors(circuit)
+        for row in self.rows:
+            if row.ref in self.pulls:
+                row.rule = "pull (digital)"
         self.stop_auto = start_end + 20e-6
         circuit.data = self.data
         return circuit

@@ -141,7 +141,7 @@ def test_project_toml_reproduces_m2_board(tmp_path):
     from quirket.project import load
     from quirket.results import load as load_result
 
-    pr = load(Path(__file__).parents[1] / "boards" / "rs422_uart_revC")
+    pr = load(Path(__file__).parents[1] / "boards" / "rs422_uart_revC" / "reconstructed.quirket.toml")
     pr.config["stimulus"]["U1"]["bytes"] = 1
     circuit, r = pr.run(save_to=tmp_path / "revc.qres")
     board, _, _ = make_board(n_bytes=1)
@@ -161,3 +161,23 @@ def test_cli_import_and_check(capsys):
     assert "6 parts" in capsys.readouterr().out
     assert main(["check", str(MINI / "mini.net"), "--pcb", str(MINI / "mini.kicad_pcb")]) == 1
     assert "on schematic, not on board" in capsys.readouterr().out
+
+
+REVC = Path(__file__).parents[1] / "boards" / "rs422_uart_revC"
+
+
+def test_real_revc_imports_and_matches_its_layout():
+    from quirket.project import load
+
+    pr = load(REVC)
+    circuit = pr.build()
+    assert not [r.ref for r in pr.rows if not r.blocks and not r.flag]
+    assert {r.ref for r in pr.rows if not r.blocks} == {"A1"} | {f"J{i}" for i in range(1, 9)}
+    assert sorted(pr.pulls) == [f"R{i}" for i in range(1, 9)]  # 10 k TXD pull-ups
+    assert "MEGA" in circuit.blocks and "D1" in circuit.blocks
+    pcb = read_pcb(pr.file("pcb"))
+    assert crosscheck(pr.netlist, pcb).clean
+    assert pcb.copper == ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"]
+    # the design's own length-matching report: RX1 P is 0.43 mm longer than N
+    assert math.isclose(pcb.routed_length("/RX1_P") - pcb.routed_length("/RX1_N"), 0.43,
+                        abs_tol=1e-3)

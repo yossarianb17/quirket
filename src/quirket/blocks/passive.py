@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from quirket.core.block import Analog, Block, Param
+from quirket.core.block import Analog, Block, Digital, Param
 from quirket.core.elements import PWL
 
 
@@ -119,3 +119,19 @@ class ISource(Block):
 
     def build(self, b):
         b.isource(self.p, self.n, self.dc, name=self.name)
+
+
+class Pull(Block):
+    """A pull resistor on a digital net, as a weak level: 'H' (pull-up) or 'L' (pull-down).
+
+    Any strong driver on the net wins, as with a real pull resistor. The resistor's supply
+    current while a driver holds the net against it is not modelled (at most rail / r).
+    """
+
+    y = Digital(out=True, number="2")
+    rail = Analog(number="1")
+    level = Param("H", "", "'H' for a pull-up, 'L' for a pull-down")
+    r = Param(10e3, "ohm", "resistance (kept for the record; no analog current)")
+
+    async def process(self):
+        self.y.set(self.level)

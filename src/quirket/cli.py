@@ -3,6 +3,7 @@
     quirket import BOARD     map a KiCad project (.kicad_pro/.kicad_sch/.net) and print the report
     quirket check BOARD      schematic vs .kicad_pcb cross-check (exit 1 on differences)
     quirket run SETUP        run a quirket.toml (or its folder), save the result file
+    quirket view RESULT      open the waveform viewer, linked to the board when a PCB is known
 
 Exit status: 0 on success, 1 when a check fails or a part is unmapped without a flag, 2 on bad
 input. Meant for CI jobs in board repositories as well as for people.
@@ -80,6 +81,19 @@ def cmd_run(a) -> int:
     return 1 if unmapped else 0
 
 
+def cmd_view(a) -> int:
+    from quirket.io.kicad_pcb import read_pcb
+    from quirket.results import load
+    from quirket.viewer import ViewerData, serve
+
+    res = load(a.result)
+    pcb_path = a.pcb or res.meta.get("pcb") or None
+    pcb = read_pcb(pcb_path) if pcb_path else None
+    data = ViewerData(res, pcb, title=Path(a.result).stem)
+    serve(data, port=a.port, open_browser=not a.no_browser)
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="quirket", description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -94,6 +108,12 @@ def main(argv=None) -> int:
     p.add_argument("setup")
     p.add_argument("-o", "--out")
     p.set_defaults(fn=cmd_run)
+    p = sub.add_parser("view", help="open the waveform viewer on a saved result")
+    p.add_argument("result")
+    p.add_argument("--pcb", help=".kicad_pcb to link (default: the one the run recorded)")
+    p.add_argument("--port", type=int, default=0)
+    p.add_argument("--no-browser", action="store_true")
+    p.set_defaults(fn=cmd_view)
     a = ap.parse_args(argv)
     try:
         return a.fn(a)

@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quirket viewer</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <span id="title">Quirket</span>
+  <span id="range"></span>
+  <span class="spacer"></span>
+  <button id="fit" title="Show the whole run (F)">Fit</button>
+  <label class="tog" title="Colour every net on the board by its voltage at cursor A">
+    <input type="checkbox" id="vcolor"> Board voltage at cursor</label>
+  <button id="play" title="Sweep cursor A across the visible window">Play</button>
+</header>
+<main>
+  <aside id="side">
+    <input id="search" type="search" placeholder="Filter nets (e.g. TX1)" autocomplete="off">
+    <div id="netcount"></div>
+    <ul id="nets"></ul>
+  </aside>
+  <section id="waves">
+    <div id="readout"></div>
+    <div id="wavewrap"><canvas id="wavecanvas"></canvas></div>
+    <div id="hint">Click a net to add it. Wheel zooms, drag pans, click sets cursor A,
+      shift-click cursor B, Delete removes the selected row.</div>
+  </section>
+  <section id="board" hidden>
+    <div id="boardbar">
+      <span id="layers"></span>
+      <span class="spacer"></span>
+      <label class="tog"><input type="checkbox" id="refs" checked> Refs</label>
+      <label class="tog"><input type="checkbox" id="flip"> Bottom view</label>
+      <button id="bfit">Fit board</button>
+    </div>
+    <div id="boardwrap"><canvas id="boardcanvas"></canvas><div id="tip" hidden></div></div>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

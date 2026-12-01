@@ -1,25 +1,43 @@
-# rs422_uart rev C simulation setup: what the schematic cannot say.
-# The board itself comes from the netlist below; swap in `kicad = "<name>.kicad_pro"` once the
-# real rev C project is in this folder.
+# rs422_uart rev C (real KiCad 9 project in kicad/): what the schematic cannot say.
+# The board is an Arduino Mega 2560 half shield; the ATmega2560 sits on the Mega, so it is
+# attached here as a fixture on the shield header A1, with its own supply (V_MEGA) so that V5
+# carries only the shield's current (the design review's ~300 mA).
 
 [board]
 name = "rs422_uart_revC"
-netlist = "rs422_uart_revC_RECONSTRUCTED.net"
+# kicad-cli 7 cannot read KiCad 9 schematics, so the committed KiCad 9 netlist export is used.
+# With KiCad 9's kicad-cli installed, `kicad = "kicad/rs422_uart.kicad_pro"` works as well.
+netlist = "kicad/build/rs422_uart.net"
+pcb = "kicad/rs422_uart.kicad_pcb"
 
 [[supply]]
 name = "V5"
 net = "+5V"
 volts = 5.0
 
-[[supply]]  # the far boards' own supply, so V5 carries only this board's current
+[[supply]]  # the Mega's own 5 V for the MCU
+name = "V_MEGA"
+net = "MEGA_5V"
+volts = 5.0
+
+[[supply]]  # the far boards' own supply
 name = "V_FAR"
 net = "VCC_FAR"
 volts = 5.0
 
-[params.U1]
+[[fixture]]
+type = "arduino_mega"
+part = "A1"
+name = "MEGA"
+supply = "MEGA_5V"
+# CH1-CH3 on Serial1-3, CH4-CH8 SoftwareSerial (README "Mega pin map")
+channels = [["D18", "D19"], ["D16", "D17"], ["D14", "D15"], ["D30", "A8"], ["D32", "A9"],
+            ["D34", "A10"], ["D36", "A11"], ["D38", "A12"]]
+
+[params.MEGA]
 baud = 115200
 
-[stimulus.U1]
+[stimulus.MEGA]
 type = "uart_prbs"
 bytes = 4
 start = 20e-6
@@ -31,55 +49,55 @@ record = "all"
 [[fixture]]
 type = "rs422_far_end"
 channel = 1
-tx = ["TX1_A", "TX1_B"]
-rx = ["RX1_A", "RX1_B"]
+tx = ["TX1_P", "TX1_N"]
+rx = ["RX1_P", "RX1_N"]
 cable_m = 10
 
 [[fixture]]
 type = "rs422_far_end"
 channel = 2
-tx = ["TX2_A", "TX2_B"]
-rx = ["RX2_A", "RX2_B"]
+tx = ["TX2_P", "TX2_N"]
+rx = ["RX2_P", "RX2_N"]
 cable_m = 10
 
 [[fixture]]
 type = "rs422_far_end"
 channel = 3
-tx = ["TX3_A", "TX3_B"]
-rx = ["RX3_A", "RX3_B"]
+tx = ["TX3_P", "TX3_N"]
+rx = ["RX3_P", "RX3_N"]
 cable_m = 10
 
 [[fixture]]
 type = "rs422_far_end"
 channel = 4
-tx = ["TX4_A", "TX4_B"]
-rx = ["RX4_A", "RX4_B"]
+tx = ["TX4_P", "TX4_N"]
+rx = ["RX4_P", "RX4_N"]
 cable_m = 10
 
 [[fixture]]
 type = "rs422_far_end"
 channel = 5
-tx = ["TX5_A", "TX5_B"]
-rx = ["RX5_A", "RX5_B"]
+tx = ["TX5_P", "TX5_N"]
+rx = ["RX5_P", "RX5_N"]
 cable_m = 10
 
 [[fixture]]
 type = "rs422_far_end"
 channel = 6
-tx = ["TX6_A", "TX6_B"]
-rx = ["RX6_A", "RX6_B"]
+tx = ["TX6_P", "TX6_N"]
+rx = ["RX6_P", "RX6_N"]
 cable_m = 10
 
 [[fixture]]
 type = "rs422_far_end"
 channel = 7
-tx = ["TX7_A", "TX7_B"]
-rx = ["RX7_A", "RX7_B"]
+tx = ["TX7_P", "TX7_N"]
+rx = ["RX7_P", "RX7_N"]
 cable_m = 10
 
 [[fixture]]
 type = "rs422_far_end"
 channel = 8
-tx = ["TX8_A", "TX8_B"]
-rx = ["RX8_A", "RX8_B"]
+tx = ["TX8_P", "TX8_N"]
+rx = ["RX8_P", "RX8_N"]
 cable_m = 10
