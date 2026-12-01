@@ -1,0 +1,611 @@
+{
+ "commit": "10a332b718",
+ "netlist": "boards/rs422_uart_revC/rs422_uart_revC_RECONSTRUCTED.net",
+ "netlist_source": "rs422_uart_revC RECONSTRUCTED by tools/make_revC_netlist.py; not the real board files",
+ "run_s": 8.319486141204834,
+ "stats": {
+  "steps": 19108,
+  "rejected": 5545,
+  "newton": 24654,
+  "breakpoints": 802,
+  "digital_events": 3134,
+  "late_events": 0
+ },
+ "mapping": [
+  {
+   "ref": "C1",
+   "value": "22p",
+   "rule": "passive",
+   "blocks": [
+    "C1"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "C2",
+   "value": "22p",
+   "rule": "passive",
+   "blocks": [
+    "C2"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "C3",
+   "value": "100n",
+   "rule": "passive",
+   "blocks": [
+    "C3"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "C4",
+   "value": "100n",
+   "rule": "passive",
+   "blocks": [
+    "C4"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "C5",
+   "value": "100n",
+   "rule": "passive",
+   "blocks": [
+    "C5"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "C6",
+   "value": "100n",
+   "rule": "passive",
+   "blocks": [
+    "C6"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "C7",
+   "value": "100n",
+   "rule": "passive",
+   "blocks": [
+    "C7"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "C8",
+   "value": "100n",
+   "rule": "passive",
+   "blocks": [
+    "C8"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "C9",
+   "value": "100n",
+   "rule": "passive",
+   "blocks": [
+    "C9"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "C10",
+   "value": "100n",
+   "rule": "passive",
+   "blocks": [
+    "C10"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "C11",
+   "value": "10u",
+   "rule": "passive",
+   "blocks": [
+    "C11"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "J1",
+   "value": "CH1",
+   "rule": "connector",
+   "blocks": [],
+   "flag": "board edge; a fixture or supply attaches to its nets"
+  },
+  {
+   "ref": "J2",
+   "value": "CH2",
+   "rule": "connector",
+   "blocks": [],
+   "flag": "board edge; a fixture or supply attaches to its nets"
+  },
+  {
+   "ref": "J3",
+   "value": "CH3",
+   "rule": "connector",
+   "blocks": [],
+   "flag": "board edge; a fixture or supply attaches to its nets"
+  },
+  {
+   "ref": "J4",
+   "value": "CH4",
+   "rule": "connector",
+   "blocks": [],
+   "flag": "board edge; a fixture or supply attaches to its nets"
+  },
+  {
+   "ref": "J5",
+   "value": "CH5",
+   "rule": "connector",
+   "blocks": [],
+   "flag": "board edge; a fixture or supply attaches to its nets"
+  },
+  {
+   "ref": "J6",
+   "value": "CH6",
+   "rule": "connector",
+   "blocks": [],
+   "flag": "board edge; a fixture or supply attaches to its nets"
+  },
+  {
+   "ref": "J7",
+   "value": "CH7",
+   "rule": "connector",
+   "blocks": [],
+   "flag": "board edge; a fixture or supply attaches to its nets"
+  },
+  {
+   "ref": "J8",
+   "value": "CH8",
+   "rule": "connector",
+   "blocks": [],
+   "flag": "board edge; a fixture or supply attaches to its nets"
+  },
+  {
+   "ref": "J9",
+   "value": "Power_5V",
+   "rule": "connector",
+   "blocks": [],
+   "flag": "board edge; a fixture or supply attaches to its nets"
+  },
+  {
+   "ref": "R1",
+   "value": "10k",
+   "rule": "passive",
+   "blocks": [
+    "R1"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R11",
+   "value": "120",
+   "rule": "passive",
+   "blocks": [
+    "R11"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R12",
+   "value": "120",
+   "rule": "passive",
+   "blocks": [
+    "R12"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R13",
+   "value": "120",
+   "rule": "passive",
+   "blocks": [
+    "R13"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R14",
+   "value": "120",
+   "rule": "passive",
+   "blocks": [
+    "R14"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R15",
+   "value": "120",
+   "rule": "passive",
+   "blocks": [
+    "R15"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R16",
+   "value": "120",
+   "rule": "passive",
+   "blocks": [
+    "R16"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R17",
+   "value": "120",
+   "rule": "passive",
+   "blocks": [
+    "R17"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R18",
+   "value": "120",
+   "rule": "passive",
+   "blocks": [
+    "R18"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R21",
+   "value": "1k",
+   "rule": "passive",
+   "blocks": [
+    "R21"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R22",
+   "value": "1k",
+   "rule": "passive",
+   "blocks": [
+    "R22"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R23",
+   "value": "1k",
+   "rule": "passive",
+   "blocks": [
+    "R23"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R24",
+   "value": "1k",
+   "rule": "passive",
+   "blocks": [
+    "R24"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R25",
+   "value": "1k",
+   "rule": "passive",
+   "blocks": [
+    "R25"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R26",
+   "value": "1k",
+   "rule": "passive",
+   "blocks": [
+    "R26"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R27",
+   "value": "1k",
+   "rule": "passive",
+   "blocks": [
+    "R27"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R28",
+   "value": "1k",
+   "rule": "passive",
+   "blocks": [
+    "R28"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R31",
+   "value": "1k",
+   "rule": "passive",
+   "blocks": [
+    "R31"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R32",
+   "value": "1k",
+   "rule": "passive",
+   "blocks": [
+    "R32"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R33",
+   "value": "1k",
+   "rule": "passive",
+   "blocks": [
+    "R33"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R34",
+   "value": "1k",
+   "rule": "passive",
+   "blocks": [
+    "R34"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R35",
+   "value": "1k",
+   "rule": "passive",
+   "blocks": [
+    "R35"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R36",
+   "value": "1k",
+   "rule": "passive",
+   "blocks": [
+    "R36"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R37",
+   "value": "1k",
+   "rule": "passive",
+   "blocks": [
+    "R37"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R38",
+   "value": "1k",
+   "rule": "passive",
+   "blocks": [
+    "R38"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "U1",
+   "value": "ATmega2560-16AU",
+   "rule": "part library",
+   "blocks": [
+    "U1"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "U2",
+   "value": "AM26C31IDR",
+   "rule": "part library",
+   "blocks": [
+    "U2.1",
+    "U2.2",
+    "U2.3",
+    "U2.4"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "U3",
+   "value": "AM26C31IDR",
+   "rule": "part library",
+   "blocks": [
+    "U3.1",
+    "U3.2",
+    "U3.3",
+    "U3.4"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "U4",
+   "value": "AM26C32IDR",
+   "rule": "part library",
+   "blocks": [
+    "U4.1",
+    "U4.2",
+    "U4.3",
+    "U4.4"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "U5",
+   "value": "AM26C32IDR",
+   "rule": "part library",
+   "blocks": [
+    "U5.1",
+    "U5.2",
+    "U5.3",
+    "U5.4"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "Y1",
+   "value": "16MHz",
+   "rule": "crystal",
+   "blocks": [],
+   "flag": "no analog model; the clock is a part parameter"
+  }
+ ],
+ "unmapped": [],
+ "channels": [
+  {
+   "channel": 1,
+   "kind": "USART",
+   "baud_actual": 117647.05882352941,
+   "baud_error": 0.0212418300653594,
+   "tx_bit_errors": 0,
+   "tx_bits": 32,
+   "rx_bit_errors": 0,
+   "rx_bits": 32,
+   "framing_errors": 0
+  },
+  {
+   "channel": 2,
+   "kind": "USART",
+   "baud_actual": 117647.05882352941,
+   "baud_error": 0.0212418300653594,
+   "tx_bit_errors": 0,
+   "tx_bits": 32,
+   "rx_bit_errors": 0,
+   "rx_bits": 32,
+   "framing_errors": 0
+  },
+  {
+   "channel": 3,
+   "kind": "USART",
+   "baud_actual": 117647.05882352941,
+   "baud_error": 0.0212418300653594,
+   "tx_bit_errors": 0,
+   "tx_bits": 32,
+   "rx_bit_errors": 0,
+   "rx_bits": 32,
+   "framing_errors": 0
+  },
+  {
+   "channel": 4,
+   "kind": "USART",
+   "baud_actual": 117647.05882352941,
+   "baud_error": 0.0212418300653594,
+   "tx_bit_errors": 0,
+   "tx_bits": 32,
+   "rx_bit_errors": 0,
+   "rx_bits": 32,
+   "framing_errors": 0
+  },
+  {
+   "channel": 5,
+   "kind": "soft UART",
+   "baud_actual": 115200,
+   "baud_error": 0.0,
+   "tx_bit_errors": 0,
+   "tx_bits": 32,
+   "rx_bit_errors": 0,
+   "rx_bits": 32,
+   "framing_errors": 0
+  },
+  {
+   "channel": 6,
+   "kind": "soft UART",
+   "baud_actual": 115200,
+   "baud_error": 0.0,
+   "tx_bit_errors": 0,
+   "tx_bits": 32,
+   "rx_bit_errors": 0,
+   "rx_bits": 32,
+   "framing_errors": 0
+  },
+  {
+   "channel": 7,
+   "kind": "soft UART",
+   "baud_actual": 115200,
+   "baud_error": 0.0,
+   "tx_bit_errors": 0,
+   "tx_bits": 32,
+   "rx_bit_errors": 0,
+   "rx_bits": 32,
+   "framing_errors": 0
+  },
+  {
+   "channel": 8,
+   "kind": "soft UART",
+   "baud_actual": 115200,
+   "baud_error": 0.0,
+   "tx_bit_errors": 0,
+   "tx_bits": 32,
+   "rx_bit_errors": 0,
+   "rx_bits": 32,
+   "framing_errors": 0
+  }
+ ],
+ "i_idle_A": 0.2653550597594263,
+ "i_traffic_A": 0.29165856933661016,
+ "groups_A": {
+  "U3": 0.11564016452334533,
+  "U2": 0.11439960148123296,
+  "U1": 0.021759999999999998,
+  "RX idle bias (R21-R28)": 0.01985880331347437,
+  "U5": 0.010000000004545453,
+  "U4": 0.010000000004545453,
+  "R1": 5.000000231295563e-12,
+  "capacitors": -5.146529124264676e-13
+ },
+ "breakdown_A": {
+  "U3.1": 0.02894986281831673,
+  "U3.2": 0.028949845433556925,
+  "U3.3": 0.028870237506681665,
+  "U3.4": 0.028870218764790012,
+  "U2.3": 0.028677858788212832,
+  "U2.1": 0.028599917174914558,
+  "U2.2": 0.028599901816315002,
+  "U2.4": 0.02852192370179057,
+  "U1": 0.021759999999999998,
+  "R26": 0.0026614745995797435,
+  "R25": 0.002661474008362639,
+  "R27": 0.002581863990460529,
+  "R28": 0.0025818618426540073,
+  "U5.3": 0.002500000001136364,
+  "U4.1": 0.002500000001136363,
+  "U4.2": 0.002500000001136363,
+  "U4.3": 0.002500000001136363,
+  "U4.4": 0.002500000001136363,
+  "U5.1": 0.002500000001136363,
+  "U5.2": 0.002500000001136363,
+  "U5.4": 0.002500000001136363,
+  "R23": 0.002422642525451059,
+  "R21": 0.0023430318958570615,
+  "R22": 0.0023430317789532107,
+  "R24": 0.0022634226721561196,
+  "R1": 5.000000231295563e-12,
+  "C11": -4.765304744689514e-13,
+  "C3": -4.765304744689516e-15,
+  "C4": -4.765304744689516e-15,
+  "C5": -4.765304744689516e-15,
+  "C6": -4.765304744689516e-15,
+  "C7": -4.765304744689516e-15,
+  "C8": -4.765304744689516e-15,
+  "C9": -4.765304744689516e-15,
+  "C10": -4.765304744689516e-15
+ },
+ "pass_map": true,
+ "pass_channels": true,
+ "pass_supply": true,
+ "pass": true
+}

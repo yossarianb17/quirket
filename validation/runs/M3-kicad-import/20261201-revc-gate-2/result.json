@@ -1,0 +1,705 @@
+{
+ "commit": "10a332b718",
+ "setup": "boards/rs422_uart_revC/quirket.toml",
+ "netlist_tool": "C:\\work\\rs422_uart_revC\\rs422_uart.kicad_sch",
+ "mapping": [
+  {
+   "ref": "A1",
+   "value": "Arduino Mega 2560 R3 (half)",
+   "rule": "fixture",
+   "blocks": [],
+   "flag": "header for the arduino_mega fixture, which attaches here"
+  },
+  {
+   "ref": "C1",
+   "value": "100nF",
+   "rule": "passive",
+   "blocks": [
+    "C1"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "C2",
+   "value": "100nF",
+   "rule": "passive",
+   "blocks": [
+    "C2"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "C3",
+   "value": "100nF",
+   "rule": "passive",
+   "blocks": [
+    "C3"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "C4",
+   "value": "100nF",
+   "rule": "passive",
+   "blocks": [
+    "C4"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "C5",
+   "value": "10uF",
+   "rule": "passive",
+   "blocks": [
+    "C5"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "D1",
+   "value": "green",
+   "rule": "part library",
+   "blocks": [
+    "D1"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "J1",
+   "value": "CH1",
+   "rule": "connector",
+   "blocks": [],
+   "flag": "board edge; a fixture or supply attaches to its nets"
+  },
+  {
+   "ref": "J2",
+   "value": "CH2",
+   "rule": "connector",
+   "blocks": [],
+   "flag": "board edge; a fixture or supply attaches to its nets"
+  },
+  {
+   "ref": "J3",
+   "value": "CH3",
+   "rule": "connector",
+   "blocks": [],
+   "flag": "board edge; a fixture or supply attaches to its nets"
+  },
+  {
+   "ref": "J4",
+   "value": "CH4",
+   "rule": "connector",
+   "blocks": [],
+   "flag": "board edge; a fixture or supply attaches to its nets"
+  },
+  {
+   "ref": "J5",
+   "value": "CH5",
+   "rule": "connector",
+   "blocks": [],
+   "flag": "board edge; a fixture or supply attaches to its nets"
+  },
+  {
+   "ref": "J6",
+   "value": "CH6",
+   "rule": "connector",
+   "blocks": [],
+   "flag": "board edge; a fixture or supply attaches to its nets"
+  },
+  {
+   "ref": "J7",
+   "value": "CH7",
+   "rule": "connector",
+   "blocks": [],
+   "flag": "board edge; a fixture or supply attaches to its nets"
+  },
+  {
+   "ref": "J8",
+   "value": "CH8",
+   "rule": "connector",
+   "blocks": [],
+   "flag": "board edge; a fixture or supply attaches to its nets"
+  },
+  {
+   "ref": "R1",
+   "value": "10k",
+   "rule": "pull (digital)",
+   "blocks": [
+    "R1"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R2",
+   "value": "10k",
+   "rule": "pull (digital)",
+   "blocks": [
+    "R2"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R3",
+   "value": "10k",
+   "rule": "pull (digital)",
+   "blocks": [
+    "R3"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R4",
+   "value": "10k",
+   "rule": "pull (digital)",
+   "blocks": [
+    "R4"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R5",
+   "value": "10k",
+   "rule": "pull (digital)",
+   "blocks": [
+    "R5"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R6",
+   "value": "10k",
+   "rule": "pull (digital)",
+   "blocks": [
+    "R6"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R7",
+   "value": "10k",
+   "rule": "pull (digital)",
+   "blocks": [
+    "R7"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R8",
+   "value": "10k",
+   "rule": "pull (digital)",
+   "blocks": [
+    "R8"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R9",
+   "value": "10k",
+   "rule": "pull (digital)",
+   "blocks": [
+    "R9"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R10",
+   "value": "1k",
+   "rule": "passive",
+   "blocks": [
+    "R10"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R11",
+   "value": "120",
+   "rule": "passive",
+   "blocks": [
+    "R11"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R12",
+   "value": "120",
+   "rule": "passive",
+   "blocks": [
+    "R12"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R13",
+   "value": "120",
+   "rule": "passive",
+   "blocks": [
+    "R13"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R14",
+   "value": "120",
+   "rule": "passive",
+   "blocks": [
+    "R14"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R15",
+   "value": "120",
+   "rule": "passive",
+   "blocks": [
+    "R15"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R16",
+   "value": "120",
+   "rule": "passive",
+   "blocks": [
+    "R16"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R17",
+   "value": "120",
+   "rule": "passive",
+   "blocks": [
+    "R17"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R18",
+   "value": "120",
+   "rule": "passive",
+   "blocks": [
+    "R18"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R19",
+   "value": "1k",
+   "rule": "passive",
+   "blocks": [
+    "R19"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R20",
+   "value": "1k",
+   "rule": "passive",
+   "blocks": [
+    "R20"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R21",
+   "value": "1k",
+   "rule": "passive",
+   "blocks": [
+    "R21"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R22",
+   "value": "1k",
+   "rule": "passive",
+   "blocks": [
+    "R22"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R23",
+   "value": "1k",
+   "rule": "passive",
+   "blocks": [
+    "R23"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R24",
+   "value": "1k",
+   "rule": "passive",
+   "blocks": [
+    "R24"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R25",
+   "value": "1k",
+   "rule": "passive",
+   "blocks": [
+    "R25"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R26",
+   "value": "1k",
+   "rule": "passive",
+   "blocks": [
+    "R26"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R27",
+   "value": "1k",
+   "rule": "passive",
+   "blocks": [
+    "R27"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R28",
+   "value": "1k",
+   "rule": "passive",
+   "blocks": [
+    "R28"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R29",
+   "value": "1k",
+   "rule": "passive",
+   "blocks": [
+    "R29"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R30",
+   "value": "1k",
+   "rule": "passive",
+   "blocks": [
+    "R30"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R31",
+   "value": "1k",
+   "rule": "passive",
+   "blocks": [
+    "R31"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R32",
+   "value": "1k",
+   "rule": "passive",
+   "blocks": [
+    "R32"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R33",
+   "value": "1k",
+   "rule": "passive",
+   "blocks": [
+    "R33"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "R34",
+   "value": "1k",
+   "rule": "passive",
+   "blocks": [
+    "R34"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "U1",
+   "value": "AM26C31IDR",
+   "rule": "part library",
+   "blocks": [
+    "U1.1",
+    "U1.2",
+    "U1.3",
+    "U1.4"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "U2",
+   "value": "AM26C31IDR",
+   "rule": "part library",
+   "blocks": [
+    "U2.1",
+    "U2.2",
+    "U2.3",
+    "U2.4"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "U3",
+   "value": "AM26C32IDR",
+   "rule": "part library",
+   "blocks": [
+    "U3.1",
+    "U3.2",
+    "U3.3",
+    "U3.4"
+   ],
+   "flag": ""
+  },
+  {
+   "ref": "U4",
+   "value": "AM26C32IDR",
+   "rule": "part library",
+   "blocks": [
+    "U4.1",
+    "U4.2",
+    "U4.3",
+    "U4.4"
+   ],
+   "flag": ""
+  }
+ ],
+ "silent": [],
+ "pulls": [
+  "R1",
+  "R2",
+  "R3",
+  "R4",
+  "R5",
+  "R6",
+  "R7",
+  "R8",
+  "R9"
+ ],
+ "crosscheck": "schematic and board agree",
+ "crosscheck_clean": true,
+ "gerber": {
+  "pads": 291,
+  "worst_mm": 1.0048591735576161e-14,
+  "bad": [],
+  "pass": true
+ },
+ "skew": {
+  "pairs": [
+   {
+    "pair": "TX1",
+    "design_mm": 0.0,
+    "quirket_mm": 0.0,
+    "length_P_mm": 29.113
+   },
+   {
+    "pair": "RX1",
+    "design_mm": 0.43,
+    "quirket_mm": 0.4299,
+    "length_P_mm": 29.942
+   },
+   {
+    "pair": "TX2",
+    "design_mm": 0.0,
+    "quirket_mm": 0.0,
+    "length_P_mm": 48.57
+   },
+   {
+    "pair": "RX2",
+    "design_mm": 0.0,
+    "quirket_mm": 0.0,
+    "length_P_mm": 30.982
+   },
+   {
+    "pair": "TX3",
+    "design_mm": 0.0,
+    "quirket_mm": 0.0,
+    "length_P_mm": 38.979
+   },
+   {
+    "pair": "RX3",
+    "design_mm": 0.0,
+    "quirket_mm": 0.0,
+    "length_P_mm": 29.585
+   },
+   {
+    "pair": "TX4",
+    "design_mm": -0.0,
+    "quirket_mm": -0.0,
+    "length_P_mm": 33.543
+   },
+   {
+    "pair": "RX4",
+    "design_mm": -0.0,
+    "quirket_mm": -0.0,
+    "length_P_mm": 27.576
+   },
+   {
+    "pair": "TX5",
+    "design_mm": 0.0,
+    "quirket_mm": 0.0,
+    "length_P_mm": 29.454
+   },
+   {
+    "pair": "RX5",
+    "design_mm": 0.0,
+    "quirket_mm": 0.0,
+    "length_P_mm": 30.467
+   },
+   {
+    "pair": "TX6",
+    "design_mm": -0.0,
+    "quirket_mm": -0.0,
+    "length_P_mm": 33.867
+   },
+   {
+    "pair": "RX6",
+    "design_mm": -0.0,
+    "quirket_mm": -0.0,
+    "length_P_mm": 31.87
+   },
+   {
+    "pair": "TX7",
+    "design_mm": 0.0,
+    "quirket_mm": 0.0,
+    "length_P_mm": 37.653
+   },
+   {
+    "pair": "RX7",
+    "design_mm": 0.0,
+    "quirket_mm": 0.0,
+    "length_P_mm": 31.107
+   },
+   {
+    "pair": "TX8",
+    "design_mm": 0.0,
+    "quirket_mm": 0.0,
+    "length_P_mm": 41.771
+   },
+   {
+    "pair": "RX8",
+    "design_mm": -0.0,
+    "quirket_mm": -0.0,
+    "length_P_mm": 25.434
+   }
+  ],
+  "worst_mm": 0.00013411562907378327,
+  "pass": true
+ },
+ "channels": [
+  {
+   "channel": 1,
+   "uart": "Usart TXD1/RXD1",
+   "baud_error": 0.0212418300653594,
+   "tx": "0/32",
+   "rx": "0/32",
+   "framing_errors": 0
+  },
+  {
+   "channel": 2,
+   "uart": "Usart TXD2/RXD2",
+   "baud_error": 0.0212418300653594,
+   "tx": "0/32",
+   "rx": "0/32",
+   "framing_errors": 0
+  },
+  {
+   "channel": 3,
+   "uart": "Usart TXD3/RXD3",
+   "baud_error": 0.0212418300653594,
+   "tx": "0/32",
+   "rx": "0/32",
+   "framing_errors": 0
+  },
+  {
+   "channel": 4,
+   "uart": "SoftUart PC7/PK0",
+   "baud_error": 0.0,
+   "tx": "0/32",
+   "rx": "0/32",
+   "framing_errors": 0
+  },
+  {
+   "channel": 5,
+   "uart": "SoftUart PC5/PK1",
+   "baud_error": 0.0,
+   "tx": "0/32",
+   "rx": "0/32",
+   "framing_errors": 0
+  },
+  {
+   "channel": 6,
+   "uart": "SoftUart PC3/PK2",
+   "baud_error": 0.0,
+   "tx": "0/32",
+   "rx": "0/32",
+   "framing_errors": 0
+  },
+  {
+   "channel": 7,
+   "uart": "SoftUart PC1/PK3",
+   "baud_error": 0.0,
+   "tx": "0/32",
+   "rx": "0/32",
+   "framing_errors": 0
+  },
+  {
+   "channel": 8,
+   "uart": "SoftUart PD7/PK4",
+   "baud_error": 0.0,
+   "tx": "0/32",
+   "rx": "0/32",
+   "framing_errors": 0
+  }
+ ],
+ "i_idle_A": 0.2466919081266621,
+ "i_traffic_A": 0.2730251989437661,
+ "groups_A": {
+  "U2": 0.11564012583119708,
+  "U1": 0.11442942141355589,
+  "RX idle bias (1 k)": 0.01985880331305196,
+  "U3": 0.010000000004545456,
+  "U4": 0.010000000004545456,
+  "LED (R10, D1)": 0.0030968483722138168
+ },
+ "stats": {
+  "steps": 18981,
+  "rejected": 5387,
+  "newton": 48771,
+  "breakpoints": 802,
+  "digital_events": 3148,
+  "late_events": 0
+ },
+ "de_low": {
+  "far_bytes": {
+   "1": 0,
+   "2": 0,
+   "3": 0,
+   "4": 0,
+   "5": 0,
+   "6": 0,
+   "7": 0,
+   "8": 0
+  },
+  "far_vid_min_V": 0.28207964598586743,
+  "rx_ok": true,
+  "i_traffic_A": 0.043155652908763116,
+  "de_level": 0,
+  "pass": true
+ },
+ "pass_import": true,
+ "pass_channels": true,
+ "pass_supply": true,
+ "pass": true
+}

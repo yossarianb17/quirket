@@ -173,7 +173,11 @@ def test_real_revc_imports_and_matches_its_layout():
     circuit = pr.build()
     assert not [r.ref for r in pr.rows if not r.blocks and not r.flag]
     assert {r.ref for r in pr.rows if not r.blocks} == {"A1"} | {f"J{i}" for i in range(1, 9)}
-    assert sorted(pr.pulls) == [f"R{i}" for i in range(1, 9)]  # 10 k TXD pull-ups
+    # 10 k TXD pull-ups R1-R8 and the DE pull-up R9
+    assert sorted(pr.pulls, key=lambda r: int(r[1:])) == [f"R{i}" for i in range(1, 10)]
+    # enables strapped to a rail: driver G# (U1, U2) and receiver G / G# are not modelled yet
+    assert sorted(pr.ties) == sorted(f"U{u}.{c}.G_N" for u in (1, 2) for c in range(1, 5))
+    assert circuit.blocks["U1.1"]._nets["G"] == "DE"
     assert "MEGA" in circuit.blocks and "D1" in circuit.blocks
     pcb = read_pcb(pr.file("pcb"))
     assert crosscheck(pr.netlist, pcb).clean

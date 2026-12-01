@@ -73,10 +73,11 @@ def _led(i_s, n):
     return make
 
 
-# Lite-On LTST-C191KGKT (AlInGaP green 0603): VF 2.0 V typ at 20 mA; n = 2 assumed, i_s from
-# that point. Datasheet not in the repo; values from memory (confirmed: no).
+# Lite-On LTST-C191KGKT (AlInGaP green 0603), spec DS22-2000-228 rev L: VF 1.9-2.4 V at 20 mA
+# (3.3), about 2.0 V on the typical IF-VF curve (fig. 2); n = 2 assumed, i_s from that point.
+# Model note: vault/Shared/Models/LTST-C191KGKT.md.
 register(Part("LTST-C191KGKT", ["LTST-C191KGKT*"], _led(3.2e-19, 2.0),
-              "green 0603 LED, diode fitted to VF = 2.0 V at 20 mA (unverified)"))
+              "green 0603 LED, diode fitted to VF = 2.0 V at 20 mA (DS22-2000-228 fig. 2)"))
 register(Part("ATmega2560", ["ATMEGA2560*"],
               lambda ref, pins, **kw: bind_by_number(ATmega2560, ref, pins, **kw),
               "Microchip ATmega2560, TQFP-100 pin numbers", aliases=["microchip.ATmega2560"]))
@@ -263,3 +264,30 @@ def bridge_pull_resistors(circuit, rails=("+5V", "+3V3", "VCC", "GND")):
                 done.append(name)
                 break
     return done
+
+
+def tie_rail_inputs(circuit, rails=("+5V", "+3V3", "VCC", "GND")):
+    """Strap digital inputs that sit on a supply rail net to a constant level (``Tie``).
+
+    A schematic may wire a logic input, such as a driver enable, straight to +5V or GND, but the
+    engine keeps analog and digital nets apart. Each such input moves to a digital net
+    ``<rail>~tie`` driven by one ``Tie`` block per rail (level 0 for GND, else 1). Returns the
+    pins moved, as ``block.pin`` names. Call after every block (fixtures too) is added.
+    """
+    from quirket.blocks import Tie
+
+    moved, ties = [], {}
+    for blk in list(circuit.blocks.values()):
+        if isinstance(blk, Tie):
+            continue
+        for pname, pin in blk.pins().items():
+            net = blk._nets.get(pname)
+            if net not in rails or pin.domain != "digital":
+                continue
+            tnet = f"{net}~tie"
+            if net not in ties:
+                ties[net] = circuit.add(Tie(f"TIE_{net}", y=tnet, rail=net,
+                                            level=0 if net == "GND" else 1))
+            blk._nets[pname] = tnet
+            moved.append(f"{blk.name}.{pname}")
+    return moved

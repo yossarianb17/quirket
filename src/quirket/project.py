@@ -46,7 +46,7 @@ from quirket.blocks import Resistor, VSource
 from quirket.bridges import TwistedPair
 from quirket.digital import UartRx, UartTx, prbs_bytes
 from quirket.io.kicad import build_circuit, read_netlist, read_project
-from quirket.library import bridge_pull_resistors, default_rules
+from quirket.library import bridge_pull_resistors, default_rules, tie_rail_inputs
 from quirket.parts.ti import AM26C31, AM26C32
 
 # ---------------------------------------------------------------------------------------------
@@ -78,11 +78,14 @@ def rs422_far_end(board, channel: int, tx, rx, baud=115_200, cable_m=10.0,
 
 
 def arduino_mega(board, part: str, channels, project=None, params=None, name="MEGA",
-                 supply="+5V", baud=115_200, **_):
+                 supply="+5V", baud=115_200, gpio=None, **_):
     """An Arduino Mega 2560 under a shield: an ATmega2560 block wired to the nets of the
     shield's header component ``part`` by Arduino pin name. ``channels`` lists (TX pin, RX pin)
     per channel, e.g. ``[["D18", "D19"], ["D30", "A8"]]``; pairs on a hardware USART use it, any
-    other pair becomes a soft UART. The MCU's VCC goes on ``supply``."""
+    other pair becomes a soft UART. ``gpio`` maps other Arduino pins to what the sketch does
+    with them: ``"input"`` (the reset state: not driven), ``"high"`` / ``"low"``, or a list of
+    ``[time, level]`` steps, e.g. ``{D40 = [[0, "high"], [60e-6, "low"]]}``. The MCU's VCC goes
+    on ``supply``."""
     from quirket.parts.microchip import MEGA_PINS, ATmega2560
 
     pins = project.netlist.components[part].pins
@@ -99,8 +102,19 @@ def arduino_mega(board, part: str, channels, project=None, params=None, name="ME
         else:
             order.append(f"SOFT{len(soft)}")
             soft.append((tx, rx))
+    levels = {"high": 1, "low": 0, "input": "input", 1: 1, 0: 0}
+    port_gpio = {}
+    for ard, spec in (gpio or {}).items():
+        port = MEGA_PINS[ard]
+        kw[port] = net.get(ard)
+        if isinstance(spec, list):
+            port_gpio[port] = [(float(t), levels[lv]) for t, lv in spec]
+        else:
+            port_gpio[port] = levels[spec]
     p = dict((params or {}).get(name, {}))
     p.setdefault("baud", baud)
+    if port_gpio:
+        p.setdefault("gpio", port_gpio)
     board.add(ATmega2560(name, soft_pins=tuple(soft), channel_order=tuple(order), **kw, **p))
 
 
@@ -178,7 +192,9 @@ class Project:
                 if ref and row.ref == ref and not row.blocks:
                     row.rule = "fixture"
                     row.flag = f"header for the {fx['type']} fixture, which attaches here"
-        self.pulls = bridge_pull_resistors(circuit)
+        rails = ("GND", *(s["net"] for s in cfg.get("supply", [])))
+        self.ties = tie_rail_inputs(circuit, rails)
+        self.pulls = bridge_pull_resistors(circuit, rails)
         for row in self.rows:
             if row.ref in self.pulls:
                 row.rule = "pull (digital)"

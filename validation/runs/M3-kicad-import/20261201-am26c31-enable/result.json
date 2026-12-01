@@ -1,0 +1,26 @@
+{
+ "commit": "10a332b718",
+ "rows": [
+  {
+   "output": "high",
+   "v_on_V": 3.1506439185862414,
+   "t_enable_s": 1.1533488395533415e-08,
+   "t_disable_s": 1.1133293476968648e-08,
+   "off_error_V": 1.1337542016320867e-11,
+   "pass": true
+  },
+  {
+   "output": "low",
+   "v_on_V": -2.965708310460239,
+   "t_enable_s": 1.1533226053175723e-08,
+   "t_disable_s": 1.1133566905899818e-08,
+   "off_error_V": 1.1337542016320867e-11,
+   "pass": true
+  }
+ ],
+ "gn_low_vod_V": -2.965708310460239,
+ "floating_g_vod_V": 0.23809523808390054,
+ "pass_gn_low": true,
+ "pass_floating": true,
+ "pass": true
+}
