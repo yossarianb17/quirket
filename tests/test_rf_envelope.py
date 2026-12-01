@@ -1,0 +1,116 @@
+"""M6 stage B1: circuit envelope (quasi-static). Gated checks live in validation/m6b_checks.py."""
+
+import numpy as np
+import pytest
+
+from quirket import Block, Circuit, Digital
+from quirket.blocks import Capacitor, Inductor, Resistor, VSource
+from quirket.rf import Network
+from quirket.rf.blocks import RFAmp, RFLoad, RFSource, SPnT, throw_matrix
+
+
+class Toggle(Block):
+    a = Digital(out=True)
+
+    async def process(self):
+        self.a.set(0)
+        await self.delay(1e-6)
+        self.a.set(1)
+
+
+def spdt(t_switch=100e-9):
+    c = Circuit("spdt")
+    c.add(Toggle("CTL", a="SEL"))
+    c.add(RFSource("SRC", out="IN", f=2e9, p_dbm=0.0))
+    c.add(SPnT("SW", throws=2, controls=1, table={(0,): 1, (1,): 2}, rfc="IN", rf1="O1",
+               rf2="O2", c1="SEL", il_db=0.5, iso_db=30.0, rl_db=20.0, t_switch=t_switch))
+    c.add(RFLoad("L1", inp="O1"))
+    c.add(RFLoad("L2", inp="O2"))
+    return c
+
+
+def test_switch_follows_logic_with_switching_time():
+    r = spdt().run(2e-6, rf_points=201)
+    s1, s2 = throw_matrix(2, 1, 0.5, 30, 20), throw_matrix(2, 2, 0.5, 30, 20)
+    db = lambda x: 20 * np.log10(abs(x))
+    assert r.rf.gain_db("O1", "SRC").at(0.5e-6) == pytest.approx(db(s1[1, 0]), abs=1e-6)
+    assert r.rf.gain_db("O2", "SRC").at(0.5e-6) == pytest.approx(-30.0, abs=1e-6)
+    assert r.rf.gain_db("O2", "SRC").at(1.5e-6) == pytest.approx(db(s2[2, 0]), abs=1e-6)
+    mid = 0.5 * (s1 + s2)
+    assert r.rf.gain_db("O1", "SRC").at(1.05e-6) == pytest.approx(db(mid[1, 0]), abs=1e-6)
+    # available power 0 dBm, so dBm at a matched load equals the gain
+    assert r.rf.dbm("O1").at(0.5e-6) == pytest.approx(db(s1[1, 0]), abs=1e-6)
+
+
+def test_snapshot_ports_default_to_sources_and_loads():
+    r = spdt().run(2e-6, rf_points=51)
+    n = r.rf.snapshot(1.5e-6, [1e9, 2e9])
+    assert n.n_ports == 3
+    assert np.allclose(n.s[0], throw_matrix(2, 2, 0.5, 30, 20), atol=1e-9)
+    assert np.allclose(r.rf.snapshot(0.0, [2e9]).s[0], throw_matrix(2, 1, 0.5, 30, 20),
+                       atol=1e-9)
+
+
+def test_source_power_steps_and_lumped_match_is_rf_side():
+    c = Circuit("lc")
+    c.add(RFSource("SRC", out="IN", f=1e9, p_dbm=[(0, None), (1e-7, None), (1e-7 + 1e-9, -10)]))
+    c.add(Inductor("L1", "IN", "OUT", 1e-9))  # passives join the RF domain
+    c.add(Capacitor("C1", "OUT", "GND", 0.1e-12))
+    c.add(RFLoad("L", inp="OUT"))
+    c.add(VSource("V", "VCC", "GND", dc=3.3))  # the transient side runs on its own
+    c.add(Resistor("R", "VCC", "GND", 1e3))
+    r = c.run(2e-7, rf_points=21)
+    assert r.v("VCC").at(1e-7) == pytest.approx(3.3)
+    assert r.rf.available_dbm("SRC").at(5e-8) < -200
+    assert r.rf.available_dbm("SRC").at(1.5e-7) == pytest.approx(-10.0)
+    s21 = r.rf.snapshot(0.0, [1e9]).s[0, 1, 0]
+    assert r.rf.gain_db("OUT", "SRC").at(1.5e-7) == pytest.approx(20 * np.log10(abs(s21)))
+    w = r.rf.demodulate("OUT", np.array([1.5e-7]))
+    assert abs(w[0]) <= abs(r.rf.phasor("OUT")[-1]) + 1e-12
+
+
+def test_amp_gain_follows_supply():
+    f = np.array([1e9, 3e9])
+    s = np.zeros((2, 2, 2), complex)
+    s[:, 1, 0] = 10.0
+    c = Circuit("amp")
+    c.add(VSource("VS", "VDD", "GND", pwl=[(0, 0), (1e-6, 0), (2e-6, 5.0)]))
+    c.add(RFSource("SRC", out="A", f=2e9, p_dbm=-30))
+    c.add(RFAmp("U1", Network(f, s), inp="A", out="B", vdd="VDD", v_on=4.0, v_off=2.0,
+                s21_off_db=-40.0, idd=40e-3))
+    c.add(RFLoad("L", inp="B"))
+    r = c.run(3e-6, rf_points=301)
+    g = r.rf.gain_db("B", "SRC")
+    assert g.at(0.5e-6) == pytest.approx(-40.0, abs=1e-6)
+    assert g.at(2.5e-6) == pytest.approx(20.0, abs=1e-6)
+    k = 0.5  # VDD 3 V at 1.6 us: half way between v_off and v_on
+    assert g.at(1.6e-6) == pytest.approx(20 * np.log10(0.01 + k * (10 - 0.01)), abs=1e-3)
+    assert -r.i("VS").at(2.5e-6) == pytest.approx(5.0 / (4.0 / 40e-3), rel=1e-6)
+
+
+def test_rf_errors():
+    c = spdt()
+    c.add(RFSource("SRC2", out="O2", f=3e9))
+    with pytest.raises(ValueError, match="one carrier"):
+        c.run(1e-7)
+
+    class Logic(Block):
+        y = Digital(out=True)
+
+    c = spdt()
+    c.add(Logic("U9", y="O1"))
+    with pytest.raises(ValueError, match="RF net cannot carry logic"):
+        c.run(1e-7)
+
+
+def test_front_end_example_runs():
+    import importlib.util
+    from pathlib import Path
+
+    p = Path(__file__).resolve().parent.parent / "examples" / "rf_front_end_envelope.py"
+    spec = importlib.util.spec_from_file_location("fe_example", p)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    res = mod.main()
+    g = res.rf.gain_db("RX", "ANT")
+    assert g.at(0.5e-6) < -50 and g.at(5.5e-6) > 14

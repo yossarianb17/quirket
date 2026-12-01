@@ -44,16 +44,33 @@ touchstone.write(net, "chain.s2p")
 
 `Circuit.ac` gives small-signal node voltages; `quirket.rf.Network` does S/Z/Y/ABCD, cascade
 and renormalisation; `quirket.rf.lines` has ideal, RLGC and microstrip lines. S-parameter and
-lossy-line blocks are frequency-domain only for now (transient is stage B). Checks against
+lossy-line blocks are frequency-domain only (no time-domain S-parameters yet). Checks against
 scikit-rf, ngspice `.ac` and textbook results: `python validation/m6_checks.py`
 (`pip install -e ".[rf]"`).
+
+### RF on the shared timeline (M6 stage B1: circuit envelope)
+
+Nets with an `RF` pin (and the passives hanging off them) carry a complex envelope at the
+carrier. `Circuit.run` runs the transient without them, then re-solves the RF network at the
+carrier as switches and amplifiers follow their logic and supply pins:
+
+```python
+res = c.run(6e-6)                       # c holds RFSource, SPnT, filters, RFAmp, RFLoad
+res.rf.gain_db("RX", "ANT")             # transducer gain over time (Waveform)
+res.rf.dbm("RX")                        # power into 50 ohm at a net, dBm
+res.rf.snapshot(5e-6, freqs)            # S-parameters with the block states at t = 5 us
+```
+
+Quasi-static for now: the RF network settles instantly, so envelope changes faster than its
+group delay are not resolved. Example: `python examples/rf_front_end_envelope.py plot.png`;
+checks against demodulated ngspice transients: `python validation/m6b_checks.py`.
 
 ## Direction
 
 - Our own modified-nodal-analysis (MNA) core with implicit, variable-step integration and
   breakpoints at signal edges. Decision: `vault/Milestones/M0-setup/Decisions/Core - solver.md`.
-- Digital blocks are event-driven on the same clock; RF blocks enter as S-parameters fitted
-  to state-space models.
+- Digital blocks are event-driven on the same clock; RF nets carry a complex envelope at a
+  carrier on that same timeline (M6 stage B).
 - ngspice is the reference we check analog results against, in the test suite only.
 
 ## Layout

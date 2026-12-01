@@ -14,7 +14,6 @@ from __future__ import annotations
 import numpy as np
 
 from quirket.core import elements as E
-from quirket.core.elements import Acc
 from quirket.core.engine import Options
 from quirket.rf.network import Network, _as_z0
 
@@ -78,24 +77,13 @@ def ac(circuit, freqs, inject, gmin=1e-12) -> ACResult:
 
 
 def sparams(circuit, freqs, ports, z0=50.0, gmin=1e-12) -> Network:
+    from quirket.rf.envelope import _sparams
+
     freqs = np.atleast_1d(np.asarray(freqs, dtype=float))
     engine, index, x_op = _engine(circuit, gmin)
     pairs = [_pair(p) for p in ports]
-    n = len(pairs)
-    zr = _as_z0(z0, n)
-    ixs = [(_ix(index, p), _ix(index, q)) for p, q in pairs]
-    term = Acc()
-    rhs = np.zeros((engine.n, n), dtype=complex)
-    for j, ((ip, iq), z) in enumerate(zip(ixs, zr)):
-        term.conductance(ip, iq, 1.0 / z)
-        if ip >= 0:
-            rhs[ip, j] += 1.0 / z  # Norton form of a 1 V source behind z0
-        if iq >= 0:
-            rhs[iq, j] -= 1.0 / z
-    x, _ = engine.ac(freqs, rhs, extra=term, x_op=x_op)
-    v = np.zeros((freqs.size, n, n), dtype=complex)
-    for k, (ip, iq) in enumerate(ixs):
-        v[:, k, :] = (x[:, ip, :] if ip >= 0 else 0.0) - (x[:, iq, :] if iq >= 0 else 0.0)
-    s = 2.0 * v * np.sqrt(zr[None, None, :] / zr[None, :, None]) - np.eye(n)[None]
-    names = ",".join(p for p, _ in pairs)
-    return Network(freqs, s, zr, name=f"{circuit.name}[{names}]")
+    for p, q in pairs:
+        _ix(index, p), _ix(index, q)
+    net = _sparams(engine, index, freqs, pairs, _as_z0(z0, len(pairs)), x_op)
+    net.name = f"{circuit.name}[{','.join(p for p, _ in pairs)}]"
+    return net

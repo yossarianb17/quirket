@@ -105,12 +105,13 @@ def test_lossy_line_block_matches_model_and_dc_resistance():
     assert r.op("B") == pytest.approx(9.4 / 10.0, rel=1e-9)
 
 
-def test_ac_only_blocks_refuse_transient():
+def test_element_spanning_rf_and_analog_nets_is_refused():
     c = Circuit("x")
-    c.add(VSource("V", "A", "GND", dc=1.0))
+    c.add(VSource("V", "VCC", "GND", dc=1.0))
+    c.add(Resistor("RF", "VCC", "A", 50.0))  # DC feed straight onto an RF net: no bias tee yet
     c.add(MicrostripLine("M1", p1="A", n1="GND", p2="B", n2="GND"))
     c.add(Resistor("R", "B", "GND", 50.0))
-    with pytest.raises(ValueError, match="frequency-domain only"):
+    with pytest.raises(ValueError, match="sits on RF"):
         c.run(1e-9)
 
 

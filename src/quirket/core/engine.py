@@ -326,7 +326,7 @@ class Engine:
                     scale[nv:] = mag[nv:].max()
                 tol = opt.reltol * scale + self.lte_abs
                 q = lte / tol
-                ratio = float(np.max(q))
+                ratio = float(np.max(q)) if q.size else 0.0
                 if ratio > 1.0 and h > opt.first_step * 1e-3:
                     self.stats["rejected"] += 1
                     k = int(self.lte_idx[int(np.argmax(q))])
