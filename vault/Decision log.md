@@ -30,3 +30,4 @@ One row per decision, appended, never rewritten. Detail lives in the milestone's
 | 2026-12-01 | M0-setup | core | LTE tolerance scales with the largest node voltage / inductor current, not each unknown's own size | [[Core - solver]] | Claude, confirmed: no |
 | 2026-12-01 | M1-RS422-channel | validation | Gate runs Quirket at reltol 1e-5 (was 1e-4) after a self-convergence check on lossy 100 m | [[Validation - gate method]] | Claude, confirmed: no |
 | 2026-12-01 | M1-RS422-channel | validation | Lossy 100 m ngspice comparisons run 4 bytes instead of 16 (ngspice T-line history made 16 bytes take over 2 h) | [[Validation - gate method]] | Claude, confirmed: no |
+| 2026-12-01 | all | roadmap | After M2: KiCad import (M3) first, then linked waveform + board viewer (M4), then layout-aware sim (M5), then RF bridge | [[Roadmap - priorities after M2]] | Sam (import first); order after that Claude, confirmed: no |
