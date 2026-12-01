@@ -37,6 +37,17 @@ class Digital(Pin):
     domain = "digital"
 
 
+class RF(Pin):
+    """RF port: an analog pin whose net carries a complex envelope at a carrier in transient.
+
+    Nets with an RF pin form the RF domain. Analog pins may share them (lumped matching parts);
+    an element must sit wholly inside or wholly outside the RF domain. In AC and S-parameter
+    analysis RF nets are ordinary nets.
+    """
+
+    domain = "rf"
+
+
 class Param:
     """A datasheet number with unit and description. Override per instance by keyword."""
 

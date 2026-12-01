@@ -1,11 +1,20 @@
-"""RF: networks, Touchstone files, AC / S-parameter analysis and line models (M6 stage A).
-
-Transient use of S-parameter blocks (fitted state-space multiports) is M6 stage B.
+"""RF: networks, Touchstone files, AC / S-parameter analysis, line models (M6 stage A) and the
+circuit envelope with stateful RF blocks (stage B1, :mod:`quirket.rf.envelope`).
 """
 
 from quirket.rf import lines, touchstone
 from quirket.rf.analysis import ACResult
-from quirket.rf.blocks import LossyLine, MicrostripLine, SParams
+from quirket.rf.blocks import (
+    LossyLine,
+    MicrostripLine,
+    RFAmp,
+    RFLoad,
+    RFSource,
+    SParams,
+    SPnT,
+    throw_matrix,
+)
+from quirket.rf.envelope import Envelope
 from quirket.rf.lines import RLGC, Microstrip
 from quirket.rf.network import (
     Network,
@@ -18,5 +27,27 @@ from quirket.rf.network import (
     z2s,
 )
 
-__all__ = ["RLGC", "ACResult", "LossyLine", "Microstrip", "MicrostripLine", "Network", "SParams",
-           "abcd2s", "lines", "renormalize_s", "s2abcd", "s2y", "s2z", "touchstone", "y2s", "z2s"]
+__all__ = [
+    "RLGC",
+    "ACResult",
+    "Envelope",
+    "LossyLine",
+    "Microstrip",
+    "MicrostripLine",
+    "Network",
+    "RFAmp",
+    "RFLoad",
+    "RFSource",
+    "SParams",
+    "SPnT",
+    "abcd2s",
+    "lines",
+    "renormalize_s",
+    "s2abcd",
+    "s2y",
+    "s2z",
+    "throw_matrix",
+    "touchstone",
+    "y2s",
+    "z2s",
+]

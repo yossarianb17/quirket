@@ -590,3 +590,41 @@ class SParamElement(Element):
 
     def spice(self, nm):
         raise NotImplementedError(f"{self.name}: S-parameter block has no SPICE form yet")
+
+
+class RFPort(Element):
+    """RF source or load: ``z0`` from ``nodes[0]`` to ``nodes[1]`` (RF side only).
+
+    A source also has a carrier ``f`` (Hz) and ``amp(t)``, the open-circuit peak phasor of its
+    Thevenin voltage (complex volts), driven in the envelope as the Norton current amp / z0.
+    ``active`` False removes the termination (an S-parameter snapshot puts its own there).
+    """
+
+    ac_only = True
+
+    def __init__(self, name, nodes, z0, f=None, amp=None):
+        super().__init__(name, nodes)
+        self.z0, self.f, self.amp = float(z0), f, amp
+        self.active = True
+
+    def stamp_ac(self, w, Y):
+        if self.active:
+            Y.conductance(self.ix[0], self.ix[1], 1.0 / self.z0)
+
+    def spice(self, nm):
+        raise NotImplementedError(f"{self.name}: RF port has no SPICE form")
+
+
+class StateSParam(SParamElement):
+    """S-parameter N-port whose matrix the owning block sets from its state (RF side only).
+
+    ``s_func(f)`` returns S at frequency ``f`` (Hz); ``self.net`` gives the reference
+    impedances and the matrix used at the DC operating point.
+    """
+
+    def __init__(self, name, nodes, network, s_func):
+        super().__init__(name, nodes, network)
+        self.s_func = s_func
+
+    def stamp_ac(self, w, Y):
+        self._stamp_s(np.asarray(self.s_func(w / (2 * np.pi)), dtype=complex), Y)

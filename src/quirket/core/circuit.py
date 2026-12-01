@@ -136,14 +136,21 @@ class Circuit:
     def _elaborate(self):
         self._elements: list[E.Element] = []
         self._watches: list = []
-        analog_nets, digital_nets = {}, {}
+        analog_nets, digital_nets, rf_nets = {}, {}, {}
+        by_domain = {"analog": analog_nets, "digital": digital_nets, "rf": rf_nets}
         for blk in self.blocks.values():
             for pname, pin in blk.pins().items():
                 net = blk._nets.get(pname)
                 if net is None:
                     continue
-                (analog_nets if pin.domain == "analog" else digital_nets).setdefault(net, []).append(
-                    f"{blk.name}.{pname}")
+                by_domain[pin.domain].setdefault(net, []).append(f"{blk.name}.{pname}")
+        for g in E.GROUND:
+            rf_nets.pop(g, None)
+        rf_digital = set(rf_nets) & set(digital_nets)
+        if rf_digital:
+            net = min(rf_digital)
+            raise ValueError(f"net {net!r} joins RF pins {rf_nets[net]} and digital pins "
+                             f"{digital_nets[net]}; an RF net cannot carry logic levels.")
         clash = set(analog_nets) & set(digital_nets)
         if clash:
             net = min(clash)
@@ -155,22 +162,80 @@ class Circuit:
             blk.build(Builder(self, blk))
         self.analog_nets = analog_nets
         self.digital_nets = digital_nets
+        self.rf_nets = rf_nets
 
-    def nodes(self) -> list[str]:
-        seen = {}
+    def _partition(self):
+        """Split elements into the transient side and the RF (envelope) side.
+
+        Decision: vault/Milestones/M6-rf/Decisions/RF - envelope.md. An element whose nets are all
+        RF (or ground) belongs to the RF side; one with no RF net to the transient side; one
+        that spans both is an error.
+        """
+        rf = set(self.rf_nets)
+        # Lumped and distributed passives carry the RF domain onto their other nets (matching
+        # networks, filters); sources, drivers and junctions stop it.
+        passive = (E.Resistor, E.Capacitor, E.Inductor, E.TLine)
+        grew = True
+        while grew:
+            grew = False
+            for e in self._elements:
+                if isinstance(e, passive):
+                    nets = {n for n in e.nodes if n not in E.GROUND}
+                    if nets & rf and not nets <= rf:
+                        rf |= nets
+                        grew = True
+        self.rf_nets_all = rf
+        tran, rf_el = [], []
         for e in self._elements:
+            nets = {n for n in e.nodes if n not in E.GROUND}
+            inside = nets & rf
+            if not inside:
+                tran.append(e)
+            elif inside == nets:
+                rf_el.append(e)
+            else:
+                raise ValueError(
+                    f"{e.name} (block {getattr(e, 'block', '?')}) joins RF nets "
+                    f"{sorted(inside)} and non-RF nets {sorted(nets - inside)}. RF nets (an RF pin's net and "
+                    f"every net joined to it through R, L, C or lines) carry an envelope in "
+                    f"transient; DC feeds onto them (bias tees) are not modelled yet.")
+        allowed = (*passive, E.RFPort, E.SParamElement)
+        bad = [e for e in rf_el if not isinstance(e, allowed)]
+        if bad:
+            e = bad[0]
+            raise ValueError(
+                f"{e.name} (block {getattr(e, 'block', '?')}, {type(e).__name__}) sits on RF "
+                f"nets {sorted(n for n in e.nodes if n not in E.GROUND)}. Only passives and "
+                f"RF blocks may: DC feeds onto RF nets (bias tees), sources and junctions on "
+                f"them are not modelled yet.")
+        for p, n, *_rest, name in self._watches:
+            if p in rf or n in rf:
+                raise ValueError(f"{name}: a watch on RF net {p if p in rf else n!r}")
+        return tran, rf_el
+
+    def nodes(self, elements=None) -> list[str]:
+        seen = {}
+        for e in self._elements if elements is None else elements:
             for n in e.nodes:
                 if n not in E.GROUND:
                     seen.setdefault(n, None)
         return list(seen)
 
-    def _setup(self, opts):
-        """Elaborate, build the engine and wire the digital side (shared by run and AC)."""
+    def _setup(self, opts, partition=False):
+        """Elaborate, build the engine and wire the digital side (shared by run and AC).
+
+        With ``partition`` the engine gets only the transient side; the RF side is kept in
+        ``self._rf_elements`` for the envelope solve.
+        """
         self._elaborate()
+        elements = self._elements
+        self._rf_elements = []
+        if partition and self.rf_nets:
+            elements, self._rf_elements = self._partition()
         kernel = Kernel()
         for blk in self.blocks.values():
             blk._kernel = kernel
-        node_names = self.nodes()
+        node_names = self.nodes(elements)
         index = {n: i for i, n in enumerate(node_names)}
 
         def ix(n):
@@ -178,7 +243,7 @@ class Circuit:
 
         watches = [Watch(ix(p), ix(n), hi, lo, fn, init, name)
                    for p, n, hi, lo, fn, init, name in self._watches]
-        engine = Engine(self._elements, node_names, kernel, watches, opts)
+        engine = Engine(elements, node_names, kernel, watches, opts)
         for blk in self.blocks.values():
             for pname, fn in blk.handlers():
                 net = blk._nets.get(pname)
@@ -211,21 +276,32 @@ class Circuit:
 
     # run -----------------------------------------------------------------------------------------
     def run(self, stop: float, record=None, method="trap", reltol=1e-3, abstol_v=1e-6,
-            abstol_i=1e-9, max_step=None, first_step=1e-12, lte_factor=1.0) -> Result:
+            abstol_i=1e-9, max_step=None, first_step=1e-12, lte_factor=1.0,
+            rf_points: int = 401) -> Result:
+        """Transient run. With RF pins present, the RF nets are solved as a complex envelope
+        after the transient (``res.rf``, at ``rf_points`` uniform times plus every RF state
+        change); see :mod:`quirket.rf.envelope`."""
         opts = Options(method, reltol, abstol_v, abstol_i, max_step, first_step,
                        lte_factor=lte_factor)
-        engine, kernel, watches, node_names, index = self._setup(opts)
-        ac_only = [e.name for e in self._elements if e.ac_only]
+        engine, kernel, watches, node_names, index = self._setup(opts, partition=True)
+        ac_only = [e.name for e in engine.el if e.ac_only]
         if ac_only:
             raise ValueError(
                 f"{', '.join(ac_only[:5])}: frequency-domain only (S-parameter or lossy-line "
-                f"blocks); use Circuit.ac or Circuit.sparams. Transient for these is M6 stage B.")
+                f"elements on non-RF nets); wire them with RF pins to use them in the envelope, "
+                f"or use Circuit.ac / Circuit.sparams.")
         if record == "all":
             rec_nets = list(node_names)
         elif record is None:
             rec_nets = [n for n in node_names if "." not in n]
         else:
             rec_nets = list(record)
+        for blk in self.blocks.values():  # RF blocks read their analog controls from the record
+            if hasattr(blk, "rf_update"):
+                for pname, pin in blk.pins().items():
+                    net = blk._nets.get(pname)
+                    if pin.domain == "analog" and net in index and net not in rec_nets:
+                        rec_nets.append(net)
         cols = [index[n] for n in rec_nets]
         names = list(rec_nets)
         for e in self._elements:
@@ -237,6 +313,11 @@ class Circuit:
         self.engine = engine
         res = Result(self, times, rec, names, kernel, engine, stop)
         res.watches = watches
+        res.rf = None
+        if self._rf_elements:
+            from quirket.rf.envelope import solve_envelope
+
+            res.rf = solve_envelope(self, res, self._rf_elements, n_points=rf_points)
         return res
 
     # SPICE export ----------------------------------------------------------------------------------
