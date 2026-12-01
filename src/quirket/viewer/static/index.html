@@ -41,6 +41,7 @@
     <div id="tabs">
       <button class="tab on" id="tab-waves">Waveforms</button>
       <button class="tab" id="tab-an">Analysis</button>
+      <button class="tab" id="tab-lay" title="Routed copper per net from the PCB file (M5)">Layout</button>
     </div>
     <div id="wavepane">
       <div id="readout"></div>
@@ -72,6 +73,11 @@
       </div>
       <div id="anwrap"><canvas id="ancanvas"></canvas></div>
       <div id="anstats"></div>
+    </div>
+    <div id="laypane" hidden>
+      <div id="laynote">Routed copper from the PCB file, in mm. Nets in the waveforms come first;
+        click a net name to add it.</div>
+      <div id="laywrap"></div>
     </div>
   </section>
   <div class="split" id="split-board" title="Drag to resize"></div>

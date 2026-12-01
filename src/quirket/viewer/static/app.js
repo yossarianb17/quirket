@@ -232,6 +232,7 @@ function renderNetList() {
   }
   const total = S.info.nets.length + S.info.currents.length;
   $("netcount").textContent = `${total} signals` + (q ? `, ${items.length} match` : "");
+  if (S.layoutShown && S.layoutShown()) drawLayout();
 }
 
 async function addRow(net) {
@@ -1050,6 +1051,8 @@ function setupBoardEvents() {
     if (!hit) { tip.hidden = true; return; }
     const sn = simNet(hit.net);
     let txt = `${esc(hit.label)}${hit.part ? " (" + esc(hit.part) + ")" : ""}<br>net <b>${esc(hit.net || "(none)")}</b>`;
+    const lay = hit.net ? layoutOf(hit.net) : null;
+    if (lay && lay.routed > 0) txt += `<br>routed ${mm(lay.routed)} mm, ${lay.vias} via${lay.vias === 1 ? "" : "s"}`;
     if (sn === undefined && hit.net) txt += "<br><i>not in this simulation</i>";
     else if (S.values && sn !== undefined) txt += `<br>${esc(fmtV(S.values.v[sn], "V"))} at A`;
     tip.innerHTML = txt; tip.hidden = false;
@@ -1424,15 +1427,63 @@ function fft(re, im) {  // in place, radix 2
   }
 }
 
+// ---------------------------------------------------------------------------------- layout
+function layoutOf(boardNet) { return S.board && S.board.layout && S.board.layout.nets ? S.board.layout.nets[boardNet] : null; }
+function boardNetsOf(simNetName) { return Object.keys(S.board.board_to_sim || {}).filter((b) => S.board.board_to_sim[b] === simNetName); }
+function mm(v) { return v === null || v === undefined ? "–" : v.toFixed(2); }
+
+function drawLayout() {
+  const box = $("laywrap");
+  const L = S.board && S.board.layout;
+  if (!L || !L.nets) { box.innerHTML = "<p>No PCB file loaded.</p>"; return; }
+  const copper = S.board.copper || [];
+  const selSim = S.rows.map((r) => r.net);
+  const selBoard = new Set(selSim.flatMap((n) => boardNetsOf(n)));
+  const routed = Object.keys(L.nets).filter((n) => L.nets[n].routed > 0);
+  const order = [...routed.filter((n) => selBoard.has(n)), ...routed.filter((n) => !selBoard.has(n)).sort((a, b) => L.nets[b].routed - L.nets[a].routed)];
+  const link = (b) => { const sn = simNet(b); return sn === undefined ? esc(b) : `<span class="netlink" data-net="${esc(sn)}">${esc(b)}</span>`; };
+  let h = "";
+  if (L.pairs && L.pairs.length) {
+    h += "<h3>Differential pairs</h3><table><tr><th>Pair</th><th>P routed</th><th>N routed</th><th>Routed skew</th><th>Pin-to-pin skew</th></tr>";
+    for (const p of L.pairs) {
+      const sel = selBoard.has(p.p) || selBoard.has(p.n) ? " class=sel" : "";
+      const warn = p.path_skew !== null && Math.abs(p.path_skew - p.routed_skew) > 0.1 ? " class=warn" : "";
+      h += `<tr${sel}><td>${esc(p.name)}</td><td>${mm(L.nets[p.p].routed)}</td><td>${mm(L.nets[p.n].routed)}</td><td>${p.routed_skew >= 0 ? "+" : ""}${mm(p.routed_skew)}</td><td${warn}>${p.path_skew === null ? "–" : (p.path_skew >= 0 ? "+" : "") + mm(p.path_skew)}</td></tr>`;
+    }
+    h += "</table><div class=muted>Pin-to-pin skew compares the longest pin-to-pin path of each leg; it leaves out branches and copper inside pads and vias.</div>";
+  }
+  const picked = order.filter((n) => selBoard.has(n));
+  for (const n of picked) {
+    const e = L.nets[n];
+    if (!e.pins.length) continue;
+    h += `<h3>${link(n)}: pin to pin</h3><table><tr><th>From</th><th>To</th><th>Length</th></tr>`;
+    for (const [a, b, d] of e.pins) h += `<tr><td>${esc(a)}</td><td>${esc(b)}</td><td>${mm(d)}</td></tr>`;
+    h += "</table>";
+  }
+  h += `<h3>Nets by routed length</h3><table><tr><th>Net</th><th>Routed</th>${copper.map((c) => `<th>${esc(c)}</th>`).join("")}<th>Vias</th><th>Pads</th><th>Longest pin to pin</th></tr>`;
+  for (const n of order) {
+    const e = L.nets[n];
+    const sel = selBoard.has(n) ? " class=sel" : "";
+    h += `<tr${sel}><td>${link(n)}</td><td>${mm(e.routed)}</td>${copper.map((c) => `<td>${e.by_layer[c] ? mm(e.by_layer[c]) : ""}</td>`).join("")}<td>${e.vias}</td><td>${e.pads}</td><td>${e.pins.length ? mm(e.pins[0][2]) : ""}</td></tr>`;
+  }
+  h += "</table>";
+  box.innerHTML = h;
+  for (const el of box.querySelectorAll(".netlink")) el.onclick = () => addRow(el.dataset.net).then(drawLayout);
+}
+
 function setupAnalysis() {
-  const show = (an) => {
-    AN.on = an;
-    $("tab-waves").classList.toggle("on", !an); $("tab-an").classList.toggle("on", an);
-    $("wavepane").hidden = an; $("anpane").hidden = !an;
-    if (an) drawAnalysis(); else drawWaves();
+  let tab = "waves";
+  const show = (which) => {
+    tab = which; AN.on = which === "an";
+    for (const [t, pane] of [["waves", "wavepane"], ["an", "anpane"], ["lay", "laypane"]]) {
+      $("tab-" + t).classList.toggle("on", t === which); $(pane).hidden = t !== which;
+    }
+    if (which === "an") drawAnalysis(); else if (which === "lay") drawLayout(); else drawWaves();
   };
-  $("tab-waves").onclick = () => show(false);
-  $("tab-an").onclick = () => show(true);
+  S.layoutShown = () => tab === "lay";
+  $("tab-waves").onclick = () => show("waves");
+  $("tab-an").onclick = () => show("an");
+  $("tab-lay").onclick = () => show("lay");
   for (const id of ["an-type", "an-sig", "an-minus", "an-span", "an-logf"]) $(id).onchange = () => drawAnalysis();
   $("an-sig").addEventListener("change", () => { $("an-ui").value = ""; });
   $("an-minus").addEventListener("change", () => { $("an-ui").value = ""; });

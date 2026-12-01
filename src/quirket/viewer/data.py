@@ -138,7 +138,13 @@ class ViewerData:
         bbox = [min(xs), min(ys), max(xs), max(ys)] if xs else [0, 0, 100, 100]
         return {"copper": p.copper, "footprints": fps, "tracks": tracks, "vias": vias,
                 "zones": zones, "outline": outline, "bbox": bbox,
-                "board_to_sim": self.board_to_sim}
+                "board_to_sim": self.board_to_sim, "layout": self.layout()}
+
+    def layout(self) -> dict:
+        """Per-net routed copper from the M5 net graph (lengths in mm), and pair skews."""
+        if self.pcb is None:
+            return {}
+        return layout_summary(self.pcb)
 
     def highlight(self, net: str) -> dict:
         """The board items of one simulation net (what the page highlights), for testing."""
@@ -154,6 +160,45 @@ class ViewerData:
             out["zones"] += len(it["zones"])
         out["pads"].sort()
         return out
+
+
+MAX_PIN_PADS = 8  # list pin-to-pin lengths only for nets with at most this many pads
+
+
+def layout_summary(pcb) -> dict:
+    """Routed length, length per layer, vias and pin-to-pin paths per net; P/N pair skews."""
+    from quirket.layout import build_graphs
+
+    nets: dict[str, dict] = {}
+    for name, g in build_graphs(pcb).items():
+        by_layer: dict[str, float] = {}
+        for seg in g.segments:
+            by_layer[seg.layer] = by_layer.get(seg.layer, 0.0) + seg.length
+        pads = g.pads()
+        pins = []
+        if 2 <= len(pads) <= MAX_PIN_PADS and not any(n.kind == "zone" for n in g.nodes.values()):
+            for i, a in enumerate(pads):
+                for b in pads[i + 1:]:
+                    d = g.path_length(a.id, b.id)
+                    pins.append([a.id, b.id, _r(d, 3) if math.isfinite(d) else None])
+            pins.sort(key=lambda x: -(x[2] or 0))
+        nets[name] = {"routed": _r(g.routed_length, 3),
+                      "by_layer": {k: _r(v, 3) for k, v in by_layer.items()},
+                      "vias": sum(n.kind == "via" for n in g.nodes.values()),
+                      "pads": len(pads), "groups": len(g.components()), "pins": pins}
+    pairs = []
+    for name in sorted(nets):
+        for pos, neg in (("_P", "_N"), ("+", "-")):
+            if name.endswith(pos) and name[: -len(pos)] + neg in nets:
+                n = name[: -len(pos)] + neg
+                a, b = nets[name], nets[n]
+                la = a["pins"][0][2] if a["pins"] else None
+                lb = b["pins"][0][2] if b["pins"] else None
+                pairs.append({"name": name[: -len(pos)].lstrip("/"), "p": name, "n": n,
+                              "routed_skew": _r(a["routed"] - b["routed"], 3),
+                              "path_skew": _r(la - lb, 3) if la is not None and lb is not None
+                              else None})
+    return {"nets": nets, "pairs": pairs}
 
 
 def nice_step(span: float, target: int = 8) -> float:

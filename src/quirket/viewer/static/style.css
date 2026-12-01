@@ -78,8 +78,19 @@ body.dragging, body.dragging * { user-select: none; }
   border-bottom: 1px solid var(--line); }
 .tab { border-radius: 4px 4px 0 0; border-bottom: 0; background: transparent; color: var(--muted); }
 .tab.on { background: var(--bg); color: var(--text); border-color: var(--line); }
-#wavepane, #anpane { flex: 1; display: flex; flex-direction: column; min-height: 0; }
-#wavepane[hidden], #anpane[hidden] { display: none; }
+#wavepane, #anpane, #laypane { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+#wavepane[hidden], #anpane[hidden], #laypane[hidden] { display: none; }
+#laynote { padding: 6px 10px; color: var(--muted); border-bottom: 1px solid var(--line); }
+#laywrap { flex: 1; overflow: auto; padding: 4px 10px 12px; }
+#laywrap h3 { font-size: 13px; font-weight: 600; margin: 12px 0 4px; }
+#laywrap table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+#laywrap th, #laywrap td { padding: 2px 12px 2px 0; text-align: right; white-space: nowrap; }
+#laywrap th { color: var(--muted); font-weight: 500; border-bottom: 1px solid var(--line); }
+#laywrap td:first-child, #laywrap th:first-child { text-align: left; }
+#laywrap tr.sel td { color: var(--accent); }
+#laywrap .netlink { cursor: pointer; text-decoration: underline dotted; }
+#laywrap .muted { color: var(--muted); margin-top: 4px; max-width: 70ch; }
+#laywrap .warn { color: var(--cursorA); }
 #anbar { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 6px 10px;
   border-bottom: 1px solid var(--line); color: var(--muted); }
 #anbar select, #anbar input:not([type]) , #anbar input[size] { background: var(--bg); color: var(--text);
