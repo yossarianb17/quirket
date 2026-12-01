@@ -1,0 +1,178 @@
+"""Microchip (Atmel) ATmega2560 model: supply pins, four hardware USARTs, GPIO soft UARTs.
+
+Datasheet: Atmel ATmega640/1280/1281/2560/2561, see vault/Shared/Models/ATmega2560.md for the
+revision and every number used here. The model is behavioral at its pins: the CPU is not
+emulated. "Firmware" is a Python coroutine given as the ``firmware`` parameter; it talks to
+``mcu.usart[n]`` (hardware) and ``mcu.soft[n]`` (bit-banged on port K) objects.
+
+USART timing follows the datasheet: baud from UBRR and U2X, receiver start-bit detection and
+data sampling on the oversampling clock (16 or 8 samples per bit) with a majority vote of the
+three centre samples.
+"""
+
+from __future__ import annotations
+
+import math
+
+from quirket.core.block import Analog, Block, Digital, Param
+
+# TQFP-100 pin numbers (see the model note for the source table)
+PINS_TQFP100 = {
+    "VCC": ("10", "31", "61", "80"),
+    "GND": ("11", "32", "62", "81", "99"),
+    "AVCC": ("100",),
+    "RXD0": "2", "TXD0": "3",
+    "RXD2": "12", "TXD2": "13",
+    "RESET": "30", "XTAL2": "33", "XTAL1": "34",
+    "RXD1": "45", "TXD1": "46",
+    "RXD3": "63", "TXD3": "64",
+    "PK7": "82", "PK6": "83", "PK5": "84", "PK4": "85",
+    "PK3": "86", "PK2": "87", "PK1": "88", "PK0": "89",
+}
+
+
+def ubrr_for(baud: float, f_cpu: float, u2x: bool) -> int:
+    div = 8 if u2x else 16
+    return max(0, round(f_cpu / (div * baud) - 1))
+
+
+class Usart:
+    """One USART, 8N1. ``write(data)`` queues bytes; ``received`` collects decoded bytes."""
+
+    def __init__(self, mcu: ATmega2560, n: int, txd: str, rxd: str):
+        self.mcu, self.n, self.txd_name, self.rxd_name = mcu, n, txd, rxd
+        self.received = bytearray()
+        self.rx_times: list[float] = []
+        self.framing_errors = 0
+        self.sent = bytearray()
+        self.bits: list[tuple[float, int]] = []
+        self._queue: list[int] = []
+        self._wake = None
+        self.configure(115_200, u2x=False)
+
+    def configure(self, baud: float, u2x: bool = False, ubrr: int | None = None):
+        self.u2x = u2x
+        self.ubrr = ubrr_for(baud, self.mcu.f_cpu, u2x) if ubrr is None else ubrr
+        self.samples = 8 if u2x else 16
+        self.t_sample = (self.ubrr + 1) / self.mcu.f_cpu  # oversampling clock period
+        self.t_bit = self.samples * self.t_sample
+        self.baud_actual = 1.0 / self.t_bit
+        self.baud_error = self.baud_actual / baud - 1.0
+
+    def write(self, data: bytes):
+        self._queue.extend(data)
+
+    # transmitter ------------------------------------------------------------------------------
+    async def _tx(self):
+        pin = self.mcu.pin(self.txd_name)
+        pin.set(1)
+        while True:
+            while not self._queue:
+                await self.mcu.delay(self.t_bit)
+            byte = self._queue.pop(0)
+            # frames start on a bit-clock edge, as the hardware's baud generator does
+            t = self.mcu.now
+            k = math.ceil(t / self.t_bit - 1e-9)
+            if k * self.t_bit > t:
+                await self.mcu.delay(k * self.t_bit - t)
+            for bit in [0] + [(byte >> i) & 1 for i in range(8)] + [1]:
+                self.bits.append((self.mcu.now, bit))
+                pin.set(bit)
+                await self.mcu.delay(self.t_bit)
+            self.sent.append(byte)
+
+    # receiver ---------------------------------------------------------------------------------
+    async def _rx(self):
+        pin = self.mcu.pin(self.rxd_name)
+        ts, ns = self.t_sample, self.samples
+        centre = (7, 8, 9) if ns == 16 else (3, 4, 5)  # samples 8,9,10 (or 4,5,6), 1-based
+        while True:
+            await self.mcu.edge(pin, 0)
+            # the falling edge is seen at the next oversampling clock tick
+            t_det = math.ceil(self.mcu.now / ts - 1e-9) * ts
+            t0 = t_det  # sample 1 of the start bit
+
+            async def vote(bit_index, t0=t0):
+                vals = []
+                for s in centre:
+                    t_s = t0 + (bit_index * ns + s) * ts
+                    await self.mcu.delay(max(0.0, t_s - self.mcu.now))
+                    vals.append(1 if pin.value == 1 else 0)
+                return 1 if sum(vals) >= 2 else 0
+
+            if await vote(0) != 0:
+                continue  # noise, not a start bit
+            byte = 0
+            for i in range(8):
+                byte |= await vote(i + 1) << i
+            stop = await vote(9)
+            if stop != 1:
+                self.framing_errors += 1
+            self.received.append(byte)
+            self.rx_times.append(self.mcu.now)
+
+
+class SoftUart(Usart):
+    """Bit-banged UART on GPIO: ideal bit timing at the requested baud, mid-bit sampling."""
+
+    def configure(self, baud: float, u2x: bool = False, ubrr: int | None = None):
+        self.u2x, self.ubrr = False, None
+        self.samples = 16
+        self.t_bit = 1.0 / baud
+        self.t_sample = self.t_bit / 16
+        self.baud_actual, self.baud_error = baud, 0.0
+
+
+class ATmega2560(Block):
+    """ATmega2560 at its pins: VCC/GND current, USART0-3 pins, PK0-PK7 soft UART pins.
+
+    Soft UART n (0-3) transmits on PKn and receives on PK(n+4) (assumption for rev C channels
+    5-8, flagged in the board note).
+    """
+
+    VCC = Analog(number="10")
+    GND = Analog(number="11")
+    TXD0 = Digital(out=True, number="3")
+    RXD0 = Digital(number="2")
+    TXD1 = Digital(out=True, number="46")
+    RXD1 = Digital(number="45")
+    TXD2 = Digital(out=True, number="13")
+    RXD2 = Digital(number="12")
+    TXD3 = Digital(out=True, number="64")
+    RXD3 = Digital(number="63")
+    PK0 = Digital(out=True, number="89")
+    PK1 = Digital(out=True, number="88")
+    PK2 = Digital(out=True, number="87")
+    PK3 = Digital(out=True, number="86")
+    PK4 = Digital(number="85")
+    PK5 = Digital(number="84")
+    PK6 = Digital(number="83")
+    PK7 = Digital(number="82")
+
+    f_cpu = Param(16e6, "Hz", "CPU clock (16 MHz crystal on rev C, assumption)")
+    i_cc = Param(14e-3, "A", "active supply current at 16 MHz, 5 V (see model note)")
+    baud = Param(115_200, "bit/s", "baud rate for all USARTs and soft UARTs")
+    u2x = Param(True, "", "USART double speed (smaller baud error at 115.2k / 16 MHz)")
+    firmware = Param(None, "", "async callable(mcu) run from t = 0")
+
+    def build(self, b):
+        b.isource(self.VCC, self.GND, self.i_cc)
+
+    async def process(self):
+        self.usart = [Usart(self, n, f"TXD{n}", f"RXD{n}") for n in range(4)]
+        self.soft = [SoftUart(self, n, f"PK{n}", f"PK{n + 4}") for n in range(4)]
+        for u in self.usart:
+            u.configure(self.baud, u2x=self.u2x)
+        for u in self.soft:
+            u.configure(self.baud)
+        for u in self.usart + self.soft:
+            if self.pin(u.txd_name).connected:
+                self._kernel.start(u._tx())
+            if self.pin(u.rxd_name).connected:
+                self._kernel.start(u._rx())
+        if self.firmware is not None:
+            await self.firmware(self)
+
+    def channels(self):
+        """USART0-3 then soft UART 0-3: the eight rev C channels in order (assumption)."""
+        return self.usart + self.soft

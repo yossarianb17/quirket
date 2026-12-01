@@ -48,6 +48,7 @@ class Builder:
         return f"{self.block.name}.{name}"
 
     def _add(self, el):
+        el.block = self.block.name
         self.c._elements.append(el)
         return el
 
@@ -179,16 +180,19 @@ class Circuit:
             proc = getattr(blk, "process", None)
             if proc is not None and inspect.iscoroutinefunction(proc):
                 kernel.start(proc())
-        if record is None:
+        if record == "all":
+            rec_nets = list(node_names)
+        elif record is None:
             rec_nets = [n for n in node_names if "." not in n]
         else:
             rec_nets = list(record)
         cols = [index[n] for n in rec_nets]
         names = list(rec_nets)
         for e in self._elements:
-            if isinstance(e, E.VSource):
-                cols.append(e.br[0])
-                names.append("#i:" + e.name)
+            if isinstance(e, E.VSource) or (record == "all" and e.n_branch):
+                for k, col in enumerate(e.br):
+                    cols.append(col)
+                    names.append(f"#i:{e.name}" + (f":{k}" if k else ""))
         times, rec = engine.run(stop, np.array(cols, dtype=int))
         self.engine = engine
         res = Result(self, times, rec, names, kernel, engine, stop)

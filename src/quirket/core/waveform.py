@@ -243,3 +243,82 @@ class Result:
 
     def eye(self, wave: Waveform, bit: float, bits=None, **kw) -> Eye:
         return Eye(wave, bit, bits=bits, **kw)
+
+    def supply_current(self, source: str, t0=None, t1=None) -> float:
+        """Average current delivered by voltage source ``source`` over [t0, t1] (A)."""
+        w = -self.i(source)
+        t0 = self.t[0] if t0 is None else t0
+        t1 = self.t[-1] if t1 is None else t1
+        m = (self.t >= t0) & (self.t <= t1)
+        return _avg(self.t[m], w.y[m])
+
+    def supply_breakdown(self, net: str, t0=None, t1=None) -> dict[str, float]:
+        return supply_breakdown(self, net, t0, t1)
+
+
+def _avg(t, y):
+    if len(t) < 2:
+        return float(y[0]) if len(y) else 0.0
+    return float(np.trapezoid(y, t) / (t[-1] - t[0]))
+
+
+def element_current(res: Result, el, node: str):
+    """Current from ``node`` into element ``el`` vs time (needs ``run(record="all")``)."""
+    from quirket.core import elements as E
+
+    def v(n):
+        return res.v(n).y
+
+    def br(k=0):
+        return res._rec[:, res._col[f"#i:{el.name}" + (f":{k}" if k else "")]]
+
+    t = res.t
+    nodes = el.nodes
+    zero = np.zeros_like(t)
+    if node not in nodes:
+        return zero
+    sign = 1.0 if nodes.index(node) == 0 else -1.0
+    if isinstance(el, E.Resistor):
+        return sign * (v(nodes[0]) - v(nodes[1])) / el.r
+    if isinstance(el, E.Capacitor):
+        return sign * el.c * np.gradient(v(nodes[0]) - v(nodes[1]), t)
+    if isinstance(el, E.ISource):
+        return sign * np.array([el.i(tt) for tt in t])
+    if isinstance(el, (E.VSource, E.Inductor)):
+        return sign * br()
+    if isinstance(el, E.Diode):
+        vd = v(nodes[0]) - v(nodes[1])
+        return sign * el.i_s * (np.exp(np.minimum(vd / el.nvt, 200.0)) - 1.0)
+    if isinstance(el, E.SwitchedStage):
+        hi, out, lo = nodes
+        s = np.array([el.s(tt) for tt in t])
+        if node == hi:
+            return el.g_up * s * (v(hi) - v(out))
+        if node == lo:
+            return -el.g_dn * (1 - s) * (v(out) - v(lo))
+        return -el.g_up * s * (v(hi) - v(out)) + el.g_dn * (1 - s) * (v(out) - v(lo))
+    if isinstance(el, E.TLine):
+        k = nodes.index(node)
+        i = br(0) if k < 2 else br(1)
+        return i if k % 2 == 0 else -i
+    raise TypeError(f"no current model for {type(el).__name__}")
+
+
+def supply_breakdown(res: Result, net: str, t0=None, t1=None) -> dict[str, float]:
+    """Average current drawn from ``net`` by each block over [t0, t1] (A), largest first."""
+    t = res.t
+    t0 = t[0] if t0 is None else t0
+    t1 = t[-1] if t1 is None else t1
+    m = (t >= t0) & (t <= t1)
+    out: dict[str, float] = {}
+    for el in res.circuit._elements:
+        if net not in el.nodes:
+            continue
+        from quirket.core import elements as E
+
+        if isinstance(el, E.VSource):
+            continue  # the source itself
+        i = element_current(res, el, net)
+        blk = getattr(el, "block", el.name)
+        out[blk] = out.get(blk, 0.0) + _avg(t[m], i[m])
+    return dict(sorted(out.items(), key=lambda kv: -abs(kv[1])))
