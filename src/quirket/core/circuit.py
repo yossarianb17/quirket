@@ -214,6 +214,8 @@ class Circuit:
                 lines.append(re.sub(r"[^A-Za-z0-9_]", "_", parts[0]) + " " + parts[1])
             models += e.spice_models()
         lines += models
+        if save:
+            lines.append(".save " + " ".join(f"v({nm(n)})" for n in save))
         if options:
             lines.append(f".options {options}")
         if stop is not None:

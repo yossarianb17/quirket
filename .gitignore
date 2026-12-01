@@ -18,3 +18,4 @@ validation/runs/**/scratch/
 vault/.obsidian/workspace*.json
 vault/.trash/
 validation/runs/**/scratch*/
+validation/runs/**/*.npz

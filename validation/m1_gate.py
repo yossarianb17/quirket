@@ -92,7 +92,7 @@ def compare(out: Path, quick=False):
         for length, baud in cases:
             c, r, stop, t_q = run_case(length, baud, model)
             net = c.spice(title=f"rs422 {model} {length} m {baud} bit/s", stop=stop,
-                          options=NG_OPTIONS, maxstep=ng_maxstep(c))
+                          options=NG_OPTIONS, maxstep=ng_maxstep(c), save=NETS)
             tag = f"{model}_{int(length)}m_{int(baud)}"
             (out / f"{tag}.cir").write_text(net)
             t0 = time.time()
@@ -241,24 +241,47 @@ SWEEP_LEN = [10.0, 100.0, 300.0, 1000.0]
 SWEEP_BAUD = [115_200, 1_000_000, 10_000_000]
 
 
-def sweep(out: Path, quick=False):
+def _sweep_point(args):
+    length, baud, out = args
+    _c, r, _stop, t_q = run_case(length, baud, "lossy", n_bytes=8)
+    tx, rx = r.block("TX"), r.block("RX")
+    v = r.v("RXA") - r.v("RXB")
+    np.savez_compressed(out / f"sweep_{int(length)}m_{int(baud)}.npz", t=v.t, v=v.y,
+                        bits=np.array(tx.bits), received=np.frombuffer(bytes(rx.received),
+                                                                         dtype=np.uint8))
+    errs, nbits = bit_errors(tx.data, bytes(rx.received))
+    return {"length_m": length, "baud": baud, "bit_errors": errs, "bits": nbits,
+            "t_quirket_s": t_q, "steps": r.stats["steps"]}
+
+
+def sweep(out: Path, quick=False, reuse=False):
+    from multiprocessing import Pool
+
+    from quirket.core.waveform import Eye, Waveform
+
     lengths = [SWEEP_LEN[0], SWEEP_LEN[-1]] if quick else SWEEP_LEN
+    points = [(length, baud, out) for baud in SWEEP_BAUD for length in lengths]
+    if reuse and (out / "sweep_runs.json").exists():
+        runs = json.loads((out / "sweep_runs.json").read_text())
+    else:
+        # longest first so the pool finishes together
+        order = sorted(points, key=lambda p: -p[0] * (1 + 1e-6 * p[1]))
+        with Pool(3) as pool:
+            done = pool.map(_sweep_point, order, chunksize=1)
+        runs = sorted(done, key=lambda x: (x["baud"], x["length_m"]))
+        (out / "sweep_runs.json").write_text(json.dumps(runs, indent=1))
     rows = []
     eyes = {}
-    for baud in SWEEP_BAUD:
-        for length in lengths:
-            nb = 8
-            _c, r, _stop, t_q = run_case(length, baud, "lossy", n_bytes=nb)
-            tx, rx = r.block("TX"), r.block("RX")
-            v = r.v("RXA") - r.v("RXB")
-            e = r.eye(v, 1 / baud, bits=tx.bits)
-            errs, nbits = bit_errors(tx.data, bytes(rx.received))
-            row = {"length_m": length, "baud": baud, "eye_height_V": e.height,
-                   "eye_width_ui_at_0.4V": e.width(0.4), "bit_errors": errs, "bits": nbits,
-                   "t_quirket_s": t_q, "steps": r.stats["steps"]}
-            rows.append(row)
-            eyes[(length, baud)] = e
-            print(json.dumps(row), flush=True)
+    for run in runs:
+        length, baud = run["length_m"], run["baud"]
+        d = np.load(out / f"sweep_{int(length)}m_{int(baud)}.npz")
+        bits = [(float(t), int(b)) for t, b in d["bits"]]
+        e = Eye(Waveform(d["t"], d["v"]), 1 / baud, bits=bits)
+        row = {**run, "eye_height_V": e.height, "eye_width_ui_at_0.4V": e.width(0.4),
+               "delay_s": e.delay}
+        rows.append(row)
+        eyes[(length, baud)] = e
+        print(json.dumps(row), flush=True)
     # eye grid plot
     fig, axs = plt.subplots(len(SWEEP_BAUD), len(lengths), figsize=(3.2 * len(lengths), 7.5),
                             squeeze=False)
@@ -359,6 +382,7 @@ def main(argv=None):
     ap.add_argument("what", choices=["compare", "behavior", "sweep", "report", "all"])
     ap.add_argument("--run-id", default=dt.datetime.now(dt.UTC).strftime("%Y%m%d") + "-m1-gate")
     ap.add_argument("--quick", action="store_true")
+    ap.add_argument("--reuse", action="store_true", help="sweep: re-measure saved waveforms")
     a = ap.parse_args(argv)
     out = RUNS / a.run_id
     out.mkdir(parents=True, exist_ok=True)
@@ -374,7 +398,7 @@ def main(argv=None):
     if a.what in ("behavior", "all"):
         behavior(out, a.quick)
     if a.what in ("sweep", "all"):
-        sweep(out, a.quick)
+        sweep(out, a.quick, reuse=a.reuse)
     if a.what in ("report", "all"):
         report(out, a.run_id)
 

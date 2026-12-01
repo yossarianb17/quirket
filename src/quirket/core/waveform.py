@@ -157,19 +157,27 @@ class Eye:
             self.n_bits = 0
 
     def _estimate_delay(self):
-        edges_tx = [self.bits[k][0] for k in range(1, len(self.bits))
-                    if self.bits[k][1] != self.bits[k - 1][1]]
+        """Transmitter-to-observation delay.
+
+        The first edge after idle is unambiguous even when the delay spans many UIs, so it
+        gives a first guess; each later edge is then paired with the crossing nearest to its
+        expected arrival, and the median of those delays is used.
+        """
+        edges_tx = [self.bits[k][0] for k in range(len(self.bits))
+                    if k == 0 or self.bits[k][1] != self.bits[k - 1][1]]
         rx = self.wave.crossings(self.vth)
         if not len(edges_tx) or not len(rx):
             return 0.0
+        rx_after = rx[rx > edges_tx[0]]
+        if not len(rx_after):
+            return 0.0
+        d0 = float(rx_after[0] - edges_tx[0])
         d = []
         for te in edges_tx:
-            j = np.searchsorted(rx, te)
-            if j < len(rx):
+            j = int(np.argmin(np.abs(rx - (te + d0))))
+            if abs(rx[j] - (te + d0)) < 0.5 * self.bit:
                 d.append(rx[j] - te)
-        # edges arrive after a common delay; the median ignores glitches.
-        # Crossings sit at the UI boundary, so the UI start is the crossing itself.
-        return float(np.median(d)) if d else 0.0
+        return float(np.median(d)) if d else d0
 
     @property
     def height(self) -> float:

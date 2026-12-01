@@ -1,7 +1,7 @@
 ---
 milestone: M2-board
 run_id: 20261201-m2-gate
-commit: 2264f8b444
+commit: 811ee37428
 result: pass
 ---
 # Run 20261201-m2-gate: does the rev C board import and draw about 300 mA?
@@ -12,7 +12,7 @@ result: pass
 - **Setup:** netlist `boards/rs422_uart_revC/rs422_uart_revC_RECONSTRUCTED.net` (rs422_uart_revC RECONSTRUCTED by tools/make_revC_netlist.py; not the real board files). Far-end fixture per channel: 10 m lossless cable to a 120 ohm + 1 k terminated AM26C32, and an AM26C31 driving back on a second cable, far side on its own supply.
 - **Reference:** design review estimate ~300 mA (number from the scope doc).
 - **Tolerance (stated before the run):** all parts mapped or flagged; 0 bit and framing errors on all 8 channels both ways; traffic-window average within +/-20 % of 300 mA.
-- **Commit:** 2264f8b444; run time 7.8 s, 25676 steps.
+- **Commit:** 811ee37428; run time 6.2 s, 19108 steps.
 
 ## Result
 
