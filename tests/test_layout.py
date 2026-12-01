@@ -76,3 +76,13 @@ def test_thermal_relief_pad_joins_fill(synth):
 
 def test_every_net_built(synth):
     assert set(build_graphs(synth)) == {"/A", "GND"}
+
+
+def test_viewer_layout_summary():
+    from quirket.viewer.data import layout_summary
+
+    s = layout_summary(read_pcb(MINI))
+    sig = s["nets"]["/SIG"]
+    assert sig["routed"] == pytest.approx(4.2 + 2.5 * math.pi, abs=1e-3)
+    assert sig["pins"] == [["R1.2", "R2.1", pytest.approx(4.2 + 2.5 * math.pi, abs=1e-3)]]
+    assert s["pairs"] == []
