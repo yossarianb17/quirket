@@ -27,12 +27,13 @@ also appends a Decision log row with milestone "all" and subsystem "process".
 - Attribute a choice to Sam only if Sam made it, in his words where possible; otherwise
   `confirmed: no`.
 
+## Design files
+- Do not publish board design files (KiCad projects, schematics, PCB files, Gerbers, layouts)
+  to the repository. rev C RS422 (`boards/rs422_uart_revC/`) stays as the one example board.
+  Checks on other boards run from Sam's folders or the project files, and their results stay
+  out of the repo. (Sam, 2026-12-01: "don't publish design files. it can live as an example
+  board")
+
 ## Code
 - Open a pull request for code changes; keep main green.
 - Run anything longer than a minute or two in the background and report progress.
-
-## Confidential designs
-- 2026-12-01, Sam: "don't publish design files. it can live as an example board". Board design
-  files (KiCad, Gerbers, layouts) and anything derived from their geometry stay out of the repo
-  and the vault; rev C is the only example board. Work on other boards lives in project files.
-  Examples and validation use synthetic circuits or vendor parts.
