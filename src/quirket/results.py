@@ -28,10 +28,14 @@ def _block_nets(circuit) -> dict[str, dict[str, str]]:
     return {name: dict(sorted(blk._nets.items())) for name, blk in circuit.blocks.items()}
 
 
-def save(result, path, meta: dict | None = None, rf_freqs=None) -> Path:
+def save(result, path, meta: dict | None = None, rf_freqs=None, series=None) -> Path:
     """Write a run to ``path`` (.qres). With an RF envelope, one S-parameter snapshot per RF
     state is stored on ``rf_freqs`` (default: around the carriers, see
-    ``Envelope.default_freqs``; keep it inside the frequency range of any S-parameter data)."""
+    ``Envelope.default_freqs``; keep it inside the frequency range of any S-parameter data).
+
+    ``series``: extra signals computed after the run, each on its own time base, as
+    ``{name: (t, y, unit)}`` (for example per-symbol EVM of a link through the board); the
+    viewer lists them under "Baseband" as ``bb:name``."""
     path = Path(path)
     cols = sorted(result._col, key=result._col.get)
     arrays = {"t": np.asarray(result.t, dtype=float),
@@ -57,6 +61,14 @@ def save(result, path, meta: dict | None = None, rf_freqs=None) -> Path:
     rf = getattr(result, "rf", None)
     if rf is not None and rf.fc is not None:
         info["rf"] = _save_rf(rf, arrays, rf_freqs)
+    if series:
+        info["series"] = []
+        for k, (name, (st, sy, unit)) in enumerate(series.items()):
+            st, sy = np.asarray(st, dtype=float), np.asarray(sy, dtype=float)
+            if st.shape != sy.shape or st.ndim != 1:
+                raise ValueError(f"series {name!r}: t and y must be 1-D and the same length")
+            arrays[f"series_t{k}"], arrays[f"series_y{k}"] = st, sy
+            info["series"].append({"name": str(name), "unit": str(unit)})
     arrays["info"] = np.frombuffer(json.dumps(info).encode(), dtype=np.uint8)
     with open(path, "wb") as f:
         np.savez_compressed(f, **arrays)
@@ -150,6 +162,9 @@ class SavedResult:
         self.blocks = self.info.get("blocks", {})
         self.stop = self.info.get("stop")
         self.rf = SavedRF(z, self.info["rf"]) if "rf" in self.info else None
+        self.series = {e["name"]: (Waveform(z[f"series_t{k}"], z[f"series_y{k}"], e["name"]),
+                                   e["unit"])
+                       for k, e in enumerate(self.info.get("series", []))}
 
     def nets(self) -> list[str]:
         """Analog node voltages (no source currents), then digital nets."""

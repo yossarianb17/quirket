@@ -45,6 +45,9 @@ async function staticData() {
     R.nets.forEach((n, k) => { rcol[n] = ry.subarray(k * R.n, (k + 1) * R.n); });
     STATIC_DATA.rf = { t: rt, col: rcol, re: await unpackF64(R.re), im: await unpackF64(R.im) };
   }
+  STATIC_DATA.series = {};  // bb: rows, each on its own time base
+  if (P.series) for (let k = 0; k < P.series.nets.length; k++)
+    STATIC_DATA.series[P.series.nets[k]] = { t: await unpackF64(P.series.t[k]), y: await unpackF64(P.series.y[k]) };
   return STATIC_DATA;
 }
 function bisect(a, x, right) {  // numpy searchsorted, side "left" or "right"
@@ -74,6 +77,11 @@ async function staticApi(path) {
         v[name] = x; rf[b] = Math.max(rf[b] === undefined ? -Infinity : rf[b], x);
       });
     }
+    for (const [name, s] of Object.entries(D.series)) {
+      const k = Math.min(Math.max(bisect(s.t, t, false), 1), s.t.length - 1);
+      const ta = s.t[k - 1], tb = s.t[k], f = tb === ta ? 0 : Math.max(0, Math.min(1, (t - ta) / (tb - ta)));
+      v[name] = s.y[k - 1] + f * (s.y[k] - s.y[k - 1]);
+    }
     return { t, v, rf };
   }
   if (u.pathname === "/api/wave") {
@@ -90,6 +98,7 @@ async function staticApi(path) {
       if (!y) return { error: `RF net '${net}' was not recorded` };
       return windowed(D.rf.t, y, t0, t1, px, net);
     }
+    if (D.series[net]) return windowed(D.series[net].t, D.series[net].y, t0, t1, px, net);
     const key = net.startsWith("i:") ? "#i:" + net.slice(2) : net;
     const y = key === "GND" ? D.zero : D.col[key];
     if (!y) return { error: `net '${net}' was not recorded` };
@@ -151,6 +160,7 @@ function fmtT(t) {
 function fmtV(v, unit) {
   if (typeof v !== "number") return String(v);
   if (unit === "dBm" || unit === "dB") return v.toFixed(2) + " " + unit;
+  if (unit !== "V" && unit !== "A") return (Math.abs(v) >= 1e4 || (v !== 0 && Math.abs(v) < 1e-3) ? v.toExponential(2) : +v.toPrecision(4)) + (unit ? " " + unit : "");
   const a = Math.abs(v);
   if (a !== 0 && a < 1e-3) return (v * 1e6).toFixed(1) + " µ" + unit;
   if (a !== 0 && a < 1) return (v * 1e3).toFixed(1) + " m" + unit;
@@ -170,6 +180,7 @@ function netEntry(name) { return S.info.nets.find((n) => n.name === name); }
 function netCategory(n) {
   if (n.kind === "current") return "Supply currents";
   if (n.kind === "rf") return "RF power";
+  if (n.kind === "series") return "Baseband";
   return n.board ? "On the board" : "Off the board";
 }
 function netStem(name) {
@@ -200,7 +211,7 @@ function netLi(n, added) {
   li.className = "net" + (added ? " added" : "");
   const k = document.createElement("span");
   k.className = "k";
-  k.textContent = n.kind === "digital" ? "D" : n.kind === "current" ? "I" : n.kind === "rf" ? "P" : "V";
+  k.textContent = n.kind === "digital" ? "D" : n.kind === "current" ? "I" : n.kind === "rf" ? "P" : n.kind === "series" ? "B" : "V";
   const nm = document.createElement("span");
   nm.textContent = n.name;
   li.append(k, nm);
@@ -291,7 +302,7 @@ async function addRow(net) {
   const e = netEntry(net);
   const kind = net.startsWith("i:") ? "analog" : e ? e.kind : "analog";
   const row = { net, kind, color: PALETTE[S.colorIdx++ % PALETTE.length], data: null,
-    lo: null, hi: null, unit: net.startsWith("i:") ? "A" : kind === "rf" ? "dBm" : "V", full: null,
+    lo: null, hi: null, unit: net.startsWith("i:") ? "A" : kind === "rf" ? "dBm" : kind === "series" ? (e.unit || "") : "V", full: null,
     h: kind === "digital" ? DIG_H : ROW_H };
   S.rows.push(row);
   S.sel = S.rows.length - 1;

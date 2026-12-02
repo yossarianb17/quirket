@@ -29,7 +29,8 @@ complex envelope on the same timeline as the digital and analog parts.
 | B3 | Envelope dynamics (group delay of filters and lines) | demodulated ngspice transient through the step | not started |
 | C | Nonlinear RF blocks (amplifier P1dB / IP3, mixer) on the shared timeline | datasheet curves of a named part | not started |
 | D | Microstrip from `.kicad_pcb` geometry (with M5) | field-solver or measured line | not started |
-| E | Comms figures of merit: NF and phase noise, modem blocks, BER vs Eb/N0 (Monte Carlo and semi-analytic) through the board | BPSK / QPSK theory curves (erfc) on an ideal channel; tolerance set at the stage | not started |
+| E1 | BER vs Eb/N0 through linear paths (S21), noise from NF, BPSK / QPSK | theory curves and Monte Carlo, [[Run 20261201-m6e1-checks]] | pass |
+| E2 | Compression, phase noise, real sync loops | after C | not started |
 
 Plan and order: [[RF - stage plan]].
 
@@ -37,18 +38,18 @@ Plan and order: [[RF - stage plan]].
 - Conventions, Touchstone coverage: [[RF - network core]]
 - Small-signal at the DC bias, port Norton drive, AC-only blocks: [[RF - AC and S-parameter analysis]]
 - RF pins and domain, envelope solve after the transient, switch and amp blocks, several carriers: [[RF - envelope]]
+- BER through a path, noise from NF, baseband rows: [[RF - comms]]
 - Viewer: RF power rows, snapshot pane at the cursor, board lit by RF power: [[RF - viewer mode]]
 - Line formulas and the choices between published variants: [[RF - line models]]
 - Found on the way: Newton stopped while a diode was still limited ([[Core - solver]],
   [[Newton must not converge while a junction is limited]])
 
 ## Open items
-- [x] Several carriers ([[Run 20261201-m6b3-checks]])
 - [ ] Bias tees (DC feed onto RF nets); RF power drawn back into the transient
 - [ ] Full time-domain S-parameters (vector fitting, convolution) for signal integrity: later stage
 - [ ] Complex reference impedances (only if a part needs them)
 - [ ] Coupled microstrip, CPW, stripline, discontinuities (bends, tees, steps)
 
 ## Links
-- Runs: [[Run 20261201-m6a-checks]], [[Run 20261201-m6b1-checks-2]], [[Run 20261201-m6b2-checks]]
+- Runs: [[Run 20261201-m6a-checks]], [[Run 20261201-m6b1-checks-2]], [[Run 20261201-m6b2-checks]], [[Run 20261201-m6b3-checks]]
 - Lessons applied: [[ngspice T line needs a small max step]] (AC has no step; noted for B)
