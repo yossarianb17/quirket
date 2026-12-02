@@ -1,0 +1,100 @@
+{
+ "commit": "1b28246527",
+ "checks": [
+  {
+   "check": "H1 trace map vs line_params, 813 tracks (778 over a plane), max |dZ0| ohm",
+   "worst": 0.004981818978933461,
+   "tol": 0.005,
+   "pass": true
+  },
+  {
+   "check": "H1 max |d delay| ps/mm",
+   "worst": 0.0004956730515539576,
+   "tol": 0.0005,
+   "pass": true
+  },
+  {
+   "check": "H1 max |dR| mohm/mm",
+   "worst": 0.0001428571428573333,
+   "tol": 0.0005,
+   "pass": true
+  },
+  {
+   "check": "H1 rev C tracks (info)",
+   "worst": 0.0,
+   "tol": null,
+   "pass": true,
+   "note": "Z0 45.4 to 130.1 ohm (median 67.7); 4 cross-section kinds; map solved in 333 s"
+  },
+  {
+   "check": "H2 routes: 33 nets, 359 sections; nodes not in the run",
+   "worst": 0.0,
+   "tol": 0.0,
+   "pass": true
+  },
+  {
+   "check": "H2 largest gap between joined segments (mm)",
+   "worst": 0.25400000000000134,
+   "tol": 0.001,
+   "pass": false
+  },
+  {
+   "check": "H2b 1 joins not end to end; those not inside one via or pad of the net",
+   "worst": 0.0,
+   "tol": 0.0,
+   "pass": true
+  },
+  {
+   "check": "H2 max |sum of segment lengths - section length| (mm)",
+   "worst": 3.552713678800501e-15,
+   "tol": 1e-06,
+   "pass": true
+  },
+  {
+   "check": "H2 view's value at each node vs the node's voltage (V)",
+   "worst": 0.0,
+   "tol": 0.0,
+   "pass": true
+  },
+  {
+   "check": "H3 plane: 56707 cells of +5V; overshoot past the held pin voltages (V)",
+   "worst": 0.0,
+   "tol": 1e-09,
+   "pass": true
+  },
+  {
+   "check": "H3 cells inside 31 held pins' pads vs the pin voltage (V)",
+   "worst": 0.001621303000000296,
+   "tol": 1e-06,
+   "pass": false
+  },
+  {
+   "check": "H3b cells inside the copper of 2 held pins' pads, on the pad's layers (V)",
+   "worst": 0.0,
+   "tol": 1e-06,
+   "pass": true
+  },
+  {
+   "check": "H3 largest drop at mid-run (info)",
+   "worst": 0.0,
+   "tol": null,
+   "pass": true,
+   "note": "+5V 0.677 mV"
+  },
+  {
+   "check": "H4 copper effect, 98 pins: app vs recomputed from the files (V)",
+   "worst": 0.0,
+   "tol": 1e-12,
+   "pass": true
+  },
+  {
+   "check": "H4 rev C, what the copper changes (info)",
+   "worst": 0.0,
+   "tol": null,
+   "pass": true,
+   "note": "largest signal change J2.1 (TX2_P) 494.40 mV, 193.259 mV after the trace delay; largest supply drop U2.16 5.260 mV (15.27 mohm); run 14 s ideal, 325 s with copper"
+  }
+ ],
+ "pass": false,
+ "b_pass": true
+}
