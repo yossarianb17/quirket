@@ -33,8 +33,13 @@ C6 chain semi-   QPSK at 10 Msym/s through [NF 1.5 dB, the C2 amplifier at 2 GHz
                  carrier), at Eb/N0 where BER is 1e-2 to 1e-3: Monte Carlo (>= 400 errors) within
                  4 binomial standard deviations of the semi-analytic value. (c) Reported, not
                  gated: the same with a +20 dBm interferer through the C3 limiter ahead of the
-                 amplifier (deep compression, where the semi-analytic noise gain is an
-                 approximation): Monte Carlo vs semi-analytic, as a z-score.
+                 amplifier (deep compression in two stages), Eb/N0 19 and 21 dB: Monte Carlo
+                 vs semi-analytic with propagated noise, as a z-score.
+C7 measured      The C6c chain with the noise variance at the decisions measured from 8 noisy
+   noise         runs (``noise="measure"``, the default when two stages are nonlinear): Monte
+                 Carlo (>= 400 errors) within 4 binomial standard deviations. (Added after
+                 run 20261202-m6c1-checks showed C6c at z = 5.1: propagated noise powers add,
+                 but two stages compressing on one blocker add the image noise coherently.)
 
 Usage: python validation/m6c_checks.py [--run-id ID]
 """
@@ -52,7 +57,7 @@ os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 
 import numpy as np
 
-from quirket.comms import Link, Modem, cascade
+from quirket.comms import Link, Modem, ber_theory, cascade
 from quirket.comms.chain import ChainLink, Interferer, NoiseSource
 from quirket.comms.channel import Channel
 from quirket.io import ngspice
@@ -238,13 +243,18 @@ def c6():
     lim = Limiter(RLM_IL_DB, RLM_LIMIT_DBM)
     cl = ChainLink(m, 10e6, [lim, NoiseSource(nf), amp, NoiseSource(10.0)],
                    [Interferer(60e6, 20.0)], n_sym=1024)
-    e = cl.ebn0_db(cl.p_in_dbm(np.array([22.0, 24.0])))
-    sa, mc, z = _sa_mc(cl, e, min_errors=300)
+    p = cl.p_in_dbm(np.array([19.0, 21.0]))
+    mc = cl.monte_carlo(p, min_errors=400, max_bits=4e6)
+    for tag, how in (("C6c", "propagate"), ("C7", "measure")):
+        sa = cl.semi_analytic(p, noise=how)
+        z = (mc.ber - sa.ber) / np.sqrt(sa.ber * (1 - sa.ber) / mc.bits)
+        label = ("C6c deep compression (+20 dBm interferer through the limiter), propagated "
+                 "noise: Monte Carlo vs semi-analytic (|z|)" if how == "propagate" else
+                 "C7 same, measured noise: Monte Carlo vs semi-analytic (|z|)")
+        out.append(row(label, float(np.max(np.abs(z))), None if how == "propagate" else 4.0,
+                       ber_sa=sa.ber.tolist(), ber_mc=mc.ber.tolist(),
+                       errors=mc.errors.tolist(), gain_db=sa.extra["gain_db"].tolist()))
     curves["c: +20 dBm interferer through the limiter"] = (cl, sa, mc)
-    out.append(row("C6c deep compression (+20 dBm interferer through the limiter): "
-                   "Monte Carlo vs semi-analytic (|z|)", float(np.max(np.abs(z))), None,
-                   ber_sa=sa.ber.tolist(), ber_mc=mc.ber.tolist(),
-                   gain_db=sa.extra["gain_db"].tolist()))
     return out, curves
 
 
@@ -287,7 +297,9 @@ def plot_all(out, c1c, c6c):
         (ln,) = ax[1, 1].semilogy(ee, full.ber, "-", label=f"{name[:2]} semi-analytic")
         ax[1, 1].semilogy(mc.ebn0_db, mc.ber, "o", color=ln.get_color(),
                           label=f"{name[:2]} Monte Carlo")
-    ax[1, 1].semilogy(ee, full.ideal, "k--", lw=1)
+    ee = np.linspace(0, 26, 200)
+    ax[1, 1].semilogy(ee, ber_theory(ee), "k--", lw=1, label="QPSK theory, noiseless receiver")
+    ax[1, 1].set_ylim(1e-6, 0.5)
     ax[1, 1].set_xlabel("P_in / (k T0 Rb) (dB)")
     ax[1, 1].set_ylabel("BER")
     ax[1, 1].set_title("C6: chain with interferers")
@@ -332,7 +344,7 @@ def write_note(out, run_id, r):
          "passband device, do the amplifier and limiter blocks reproduce their datasheet "
          "numbers, and does the receive chain's BER (noise figure, compression, interferers) "
          "hold against Friis and Monte Carlo?"),
-        "- **Setup:** checks C1 to C6 in `validation/m6c_checks.py`.",
+        "- **Setup:** checks C1 to C7 in `validation/m6c_checks.py`.",
         ("- **Reference:** ngspice transient of a B-source polynomial; PMA3-83LN+ datasheet rev E "
          "and Mini-Circuits S2P; RLM-63-2W+ datasheet statement; Friis; closed-form cubic "
          "desensitisation; Monte Carlo with binomial confidence."),
@@ -346,7 +358,8 @@ def write_note(out, run_id, r):
          "feed design conclusions; the PMA3-83LN+ and RLM-63-2W+ blocks reproduce their "
          "datasheet points, but the AM/AM shape between points, AM/PM and the limiter knee are "
          "not checked against curves. The semi-analytic chain BER holds against Monte Carlo "
-         "for moderate compression; in deep compression (C6c) use Monte Carlo. Not covered: "
+         "with one compressing stage; with two (C6c) the propagated noise is optimistic and the "
+         "measured noise (C7, the default there) holds. Not covered: "
          "memory effects (bias and thermal time constants), products near DC or 2 fc, and the "
          "limiter's recovery time."
          if r["pass"] else "Not passed; see FAIL rows."),

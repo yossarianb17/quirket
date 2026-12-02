@@ -93,3 +93,17 @@ def test_modulated_interferer_is_band_limited():
     spec = np.abs(np.fft.fft(w)) ** 2
     f = np.abs(np.fft.fftfreq(w.size, 1 / 16e6))
     assert spec[f > 0.63e6].sum() / spec.sum() < 1e-12
+
+
+def test_measured_noise_agrees_with_propagated_for_one_stage():
+    m = Modem("qpsk", sps=8, span=48)
+    amp = Compression(20.0, oip3_dbm=25.0, p1db_dbm=15.0)
+    cl = ChainLink(m, 1e6, [NoiseSource(2.0), amp, NoiseSource(10.0)],
+                   [Interferer(5e6, 0.0)], n_sym=512)
+    p = float(cl.p_in_dbm(8.0))
+    prop = cl.clean(p)["noise_var"]
+    meas = cl.measured_noise_var(p, blocks=16)
+    assert meas == pytest.approx(prop, rel=0.05)
+    assert "propagate" in cl.semi_analytic([p]).method
+    two = ChainLink(m, 1e6, [Limiter(0.3, 0.0), amp], n_sym=256)
+    assert "measure" in two.semi_analytic([two.p_in_dbm(8.0)], blocks=2).method

@@ -22,10 +22,13 @@ The receiver is the one of :class:`~quirket.comms.ber.Link`: matched filter, dat
 fractional timing and complex gain found on the noise-free output (interferers included).
 
 Semi-analytic BER: the noise-free decisions (with the interferers' deterministic leftovers)
-give each bit's margin; the noise reaches the decisions through the linear stages' responses
-and, at each nonlinear stage, its small-signal power gain on top of the waveform there
-(:meth:`~quirket.rf.nonlinear.Nonlinear.noise_power_gain`). That is exact for a linear chain and
-an approximation once compression is time-varying; :meth:`ChainLink.monte_carlo` runs the noisy
+give each bit's margin, and Gaussian noise of one variance at the decisions gives the error
+probability. That variance is either propagated (the noise power through the linear stages'
+responses and, at each nonlinear stage, its small-signal power gain on top of the waveform
+there, :meth:`~quirket.rf.nonlinear.Nonlinear.noise_power_gain`) or measured from a few noisy
+runs. Propagation adds noise powers, which is wrong once two stages compress on the same strong
+signal: each turns noise at f into noise at the image 2 f_b - f of the blocker f_b, and the
+second stage brings the image back coherently. :meth:`ChainLink.monte_carlo` runs the noisy
 waveform through every stage and is the reference.
 
 Eb/N0 is reported as P_in / (k T0 R_b): the level a noiseless receiver would need, so the
@@ -244,23 +247,49 @@ class ChainLink:
         return sel
 
     # BER --------------------------------------------------------------------------------
-    def semi_analytic(self, p_in_dbm) -> LinkResult:
+    def measured_noise_var(self, p_in_dbm: float, blocks: int = 8, seed: int = 101) -> float:
+        """Complex noise variance at the (normalised) decisions, measured: the noisy chain
+        output minus the noise-free one over ``blocks`` noise realisations."""
+        c = self.clean(p_in_dbm)
+        sel = self._counted()
+        rng = np.random.default_rng(seed)
+        acc = 0.0
+        for _ in range(blocks):
+            zb = _frac(self._mf(self.run(p_in_dbm, rng)), c["idx"]) / c["gain"]
+            acc += float(np.mean(np.abs(zb[sel] - c["z"][sel]) ** 2))
+        return acc / blocks
+
+    def semi_analytic(self, p_in_dbm, noise: str = "auto", blocks: int = 8) -> LinkResult:
         """BER at wanted input powers ``p_in_dbm`` (dBm); ``extra`` holds p_in_dbm,
-        evm_db and gain_db (wanted-signal gain at each level) per point."""
+        evm_db, gain_db (wanted-signal gain at each level) and noise_var per point.
+
+        ``noise``: "propagate" carries the noise power through the stages (exact for linear
+        chains and for one nonlinear stage; fast); "measure" takes the noise variance at the
+        decisions from ``blocks`` noisy runs (:meth:`measured_noise_var`; needed when two
+        nonlinear stages compress on the same strong signal, whose noise then adds
+        coherently through its image); "auto" propagates with at most one nonlinear stage."""
         p = np.atleast_1d(np.asarray(p_in_dbm, dtype=float))
+        if noise == "auto":
+            n_nl = sum(isinstance(s, Nonlinear) for s in self.stages)
+            noise = "propagate" if n_nl <= 1 else "measure"
+        if noise not in ("propagate", "measure"):
+            raise ValueError(f"noise={noise!r}: 'auto', 'propagate' or 'measure'")
         sel = self._counted()
         ber = np.empty(p.size)
-        evm, gdb = np.empty(p.size), np.empty(p.size)
+        evm, gdb, nv = np.empty(p.size), np.empty(p.size), np.empty(p.size)
         for k, pk in enumerate(p):
             c = self.clean(pk)
             marg = self.modem.margins(c["z"], self.sym).reshape(self.sym.size, -1)[sel]
-            sig_r = np.sqrt(c["noise_var"] / 2.0)  # per real dimension
+            nv[k] = (c["noise_var"] if noise == "propagate"
+                     else self.measured_noise_var(pk, blocks))
+            sig_r = np.sqrt(nv[k] / 2.0)  # per real dimension
             ber[k] = float(q_func(marg / sig_r).mean())
             evm[k], gdb[k] = c["evm_db"], c["gain_db"]
         e = self.ebn0_db(p)
-        return LinkResult(e, ber, "semi-analytic", ber_theory(e, self.modem.kind),
-                          evm_db=float(evm[-1]),
-                          extra={"p_in_dbm": p, "evm_db": evm, "gain_db": gdb})
+        return LinkResult(e, ber, f"semi-analytic ({noise} noise)",
+                          ber_theory(e, self.modem.kind), evm_db=float(evm[-1]),
+                          extra={"p_in_dbm": p, "evm_db": evm, "gain_db": gdb,
+                                 "noise_var": nv})
 
     def monte_carlo(self, p_in_dbm, min_errors: int = 200, max_bits: float = 2e6,
                     seed: int = 7) -> LinkResult:
