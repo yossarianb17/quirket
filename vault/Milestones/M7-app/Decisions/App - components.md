@@ -78,7 +78,24 @@ confirmed: no
 - **Who decided:** Claude (bug fix), confirmed: no.
 - **Supersedes:** none
 
+## 2026-12-02: Every footprint on a Python board's PCB is a component
+
+- **What:** a footprint on a Python board's PCB that no block of its code claims becomes a
+  component with origin `pcb`. Holes, fiducials and test points are mechanical (not
+  simulated). Everything else is "needs a block", with the note "On the PCB, not in the
+  board's code". `model.pcb_only_parts` does this.
+- **Why:** Sam asked, about the SP4T board view, "are we missing some components down here?"
+  The view drew only the code's blocks. That left 36 of the 67 footprints out with no sign:
+  decoupling, ESD, the LDO, J5, test points and holes. The board's Python model covers only
+  the RF path and the sequencer.
+- **Evidence:**
+  - `tests/test_app.py::test_python_board_blocks_take_their_footprint_positions` (the R2 case).
+  - Private screenshot `/mnt/project-files/rf_boards/app_views/sp4t_revD_all_footprints.png`.
+- **Who decided:** Claude, from Sam's question; confirmed: no.
+- **Supersedes:** none
+
 ## History
 | date | decision | replaced because | who |
 |---|---|---|---|
 | 2026-12-02 | as above | first entries | Sam (requirement), Claude (design), confirmed: no |
+| 2026-12-02 | PCB-only footprints listed as components | Sam: "are we missing some components down here?" | Claude, confirmed: no |

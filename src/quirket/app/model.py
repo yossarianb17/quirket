@@ -225,6 +225,31 @@ def block_component(name: str, blk, prefix: str, kind: str, pos_pcb: dict, class
             "pcb": pos_pcb.get(ref) if ref else None, "footprint_ref": ref or "", "sch": None}
 
 
+MECHANICAL_REF = r"^(H|MH|MK|FID|TP)\d"
+
+
+def pcb_only_parts(pcb: Path, parts: list[dict], pos_pcb: dict) -> list[dict]:
+    """The footprints on a Python board's PCB that no block of its code claims: components too,
+    so the board view shows every part on the board. Holes, fiducials and test points are
+    mechanical (left out); the rest have no model until the board's code adds one."""
+    import re
+
+    from quirket.io.kicad_pcb import read_pcb
+
+    claimed = {p.get("footprint_ref") for p in parts}
+    out = []
+    for ref, f in sorted(read_pcb(pcb).footprints.items()):
+        if not ref or ref in claimed or ref.startswith("#"):
+            continue
+        mech = bool(re.match(MECHANICAL_REF, ref))
+        out.append({"ref": ref, "value": f.value, "footprint": f.lib_id, "mpn": "", "datasheet": "",
+                    "pins": {}, "rule": "mechanical" if mech else "PCB only", "kind": "skipped" if mech else "needs",
+                    "flag": "" if mech else "On the PCB, not in the board's code",
+                    "type": component_type(ref), "origin": "pcb", "blocks": [],
+                    "pcb": pos_pcb.get(ref), "footprint_ref": ref, "sch": None})
+    return out
+
+
 def pcb_drawing(pcb: Path) -> dict:
     """What the board view draws behind the blocks (mm, board coordinates): outline, copper
     tracks, pads and filled zones, per copper layer, top layer first."""
@@ -355,6 +380,8 @@ def project_model(path) -> dict:
                 kind = "project" if info["kind"] == "python" else "library"
                 parts = [block_component(bname[len(prefix):], c.blocks[bname], prefix, kind, pos, classes)
                          for bname in info["blocks"]]
+                if pcb:
+                    parts += pcb_only_parts(pcb, parts, pos)
                 b = {"name": name, "kind": info["kind"], "source": info["source"], "parts": parts,
                      "pcb": str(pcb or ""), "params": info.get("params", {})}
                 if info["kind"] == "touchstone":

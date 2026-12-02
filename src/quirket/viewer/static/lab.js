@@ -702,19 +702,23 @@ function inspector(){
     h = boardSummary(b) + boardSettings(b) + `<div class="row"><button class="btn pri" id="goin">Open this board</button></div>`; mounts.push(() => mountBoardSettings(b)); }
   else if (sel.t === "part"){
     const p = part(sel.b, sel.ref); if (!p){ sel = null; return inspector(); }
-    const code = p.origin === "code";
+    const code = p.origin === "code", pcbOnly = p.origin === "pcb";
+    const desc = code && p.kind !== "fixture" ? "Defined by the board's Python code."
+      : pcbOnly ? (p.kind === "skipped" ? "On the PCB only: a mechanical part, not simulated." : "On the PCB but not in the board's Python code, so it is not simulated. Add it to the board's code to include it.")
+      : KDESC[p.kind] || "";
     h = `<h2>${esc(p.ref)} <span class="sub" style="font-weight:400">${esc(p.value)}</span></h2>${chip(p.kind)}
-      <p class="note">${esc(code && p.kind !== "fixture" ? "Defined by the board's Python code." : KDESC[p.kind] || "")}</p>
+      <p class="note">${esc(desc)}</p>
       <table><tr><td class="sub">Board</td><td>${esc(sel.b)}</td></tr><tr><td class="sub">Type</td><td style="color:${tcol(p.type)}">${esc(typeLabel(p.type))}</td></tr>
       ${p.footprint || p.footprint_ref ? `<tr><td class="sub">Footprint</td><td>${esc(p.footprint || p.footprint_ref)}</td></tr>` : ""}
       ${p.mpn ? `<tr><td class="sub">MPN</td><td>${esc(p.mpn)}</td></tr>` : ""}
       ${p.datasheet && p.datasheet !== "~" ? `<tr><td class="sub">Datasheet</td><td class="mono" style="word-break:break-all">${esc(p.datasheet)}</td></tr>` : ""}
-      ${code ? "" : `<tr><td class="sub">Mapping rule</td><td>${esc(p.rule || "none")}</td></tr>`}
+      ${code || pcbOnly ? "" : `<tr><td class="sub">Mapping rule</td><td>${esc(p.rule || "none")}</td></tr>`}
       ${p.flag ? `<tr><td class="sub">Note</td><td>${esc(p.flag)}</td></tr>` : ""}
       ${p.blocks.length ? `<tr><td class="sub">Blocks</td><td>${p.blocks.map(b => esc(b.name) + " (" + esc(b.cls) + ")").join(", ")}</td></tr>` : ""}</table>
       ${board(sel.b)?.pcb && p.pcb ? `<div class="row"><button class="btn" data-layout="${esc(sel.b)}" data-ref="${esc(p.footprint_ref || p.ref)}">Show ${esc(p.footprint_ref || p.ref)} on the board</button></div>` : ""}`;
     const mapped = (board(sel.b)?.models || {})[p.ref] !== undefined;
-    if (p.kind === "needs" || p.kind === "fixture" || mapped || modelOpen === sel.b + "." + p.ref){ h += needsPanel(p); mounts.push(() => mountNeeds(p)); }
+    if (pcbOnly){}
+    else if (p.kind === "needs" || p.kind === "fixture" || mapped || modelOpen === sel.b + "." + p.ref){ h += needsPanel(p); mounts.push(() => mountNeeds(p)); }
     else if (p.kind !== "port" && !code) h += `<p class="note"><button class="btn" id="chmodel">Give ${esc(p.ref)} a different model</button></p>`;
     if (p.kind === "port"){ h += connectPanel(sel.b, p.ref); mounts.push(() => mountConnect(sel.b, p.ref)); }
     const pinsHtml = `<h3>Pins</h3>${pinTable(p.pins)}`;

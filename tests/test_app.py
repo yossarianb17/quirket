@@ -570,6 +570,19 @@ def test_python_board_blocks_take_their_footprint_positions(tmp_path, monkeypatc
     assert at["R2A"]["footprint_ref"] == "R2" and at["TL_x"]["pcb"] is None
     # a Python board's blocks are components like a schematic's parts, each with a type
     assert {a["type"] for a in b["parts"]} == {"resistor"} and at["R1"]["kind"] == "passive"
+    # a footprint the code leaves out is still a component of the board: on the PCB, no model
+    (tmp_path / "pyboard_half.py").write_text(
+        "from quirket.blocks import Resistor\n"
+        "def build(c, board=''):\n"
+        "    c.add(Resistor('R1', 'A', 'GND', 1.0))\n"
+        "    return {'P1': {'1': 'A'}}\n")
+    (tmp_path / "quirket.toml").write_text(
+        '[[board]]\nname = "py"\nblock = "pyboard_half:build"\nparams = { board = "pcb" }\n')
+    at = {a["ref"]: a for a in project_model(tmp_path)["boards"][0]["parts"]}
+    assert set(at) == {"R1", "R2"} and at["R1"]["origin"] == "code"
+    r2 = at["R2"]
+    assert (r2["origin"], r2["kind"], r2["type"], r2["blocks"]) == ("pcb", "needs", "resistor", [])
+    assert r2["pcb"] is not None and r2["footprint_ref"] == "R2"
 
 
 def test_pcb_drawing_for_the_board_view():
