@@ -102,8 +102,9 @@ def run_case(st: Stackup, xs: CrossSection, hmin_um: float, dx_mm: float,
                priority=10)
     for c in fills:  # coplanar fill, tied to the bottom plane at the box edge
         pec.AddBox([x0, c.x0 * mm, c.y0 * mm], [x1, c.x1 * mm, c.y1 * mm], priority=10)
-        edge = c.x0 if c.x0 < 0 else c.x1
-        pec.AddBox([x0, edge * mm, 0.0], [x1, edge * mm, c.y1 * mm], priority=10)
+        # the tie sits one cell inside the box: a PEC sheet on the PMC wall itself is lost
+        edge = ys[1] if c.x0 < 0 else ys[-2]
+        pec.AddBox([x0, edge, 0.0], [x1, edge, c.y1 * mm], priority=10)
     ports = []
     zb = strip.y0 * mm
     for k, (xa, xb) in enumerate([(xa0, 0.0), (xa1, 0.0)]):
