@@ -128,6 +128,8 @@ function pcbArt(d, xf){
   const pads = [...d.pads].sort((p, q) => (p.l.includes(xf.mir ? "B.Cu" : "F.Cu") ? 1 : 0) - (q.l.includes(xf.mir ? "B.Cu" : "F.Cu") ? 1 : 0));
   for (const q of pads){ const top = q.l.includes("F.Cu") || q.l.includes("*.Cu"), near = q.l.includes(xf.mir ? "B.Cu" : "F.Cu") || q.l.includes("*.Cu");
     s += `<rect opacity="${near ? 1 : 0.35}" x="${q.x - q.w / 2}" y="${q.y - q.h / 2}" width="${q.w}" height="${q.h}" rx="${q.round ? Math.min(q.w, q.h) / 2 : 0}" fill="${top ? "#d9a441" : "#6f87a8"}" transform="rotate(${-q.a} ${q.x} ${q.y})"/>`; }
+  for (const f of d.bodies || []){ const near = f.bottom === !!xf.mir;  // each part's courtyard (or fab outline)
+    s += `<path d="${f.segs.map(g => `M${g[0]} ${g[1]}L${g[2]} ${g[3]}`).join("")}" fill="none" stroke="#e6e9ee" stroke-width="${1.2 / xf.S}" opacity="${near ? 0.9 : 0.3}"/>`; }
   for (const o of d.outline) s += `<line x1="${o[0]}" y1="${o[1]}" x2="${o[2]}" y2="${o[3]}" stroke="#d9dde3" stroke-width="${0.6 / xf.S * 2}"/>`;
   return s + "</g>";
 }

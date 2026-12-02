@@ -139,9 +139,10 @@ def sch_positions(sch: Path) -> dict[str, list[float]]:
 
 
 def pcb_positions(pcb: Path) -> dict[str, list[float]]:
-    """Part reference -> [x, y, width, height, side, angle]: the box round its pads' copper
-    (mm, board coordinates, rotation included), side 0 for a top-side footprint and 1 for
-    bottom, and the footprint's rotation (degrees)."""
+    """Part reference -> [x, y, width, height, side, angle]: the box round the part's body
+    (its courtyard, else its fab outline, else its pads' copper; mm, board coordinates,
+    rotation included), side 0 for a top-side footprint and 1 for bottom, and the footprint's
+    rotation (degrees)."""
     import math
 
     from quirket.io.kicad_pcb import read_pcb
@@ -152,7 +153,11 @@ def pcb_positions(pcb: Path) -> dict[str, list[float]]:
         return {}
     out = {}
     for ref, fp in board.footprints.items():
-        if fp.pads:
+        if fp.body:
+            xs = [v for g in fp.body for v in (g[0], g[2])]
+            ys = [v for g in fp.body for v in (g[1], g[3])]
+            out[ref] = [(min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, max(xs) - min(xs), max(ys) - min(ys)]
+        elif fp.pads:
             lo_x, hi_x, lo_y, hi_y = [], [], [], []
             for q in fp.pads:
                 a = math.radians(q.angle)
@@ -235,6 +240,8 @@ def pcb_drawing(pcb: Path) -> dict:
                       "x": r(q.cx or q.x), "y": r(q.cy or q.y), "w": r(q.w), "h": r(q.h), "a": r(q.angle),
                       "round": q.shape in ("circle", "oval", "roundrect")}
                      for f in b.footprints.values() for q in f.pads],
+            "bodies": [{"ref": f.ref, "bottom": f.layer.startswith("B."), "segs": [[r(v) for v in g] for g in f.body]}
+                       for f in b.footprints.values() if f.body],
             "zones": [{"l": z.layer, "polys": [[[r(x), r(y)] for x, y in poly] for poly in z.polygons]}
                       for z in b.zones]}
 

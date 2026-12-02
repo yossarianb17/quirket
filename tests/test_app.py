@@ -588,3 +588,17 @@ def test_pcb_drawing_for_the_board_view():
     assert pos["R2"][4:] == [0, 90.0] and pos["R2"][3] > pos["R2"][2]  # turned 90 degrees: tall
     b = project_model(REVC)["boards"][0]
     assert b["rails"] == supply_nets(b["parts"]) and "VCC_FAR" in b["rails"]
+
+
+def test_footprint_body_from_courtyard(tmp_path):
+    """The box of a footprint is its courtyard (rotated with it) when the PCB has one."""
+    from quirket.app.model import pcb_positions
+
+    src = (Path(__file__).parent / "fixtures" / "kicad_mini" / "mini.kicad_pcb").read_text()
+    src = src.replace('(fp_text value "1k" (at 0 1.5) (layer "F.Fab"))',
+                      '(fp_text value "1k" (at 0 1.5) (layer "F.Fab")) (fp_rect (start -1.5 -0.7) (end 1.5 0.7) (layer "F.CrtYd") (width 0.05))')
+    src = src.replace('(property "Value" "2k")', '(property "Value" "2k") (fp_line (start -1 -1) (end 6 1) (layer "F.CrtYd") (width 0.05))')
+    (tmp_path / "b.kicad_pcb").write_text(src)
+    pos = pcb_positions(tmp_path / "b.kicad_pcb")
+    assert pos["R1"][:4] == pytest.approx([10.0, 20.0, 3.0, 1.4])
+    assert pos["R2"][2:4] == pytest.approx([2.0, 7.0])  # turned 90 degrees: the 7 x 2 box stands up

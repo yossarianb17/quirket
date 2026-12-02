@@ -39,8 +39,10 @@ confirmed: no
       outline behind the blocks, to the same scale (`/api/app/pcb`, `pcb_drawing`). Sam asked
       for it: "a toggle-able image of the PCB behind the blocks to show true position of the
       blocks on the board".
-    - Boxes on a footprint are the size of the footprint's copper (pads' extent, rotation
-      included; at least 18 x 12 px). A footprint spanning over half the board (a plugged-on
+    - Boxes on a footprint are the size of the part's body: its courtyard (F/B.CrtYd), else
+      its fab outline, else its pads' copper (rotation included; at least 18 x 12 px). The
+      PCB layer draws each courtyard. The pads-only rule made filters look wrong (Sam: "the
+      filters look wrong"). A footprint spanning over half the board (a plugged-on
       module) keeps its dashed outline, and its block keeps the usual box.
     - Two-sided boards get a Top / Bottom / Both switch (`pcb_positions` gives side and angle).
       Bottom is seen from below, mirrored, with B.Cu drawn last. Both dashes the bottom-side
