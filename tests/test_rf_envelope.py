@@ -196,3 +196,22 @@ def test_viewer_rows_for_several_carriers(tmp_path):
     assert v["rf"]["OUT"] == pytest.approx(max(res.rf.dbm("OUT", f=f).at(5e-8) for f in tones),
                                            abs=1e-3)
     assert data.snap(5e-8)["carriers"] == tones
+
+
+def test_saved_snapshots_stay_inside_sparameter_data(tmp_path):
+    """The default snapshot grid (0.25 to 1.75 x carrier) is clipped to where an S-parameter
+    file has data, so saving a run with a narrow filter file does not fail."""
+    from quirket.results import load, save
+    from quirket.rf import SParams
+
+    f = np.linspace(1.5e9, 2.6e9, 23)
+    s = np.zeros((f.size, 2, 2), complex)
+    s[:, 1, 0] = s[:, 0, 1] = 0.9
+    c = spdt()
+    c.blocks.pop("L1")
+    c.add(SParams("FL", Network(f, s, 50.0, name="filt"), port1="O1", port2="O1F"))
+    c.add(RFLoad("L1", inp="O1F"))
+    r = c.run(2e-6, rf_points=51)
+    assert r.rf.data_range() == (1.5e9, 2.6e9)
+    back = load(save(r, tmp_path / "f.qres"))
+    assert back.rf.f[0] == pytest.approx(1.5e9) and back.rf.f[-1] == pytest.approx(2.6e9)

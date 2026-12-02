@@ -1,6 +1,10 @@
 :root{--bg:#15171a;--panel:#1d2024;--panel2:#24282d;--line:#2c3036;--ink:#d9dde3;--quiet:#8a919b;--faint:#5d636e;
 --acc:#5aa9ff;--bad:#ef6b6b;
---k-library:#4cc38a;--k-passive:#6f9cf0;--k-project:#5ad1d1;--k-fixture:#b48cf2;--k-port:#8b919c;--k-needs:#e7b54a;--k-skipped:#5d636e;--k-board:#6f9cf0;--k-link:#c9a06a}
+--k-library:#4cc38a;--k-passive:#6f9cf0;--k-project:#5ad1d1;--k-fixture:#b48cf2;--k-port:#8b919c;--k-needs:#e7b54a;--k-skipped:#5d636e;--k-covered:#a58fd6;--k-board:#6f9cf0;--k-link:#c9a06a;
+/* component types (what a part is), the fill of its box */
+--t-switch:#f08a5d;--t-amplifier:#f2d45c;--t-filter:#e86ab3;--t-line:#7d8794;--t-source:#4cc38a;--t-load:#c9a06a;
+--t-ic:#5aa9ff;--t-connector:#a3a9b3;--t-resistor:#8c7ae6;--t-capacitor:#4fc1c9;--t-inductor:#b5d46a;--t-diode:#ef6b6b;
+--t-transistor:#d98cf2;--t-crystal:#e0b07a;--t-module:#6f9cf0;--t-mechanical:#5d636e;--t-other:#9aa3ad;--t-unknown:#e7b54a}
 *{box-sizing:border-box}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column}
@@ -65,6 +69,10 @@ tr.on td{background:rgba(90,169,255,.1)}
 .dlg .list .tag{margin-left:auto;color:var(--quiet);font-size:11px}
 .dlg .list .tag.yes{color:var(--acc)}
 .dlg .pad{padding:10px 14px}
+.dlg.board{width:96vw;height:92vh;max-height:none}
+.dlg.board iframe{flex:1;width:100%;border:0;border-top:1px solid var(--line);border-radius:0 0 12px 12px;background:var(--bg)}
+.dlg .grow{flex:1}
+.dlg.board .pad.row{flex-wrap:nowrap;align-items:center}
 #toast{position:fixed;right:16px;bottom:16px;max-width:520px;background:#3a1f22;border:1px solid var(--bad);color:var(--ink);padding:10px 14px;border-radius:8px;z-index:20;white-space:pre-wrap}
 #toast.ok{background:#1d3327;border-color:var(--k-library)}
 @media (max-width:1000px){.app{grid-template-columns:1fr}.insp{border-left:0;border-top:1px solid var(--line)}#canvas{height:60vh}}

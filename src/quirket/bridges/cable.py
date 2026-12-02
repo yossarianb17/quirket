@@ -73,6 +73,8 @@ def fit_shunt_ladder(f, g_target, corners):
 class TwistedPair(Block):
     """Differential twisted pair: (a1, b1) at the driver end, (a2, b2) at the far end."""
 
+    category = "line"
+
     a1 = Analog()
     b1 = Analog()
     a2 = Analog()

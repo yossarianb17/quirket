@@ -41,6 +41,19 @@ def _pairs(vals, fmt):
     raise TouchstoneError(f"unknown data format {fmt!r}")
 
 
+_PINOUT = re.compile(r"PORT[\s_-]*(\d+)\s*(?:[=:]|-|IS|TO)?\s*(?:IS\s+)?PIN[\s#_-]*([A-Za-z0-9]+)",
+                     re.IGNORECASE)
+
+
+def pinout(comments: str) -> dict[str, str]:
+    """Port-to-pin map stated in a file's header comments, as vendors write it ("PORT-1= PIN 4",
+    "PORT 1 - PIN 2, PORT 2 - PIN 8"): {"1": "4", "2": "1"}. Empty if the header says none."""
+    out: dict[str, str] = {}
+    for port, pin in _PINOUT.findall(comments or ""):
+        out.setdefault(port, pin)
+    return out
+
+
 def read(path, n_ports: int | None = None) -> Network:
     """Read a Touchstone file into a :class:`Network` (S-parameters at the file's references)."""
     path = Path(path)

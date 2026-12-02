@@ -28,6 +28,11 @@
       <option value="volt">Voltage at cursor A, all nets</option>
       <option value="voltsel">Voltage at cursor A, selected nets</option>
       <option value="rf" id="bmode-rf" hidden>RF power at cursor A</option>
+      <option value="route" id="bmode-route" hidden title="Voltage along each routed trace at cursor A (runs with board copper)">Signals along the routes</option>
+      <option value="plane" id="bmode-plane" hidden title="Supply drop across the power copper at cursor A (runs with power planes)">Plane voltage drop</option>
+      <option value="z0" title="Characteristic impedance of each track, from its cross-section">Trace impedance (Z0)</option>
+      <option value="td" title="Delay per mm of each track">Trace delay per mm</option>
+      <option value="rmm" title="DC resistance per mm of each track">Trace resistance per mm</option>
     </select></label>
   <button id="play" title="Sweep cursor A across the visible window">Play</button>
 </header>
@@ -86,6 +91,7 @@
     <div id="boardbar">
       <span id="layers"></span>
       <span class="spacer"></span>
+      <label class="tog" id="findings-l" hidden title="Return-path findings of this run's board copper: traces with no reference plane, over a plane gap, or changing reference without a stitching via"><input type="checkbox" id="findings"> Findings <span id="findings-n"></span></label>
       <label class="tog" title="Hide the copper of every net that is not in the waveforms"><input type="checkbox" id="onlysel"> Only selected nets</label>
       <label class="tog" title="Voltage labels beside the selected nets; drag one to move it, double-click to put it back"><input type="checkbox" id="vlabels" checked> Labels</label>
       <label class="tog"><input type="checkbox" id="refs" checked> Refs</label>

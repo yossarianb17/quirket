@@ -15,7 +15,8 @@ EDITS = {"add_board": "import board {name}", "remove_board": "remove board {name
          "add_link": "link {from} to {to}", "remove_link": "remove a link", "save_block": "block for {ref}",
          "save_source": "edit {file}", "upload": "add files to imports/{folder}", "set_run": "run settings",
          "set_board_params": "parameters of {board}", "set_part_params": "parameters of {ref}",
-         "set_supplies": "supplies", "save_toml": "edit quirket.toml", "map_part": "model of {ref}"}
+         "set_supplies": "supplies", "save_toml": "edit quirket.toml", "map_part": "model of {ref}",
+         "set_bench": "test bench {name}"}
 
 
 def _label(action, body):
@@ -124,6 +125,15 @@ class AppState:
             return self.runs.get(self._need().path, q["id"])
         if action == "history":
             return self.history()
+        if action == "touchstone":
+            return self._need().touchstone_info(q["file"])
+        if action == "pcb":  # only a PCB that a board of this project names
+            from quirket.app.model import pcb_drawing
+
+            b = next((x for x in self._need().model()["boards"] if x["name"] == q.get("board")), None)
+            if not b or not b.get("pcb"):
+                raise ValueError(f"board {q.get('board')!r} has no PCB")
+            return pcb_drawing(Path(b["pcb"]))
         if action == "start":
             return {"recent": recent(), "examples": examples()}
         if action == "toml":
@@ -196,6 +206,10 @@ class AppState:
             return ws.set_part_params(body.get("board") or None, str(body["ref"]), parse_values(body["values"]))
         if action == "set_supplies":
             return ws.set_supplies(body.get("board") or None, list(body["supplies"]))
+        if action == "set_bench":
+            d = body.get("default")
+            return ws.set_bench(str(body["name"]), dict(body.get("values") or {}),
+                                dict(body.get("drive") or {}), None if d is None else bool(d))
         if action == "save_toml":
             return ws.save_toml(str(body["file"]), str(body["text"]))
         if action == "map_part":
@@ -204,7 +218,8 @@ class AppState:
 
 
 def part_entry(body: dict):
-    """The ``[blocks]`` entry the Parts panel asks for: kind part, touchstone, skip or none."""
+    """The ``[blocks]`` entry the Parts panel asks for: kind part, touchstone, covered, skip or
+    none."""
     kind = str(body.get("kind", ""))
     if kind == "part":
         return {"part": str(body["part"])}
@@ -214,6 +229,8 @@ def part_entry(body: dict):
     if kind == "skip":
         reason = str(body.get("reason") or "").strip()
         return {"skip": reason} if reason else "skip"
+    if kind == "covered":
+        return {"covered_by": str(body["by"])}
     if kind == "none":
         return None
     raise ValueError(f"unknown model kind {kind!r}")

@@ -47,6 +47,12 @@ class Footprint:
     angle: float
     layer: str
     pads: list[Pad] = field(default_factory=list)
+    # the part's body outline in board coordinates, as segments (x1, y1, x2, y2): the courtyard
+    # (F/B.CrtYd), else the fab-layer outline (F/B.Fab), else empty
+    body: list[tuple[float, float, float, float]] = field(default_factory=list)
+    # every footprint property (Reference, Value, Datasheet, MPN...) and its (attr ...) flags
+    fields: dict = field(default_factory=dict)
+    attrs: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -190,6 +196,41 @@ def _poly(node):
     return [(float(p[1]), float(p[2])) for p in _find(pts, "xy")]
 
 
+def _body(fp, fx, fy, fa) -> list[tuple[float, float, float, float]]:
+    """Courtyard segments of a footprint in board coordinates; the fab outline if it has no
+    courtyard. Circles and arcs become short chords."""
+    def segs_on(kind):
+        out = []
+        pt = lambda x, y: to_board(fx, fy, fa, x, y)
+        for g in fp[1:]:
+            if not (isinstance(g, list) and g and str(g[0]).startswith("fp_")):
+                continue
+            layer = _first(g, "layer", "")
+            if not str(layer).endswith(kind):
+                continue
+            tag = g[0]
+            if tag == "fp_line":
+                a, b = pt(*_xy(g, "start")), pt(*_xy(g, "end"))
+                out.append((*a, *b))
+            elif tag == "fp_rect":
+                (x1, y1), (x2, y2) = _xy(g, "start"), _xy(g, "end")
+                c = [pt(x1, y1), pt(x2, y1), pt(x2, y2), pt(x1, y2)]
+                out += [(*c[i], *c[(i + 1) % 4]) for i in range(4)]
+            elif tag == "fp_poly":
+                ps = [pt(x, y) for x, y in _poly(g)]
+                out += [(*ps[i], *ps[(i + 1) % len(ps)]) for i in range(len(ps))] if len(ps) > 1 else []
+            elif tag == "fp_circle":
+                (cx, cy), (ex, ey) = _xy(g, "center"), _xy(g, "end")
+                r = math.hypot(ex - cx, ey - cy)
+                ps = [pt(cx + r * math.cos(k * math.pi / 8), cy + r * math.sin(k * math.pi / 8)) for k in range(16)]
+                out += [(*ps[i], *ps[(i + 1) % 16]) for i in range(16)]
+            elif tag == "fp_arc":
+                a, m, b = pt(*_xy(g, "start")), pt(*_xy(g, "mid")), pt(*_xy(g, "end"))
+                out += [(*a, *m), (*m, *b)]
+        return out
+    return segs_on("CrtYd") or segs_on("Fab")
+
+
 def read_pcb(path) -> Pcb:
     tree = parse_sexpr(Path(path).read_text())
     if not (isinstance(tree, list) and tree and tree[0] == "kicad_pcb"):
@@ -243,6 +284,9 @@ def read_pcb(path) -> Pcb:
                               str(pd[3]), float(size[1]), float(size[2]),
                               _strings(pd, "layers"), dval, _num(pd, "roundrect_rratio"), poly,
                               cx, cy))
+        f.body = _body(fp, fx, fy, fa)
+        f.fields = {str(p[1]): str(p[2]) for p in _find(fp, "property") if len(p) > 2}
+        f.attrs = [str(a) for at in _find(fp, "attr") for a in at[1:] if isinstance(a, str)]
         key = ref if ref and ref not in fps else f"{ref or '?'}@{fx:.3f},{fy:.3f}"
         fps[key] = f
 
@@ -367,3 +411,31 @@ def crosscheck(nl: Netlist, pcb: Pcb) -> CrossCheck:
             owners.setdefault(b, []).append(n)
     shorts = [(b, sorted(ns)) for b, ns in sorted(owners.items()) if len(ns) > 1]
     return CrossCheck(missing, extra, mismatch, nopad, shorts)
+
+
+def netlist_from_pcb(path):
+    """The netlist a KiCad PCB holds, for a board with no exported netlist: one component per
+    footprint (value, footprint, properties; a ``dnp`` or ``exclude_from_sim`` attribute kept as
+    a field) wired by its pads' nets. Board-only footprints (no schematic symbol: fiducials,
+    holes) and pads with no net are left off. The PCB has no symbol
+    library names, so mapping goes by reference, value and fields."""
+    from quirket.io.kicad import Component, Netlist
+
+    pcb = read_pcb(path)
+    comps, nets = {}, {}
+    for key, f in pcb.footprints.items():
+        if not f.ref or "@" in key or f.ref.startswith("#") or "board_only" in f.attrs:
+            continue
+        fields = {k: v for k, v in f.fields.items() if k not in ("Reference", "Value", "Footprint")}
+        if "exclude_from_sim" in f.attrs:
+            fields["exclude_from_sim"] = "1"
+        if "dnp" in f.attrs:
+            fields["DNP"] = "1"
+        c = Component(f.ref, f.value, f.lib_id, fields=fields)
+        for pd in f.pads:
+            if pd.net:
+                c.pins[pd.number] = pd.net
+                if (f.ref, pd.number) not in nets.setdefault(pd.net, []):
+                    nets[pd.net].append((f.ref, pd.number))
+        comps[f.ref] = c
+    return Netlist(str(path), comps, nets, "from the PCB")

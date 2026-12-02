@@ -209,6 +209,56 @@ class ViewerData:
                 "zones": zones, "outline": outline, "bbox": bbox,
                 "board_to_sim": self.board_to_sim, "layout": self.layout()}
 
+    layout_run = None  # what the layout step put in this run's circuit (layout.json), if anything
+
+    def routes(self) -> dict:
+        """The run's board copper: per net its sections (circuit nodes in order along the copper,
+        and the copper itself when the layout step gives it), power nets and skipped nets."""
+        return self.layout_run or {}
+
+    def plane(self, t: float, h: float | None = None) -> dict:
+        """Each power net's copper potential at time ``t``, its pins held at their voltages in
+        the run (`quirket.layout.plane.plane_map`), on a display grid of ``h`` mm."""
+        lay = self.layout_run or {}
+        if not lay.get("power") or self.pcb is None:
+            return {"error": "this run has no power-plane copper (run it with Board copper: "
+                             "signal traces and power planes)"}
+        from quirket.layout.plane import PowerModel, plane_map
+
+        if h is None:
+            xs = [p.cx for f in self.pcb.footprints.values() for p in f.pads] or [0.0, 100.0]
+            ys = [p.cy for f in self.pcb.footprints.values() for p in f.pads] or [0.0, 100.0]
+            h = min(1.0, max(0.2, max(max(xs) - min(xs), max(ys) - min(ys)) / 250))
+        vals = self.values(t)["v"]
+        out = {}
+        for net, p in lay["power"].items():
+            pins = {tuple(k.split(".", 1)): n for k, n in p["pin_nodes"].items()}
+            pm = PowerModel(p.get("net", net), pins, [tuple(r) for r in p["resistors"]],
+                            list(p.get("notes", [])), p.get("cells", 0))
+            nodes = set(pins.values()) | {pm.net}
+            pin_volts = {n: float(vals[n]) for n in nodes if isinstance(vals.get(n), (int, float))}
+            if not pin_volts:
+                continue
+            m = plane_map(self.pcb, pm, pin_volts, h)
+            nominal = pin_volts.get(pm.net, max(pin_volts.values()))
+            v = [c[4] for c in m["cells"]]
+            out[net] = {"nominal": nominal, "layers": m["layers"], "h": m["h"],
+                        "max_drop": (nominal - min(v)) if v else 0.0,
+                        "cells": [[_r(c[0], 4), _r(c[1], 4), _r(c[2], 4), _r(c[3], 4), _r(c[4], 9), c[5]]
+                                  for c in m["cells"]]}
+        return {"t": t, "nets": out}
+
+    def trace_map(self, start: bool = True) -> dict:
+        """Per-track Z0, delay and resistance (`quirket.viewer.layoutview.TraceMap`), with
+        progress while the cross-sections are being solved."""
+        if self.pcb is None:
+            return {"state": "error", "error": "no PCB with this result"}
+        if getattr(self, "_trace_map", None) is None:
+            from quirket.viewer.layoutview import TraceMap, project_root_of
+
+            self._trace_map = TraceMap(self.pcb, project_root_of(self.pcb.source))
+        return self._trace_map.get(start)
+
     def layout(self) -> dict:
         """Per-net routed copper from the M5 net graph (lengths in mm), and pair skews."""
         if self.pcb is None:
