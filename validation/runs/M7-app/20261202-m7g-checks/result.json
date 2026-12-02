@@ -1,0 +1,37 @@
+{
+ "commit": "be370a682a",
+ "checks": [
+  {
+   "check": "G1 BER app vs comms library, 6 rows, max abs dEb/N0 (dB)",
+   "worst": 0.0,
+   "tol": 1e-12,
+   "pass": true
+  },
+  {
+   "check": "G1 rows (rate, carrier: Eb/N0, ISI loss dB)",
+   "worst": 0.0,
+   "tol": null,
+   "pass": true,
+   "note": "4 M low edge: 12.53, 0.00; 4 M centre: 12.53, -0.00; 4 M high edge: 12.53, 0.00; 20 M low edge: 12.57, 0.04; 20 M centre: 12.53, -0.00; 20 M high edge: 12.58, 0.05"
+  },
+  {
+   "check": "G4 report: BER numbers missing from the page (6 rows shown)",
+   "worst": 0.0,
+   "tol": 0.0,
+   "pass": true
+  },
+  {
+   "check": "G2 ideal path, 2 centre rows, max abs ISI loss (dB)",
+   "worst": 0.0005668491948718213,
+   "tol": 0.01,
+   "pass": true
+  },
+  {
+   "check": "G3 rev C, U1..U4 by hand vs automatic, 18964 points, max abs dV and dt",
+   "worst": 0.0,
+   "tol": 0.0,
+   "pass": true
+  }
+ ],
+ "pass": true
+}
