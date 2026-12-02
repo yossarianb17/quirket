@@ -304,3 +304,30 @@ def build_graph(pcb: Pcb, net: str) -> NetGraph:
 def build_graphs(pcb: Pcb, nets=None) -> dict[str, NetGraph]:
     names = nets if nets is not None else sorted({n for n in pcb.nets.values() if n})
     return {n: build_graph(pcb, n) for n in names}
+
+
+def check_connectivity(pcb: Pcb, nl) -> dict:
+    """Quirket's copper connectivity against the design's own netlist (KiCad's): for each net
+    with two or more pads on the board, the pieces its pads fall in (one when the copper joins
+    them all), and every pin whose pad sits on another net in the PCB file.
+
+    Returns ``{"checked": n, "split": {net: pieces}, "wrong_net": [(ref, pin, netlist net,
+    pcb net)], "no_pad": [(ref, pin)]}``."""
+    pad_net = {(f.ref, p.number): p.net for f in pcb.footprints.values() for p in f.pads}
+    out = {"checked": 0, "split": {}, "wrong_net": [], "no_pad": []}
+    for net, pins in nl.nets.items():
+        for r, p in pins:
+            if (r, p) not in pad_net:
+                out["no_pad"].append((r, p))
+            elif pad_net[(r, p)] != net:
+                out["wrong_net"].append((r, p, net, pad_net[(r, p)]))
+        g = build_graph(pcb, net)
+        piece = {x: k for k, c in enumerate(g.components()) for x in c}
+        ids = {n.id for n in g.nodes.values() if n.kind == "pad" and (n.ref, n.pin) in set(pins)}
+        if len(ids) < 2:
+            continue
+        out["checked"] += 1
+        k = len({piece[i] for i in ids})
+        if k > 1:
+            out["split"][net] = k
+    return out

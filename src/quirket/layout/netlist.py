@@ -505,6 +505,58 @@ class CouplingNetwork(Block):
                         b.capacitor(nodes[p][end], nodes[q][end], -C[p, q] / 2)
 
 
+def _chord(p, ux: float, uy: float) -> float:
+    """Length of the line through a pad's centre in board direction (ux, uy), in mm."""
+    if p.shape == "circle":
+        return p.w
+    t = math.radians(p.angle)
+    c, s = math.cos(t), math.sin(t)
+    lx, ly = abs(c * ux - s * uy), abs(s * ux + c * uy)  # direction in the pad's own axes
+    return min(p.w / lx if lx > 1e-12 else math.inf, p.h / ly if ly > 1e-12 else math.inf)
+
+
+def crossed_pad_shunts(g, pcb, params) -> list[tuple[str, str, float]]:
+    """Excess capacitance of pads a track runs across: [(ref, pin, F)].
+
+    Over a pad the line is as wide as the pad, so its capacitance per metre there is that of a
+    line of the pad's width; the track's own C over the pad's length is already in its
+    section, so the pad adds (C'(pad width) - C'(track width)) x pad length, a shunt at the
+    pad's node (the quasi-static model of a short wide section, good while the pad is a small
+    fraction of a wavelength). Its lower inductance is left out. None where the track has no
+    reference plane."""
+    from dataclasses import replace
+
+    pads = {(f.ref, q.number): q for f in pcb.footprints.values() for q in f.pads}
+    segs_at: dict[str, list] = {}
+    for sg in g.segments:
+        segs_at.setdefault(sg.a, []).append(sg)
+        segs_at.setdefault(sg.b, []).append(sg)
+    out = []
+    for a, b in g.links:
+        j, pad = (a, b) if g.nodes[a].kind == "junction" else (b, a)
+        if g.nodes[j].kind != "junction" or g.nodes[pad].kind != "pad":
+            continue
+        on = [sg for sg in segs_at.get(j, []) if sg.mid is None]
+        if len(on) < 2:  # a track end in the pad, not a crossing
+            continue
+        sg = on[0]
+        q = pads.get((g.nodes[pad].ref, g.nodes[pad].pin))
+        n = math.hypot(sg.x2 - sg.x1, sg.y2 - sg.y1)
+        if q is None or n == 0:
+            continue
+        ux, uy = (sg.x2 - sg.x1) / n, (sg.y2 - sg.y1) / n
+        along, across = _chord(q, ux, uy), _chord(q, -uy, ux)
+        if across <= sg.width:
+            continue
+        lt, lw = params(sg), params(replace(sg, width=across))
+        if lt is None or lw is None:
+            continue
+        dc = (lw.c - lt.c) * along * 1e-3
+        if dc > 0:
+            out.append((g.nodes[pad].ref, g.nodes[pad].pin, dc))
+    return out
+
+
 def _why_pieces(pcb, net: str) -> str:
     """Why a net's copper in the file does not join all its pins: zones the file has not filled
     on the net, else routing the file leaves out."""
@@ -716,6 +768,8 @@ def apply_layout(circuit, rows, nl: Netlist, pcb, chosen: list[str],
         model = extract(g, q, pins, home, params, opts.z_tol, coupled=tags, vias=vm)
         model.notes = [f"{n} ({_why_pieces(pcb, raw.get(q, q))})" if n.startswith("not fully routed")
                        else n for n in model.notes]
+        model.shunts += [(model.pin_nodes[(ref, pin)], dc) for ref, pin, dc
+                         in crossed_pad_shunts(g, pcb, params) if (ref, pin) in model.pin_nodes]
         for blk, pname, _d in on:
             base, pp = blk._nets[pname].split(SEP, 1)
             ref, pin = pp.split(".", 1)

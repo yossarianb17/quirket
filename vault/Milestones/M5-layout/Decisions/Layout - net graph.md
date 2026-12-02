@@ -1,5 +1,27 @@
 # Decisions: Layout / net graph
 
+## 2026-12-02: connectivity is checked against KiCad's netlist; a crossed pad adds its excess C
+
+- **What:**
+  - `quirket.layout.check_connectivity(pcb, netlist)` and `validation/connectivity.py`: every
+    net's pads must be one copper piece in the graph and every pad must carry its netlist net.
+  - `crossed_pad_shunts`: a pad a track runs across adds (C'(pad width) - C'(track width)) x
+    pad length as a shunt at its node in the lumped trace model (the quasi-static short wide
+    section; its lower L is left out). A track that ends in a pad adds nothing, as before.
+- **Why:** Sam asked whether the crossing join gives good results; the netlist is the
+  design's own reference for connectivity, and a pad under a line is a wider, lower-impedance
+  stretch, not a bare junction.
+- **Validation:** rev C against its KiCad netlist (52 nets with 2+ pads, none split, none on
+  another net; the board's DRC reports 0 unconnected pads), exact:
+  `test_rev_c_copper_joins_every_net_as_kicad_does`. A private RF board passes the same check
+  locally (notes in the private project folder) and fails it without the crossing join.
+  Excess C: `test_a_crossed_pad_adds_its_excess_capacitance` (stand-in C', exact). The joint
+  against a field solver (openEMS, crossed pad on microstrip) is being run by the RF thread;
+  until it reports, the excess-C model is unvalidated for design conclusions.
+- **Who decided:** Sam asked for both checks ("let's do that real quick"); the model:
+  Claude, confirmed: no
+- **Supersedes:** none
+
 ## 2026-12-02: a track joins the pads and vias it runs across
 
 - **What:** `build_graph` splits a straight track where it runs across a pad of its net on
