@@ -1,0 +1,107 @@
+{
+ "commit": "17f95b7fd0",
+ "checks": [
+  {
+   "check": "P1 generated phase spectrum vs mask, 5 kHz to 5 MHz (dB)",
+   "worst": 0.12656074641967818,
+   "tol": 0.5,
+   "pass": true
+  },
+  {
+   "check": "P1 mean square phase vs mask integral (relative)",
+   "worst": 0.01166165955286036,
+   "tol": 0.03,
+   "pass": true,
+   "rms_deg": 1.8090320085739158
+  },
+  {
+   "check": "P2 carrier loop residual phase variance vs linear theory, B_L 3/10/30 kHz (relative)",
+   "worst": 0.03581806647977004,
+   "tol": 0.05,
+   "pass": true,
+   "rows": [
+    [
+     3000.0,
+     0.0008057938270599188,
+     0.0008134614476844433
+    ],
+    [
+     10000.0,
+     0.000576520714330611,
+     0.0005929445499854469
+    ],
+    [
+     30000.0,
+     0.00037681578063920043,
+     0.0003908139818212994
+    ]
+   ]
+  },
+  {
+   "check": "P3 phase error after a 1 kHz offset vs linear loop (of peak)",
+   "worst": 0.004046480595580166,
+   "tol": 0.02,
+   "pass": true
+  },
+  {
+   "check": "P3 mean phase error over the last 1000 symbols with the offset (rad)",
+   "worst": 1.3262514791428455e-07,
+   "tol": 0.0001,
+   "pass": true
+  },
+  {
+   "check": "P4 carrier loop phase jitter from noise vs linear theory, Es/N0 15 dB (relative)",
+   "worst": 0.00029306305156806545,
+   "tol": 0.1,
+   "pass": true,
+   "sim": 0.0003191462207486041,
+   "theory": 0.00031905271818540156
+  },
+  {
+   "check": "P5 Gardner + carrier loops, 2 kHz and 50 ppm offsets: Eb/N0 penalty at BER 1e-3 (dB)",
+   "worst": 0.047387663776783384,
+   "tol": 0.2,
+   "pass": true,
+   "ber": [
+    0.05366403607666291,
+    0.0015130837239660595,
+    0.00044259089627959414
+   ],
+   "ebn0": [
+    5.5,
+    6.5,
+    7.5
+   ],
+   "slips": [
+    1,
+    0,
+    0
+   ],
+   "blocks": [
+    10,
+    38,
+    128
+   ]
+  },
+  {
+   "check": "P6 phase noise (mask + 17 dB) through the carrier loop: Monte Carlo vs Gaussian phase error prediction at BER 1e-3 (dB)",
+   "worst": 0.08567830394925835,
+   "tol": 0.3,
+   "pass": true,
+   "residual_rms_deg": 9.877105059085546,
+   "sim": 9.058792023813828,
+   "predicted": 8.97311371986457,
+   "slips": [
+    1,
+    0,
+    0
+   ],
+   "blocks": [
+    10,
+    47,
+    74
+   ]
+  }
+ ],
+ "pass": true
+}
