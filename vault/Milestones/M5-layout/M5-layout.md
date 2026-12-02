@@ -1,7 +1,7 @@
 ---
 milestone: M5-layout
 phase: 5
-status: in progress (stage A gate passed)
+status: in progress (stage B gate passed)
 release_of_record: none yet
 ---
 # M5-layout
@@ -11,18 +11,20 @@ release_of_record: none yet
 ## Goal
 Layout-aware simulation: the copper in `.kicad_pcb` becomes circuit elements between the pins
 of each net (trace R, L, C, delay, vias, coupling, plane resistance), so a run sees the board
-instead of ideal wires. Off by default; existing runs and gates do not change.
+instead of ideal wires, for any KiCad board and stackup (rev C is the validation example).
+Off by default; existing runs and gates do not change.
 
 ## Requirements (Sam's words, dated)
 - 2026-12-01: "yeah lets look at M5"
 - 2026-12-01: first target, chosen on the decision card: "Rev C RS422 first"
+- 2026-12-02: "the app is the goal ... the boards we are analyzing are just examples"
 
 ## Stages and gate (proposed, confirmed: no)
 | Stage | Scope | Gate (reference, tolerance) | Status |
 |---|---|---|---|
 | A | `quirket.layout`: per-net graph, routed lengths | G1: DRC 0 unconnected; `build/pair_skew.txt`, 0.01 mm | pass ([[Run 20261201-m5a-checks]]) |
-| B | Cross-sections: R, L, C, G per metre; 2D field solver; plane resistance | G2: Cohn stripline, M6 microstrip, Z0 2 % / delay 1 %; G3: rho L/(wt), FEM, 1 % | not started |
-| C | Pins split per net, pi sections and `TLine`, `[layout]` option, rev C report | G5: ngspice on the same extracted netlist, 1 % / 50 ps | not started |
+| B | Cross-sections: Z0, delay, L, C per metre for any stackup; DC R per metre | G2: Cohn stripline 0.5 %, M6 microstrip 1 %, openEMS ([[Validation - field reference]]) Z0 2 % / delay 1 % | pass ([[Run 20261202-m5b-checks]]) |
+| C | Pins split per net, pi sections and `TLine`, `[layout]` option, power-net resistance mesh, rev C report | G5: ngspice on the same extracted netlist, 1 % / 50 ps; G3: plane R vs rho L/(wt) and mesh convergence, 1 % | not started |
 | D | Coupling (new mutual element), vias, return-path findings | G4: via closed forms vs EM, 20 %; G6: measured 5 V at a VCC pin, 10 mV (if a board exists) | not started |
 
 Plan: [[Layout - plan and first target]], plan doc
@@ -30,7 +32,7 @@ https://claude.ai/artifact/EeiYoCmdPocSQP5zq2AH12.
 
 ## Design today
 Per-net copper graph: [[Layout - net graph]], shown in the viewer's Layout tab
-([[Viewer - layout tab]]). Expected effect on rev C is small (longest signal route 48.6 mm, about 0.3 ns,
+([[Viewer - layout tab]]); cross-sections [[Layout - cross-sections]]. Expected effect on rev C is small (longest signal route 48.6 mm, about 0.3 ns,
 against a 31 ns bit); rev C proves the plumbing and gives 5 V droop and crosstalk numbers.
 
 ## Split with M6 stage D (proposed, confirmed: no)
@@ -41,7 +43,7 @@ gated on the SP4T and LNA boards (results outside the public repo). M5 does not 
 ## Open items
 - [ ] Sam: approve the M5 / M6-D split
 - [ ] Sam: a built rev C and a meter, for G6?
-- [ ] Sam: own 2D field solver as the offset-stripline reference, or a tool he trusts?
+- [x] Sam: field reference is openEMS (2026-12-02)
 - [ ] Sam: can the rev C EM results in the SP4T note be M6-D's reference?
 
 ## Links
