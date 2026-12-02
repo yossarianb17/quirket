@@ -88,9 +88,25 @@ def test_sparameter_block_follows_the_lumped_filter():
 def test_switch_blend_from_settled_states_matches_quasi_static():
     # a memoryless switch: mid-blend states are rebuilt from the settled throws (rf_anchors),
     # and a network with no memory must give the quasi-static envelope at every step
-    from tests.test_rf_envelope import spdt
+    from quirket import Block, Digital
+    from quirket.rf.blocks import SPnT
 
-    r = spdt().run(2e-6, rf_points=201)
+    class Toggle(Block):
+        a = Digital(out=True)
+
+        async def process(self):
+            self.a.set(0)
+            await self.delay(1e-6)
+            self.a.set(1)
+
+    c = Circuit("spdt")
+    c.add(Toggle("CTL", a="SEL"))
+    c.add(RFSource("SRC", out="IN", f=2e9, p_dbm=0.0))
+    c.add(SPnT("SW", throws=2, controls=1, table={(0,): 1, (1,): 2}, rfc="IN", rf1="O1",
+               rf2="O2", c1="SEL", t_switch=100e-9))
+    c.add(RFLoad("L1", inp="O1"))
+    c.add(RFLoad("L2", inp="O2"))
+    r = c.run(2e-6, rf_points=201)
     d = r.rf.dynamic(5e-9)
     states = {k[0] for k in d.keys}
     assert any(0.0 < k[2] < 1.0 for k in states)  # the run passes through blend states
