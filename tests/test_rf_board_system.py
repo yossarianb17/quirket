@@ -59,7 +59,7 @@ def board(d, cap=False):
 pcb = "board.kicad_pcb"
 netlist_from_pcb = true
 [blocks]
-U1 = {{ touchstone = "att.s2p" }}
+U1 = { touchstone = "att.s2p" }
 [layout]
 nets = ["RF_IN", "RF_OUT"]
 [rf]
