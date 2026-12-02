@@ -170,7 +170,7 @@ def test_tests_step_runs_and_lists_results(app):
         '[[board]]\nname = "a"\ntouchstone = "thru.s2p"\n\n[[board]]\nname = "b"\ntouchstone = "thru.s2p"\n\n'
         '[[link]]\nfrom = "a.P2"\nto = "b.P1"\n\n[run]\nstop = 2e-6\n')
     call("/api/app/open", {"path": str(ws)})
-    assert set(call("/api/app/tests")) == {"transient", "sparams"}
+    assert {"transient", "sparams", "verify", "verify_sparams", "compare"} == set(call("/api/app/tests"))
     m = _wait(call, call("/api/app/run", {"test": "transient", "params": {"stop": "auto"}})["id"])
     assert m["status"] == "done", m.get("error")
     assert m["files"] == ["result.qres"] and (Path(m["dir"]) / "result.qres").exists()
@@ -184,3 +184,69 @@ def test_tests_step_runs_and_lists_results(app):
     assert bad["status"] == "failed" and "no net 'nope'" in bad["error"]
     assert [r["id"] for r in call("/api/app/runs")["runs"]][:3] == [bad["id"], s["id"], m["id"]]
     assert "unknown test" in call("/api/app/run", {"test": "x"})["error"]
+
+
+def _ws_channel(tmp, n_bytes=1):
+    ws = tmp / "ch"
+    ws.mkdir()
+    (ws / "quirket.toml").write_text(
+        f'[[board]]\nname = "ch"\nblock = "quirket.boards.rs422:channel_board"\n'
+        f'params = {{ length = 1.0, baud = 1000000, n_bytes = {n_bytes} }}\n\n[run]\nstop = 1.6e-5\n')
+    return ws
+
+
+def test_verify_against_a_csv_and_compare_two_runs(app):
+    """Stage E: a CSV reference (here the run itself, then offset by 10 mV) and run vs run."""
+    from quirket.results import load
+
+    call, tmp, _ = app
+    ws = _ws_channel(tmp)
+    call("/api/app/open", {"path": str(ws)})
+    a = _wait(call, call("/api/app/run", {"test": "transient"})["id"])
+    r = load(Path(a["dir"]) / "result.qres")
+    t, y = r.v("ch/RXA").t, r.v("ch/RXA").y
+    (ws / "same.csv").write_text("t,ch/RXA\n" + "\n".join(f"{x:.17g},{v:.17g}" for x, v in zip(t, y)))
+    (ws / "off.csv").write_text("t ch/RXA\n" + "\n".join(f"{x:.17g} {v + 0.01:.17g}" for x, v in zip(t, y)))
+    ok = _wait(call, call("/api/app/run", {"test": "verify", "params": {"nets": "ch/RXA", "reference": "same.csv"}})["id"])
+    assert ok["status"] == "done", ok.get("error")
+    assert ok["summary"]["pass"] and ok["summary"]["nets"][0]["tube_err_V"] == 0.0
+    off = _wait(call, call("/api/app/run", {"test": "verify", "params": {"nets": "ch/RXA", "reference": "off.csv",
+                                                                         "tol_pct": "0.1"}})["id"])
+    assert off["summary"]["nets"][0]["tube_err_V"] == pytest.approx(0.01, abs=1e-9)
+    assert not off["summary"]["pass"]
+    cmp_ = _wait(call, call("/api/app/run", {"test": "compare", "params": {
+        "run_a": a["id"], "run_b": ok["id"], "nets": "ch/RXA, ch/TXA"}})["id"])
+    assert cmp_["status"] == "done", cmp_.get("error")
+    assert all(x["max_abs_V"] == 0.0 for x in cmp_["summary"]["nets"])  # the same project, run twice
+    bad = _wait(call, call("/api/app/run", {"test": "verify", "params": {"nets": "ch/RXA", "reference": "nope.csv"}})["id"])
+    assert bad["status"] == "failed"
+
+
+def test_verify_sparams_of_two_linked_boards(app):
+    """Two 2-ports with S21 = 0.5 (matched) in cascade against a file with S21 = 0.25."""
+    call, tmp, _ = app
+    ws = tmp / "rf"
+    ws.mkdir()
+    (ws / "half.s2p").write_text("# GHz S RI R 50\n1 0 0 0.5 0 0.5 0 0 0\n2 0 0 0.5 0 0.5 0 0 0\n")
+    (ws / "quarter.s2p").write_text("# GHz S RI R 50\n1 0 0 0.25 0 0.25 0 0 0\n2 0 0 0.25 0 0.25 0 0 0\n")
+    (ws / "quirket.toml").write_text(
+        '[[board]]\nname = "lna"\ntouchstone = "half.s2p"\n\n[[board]]\nname = "sw"\ntouchstone = "half.s2p"\n\n'
+        '[[link]]\nfrom = "lna.P2"\nto = "sw.P1"\n')
+    call("/api/app/open", {"path": str(ws)})
+    m = _wait(call, call("/api/app/run", {"test": "verify_sparams", "params": {
+        "ports": "lna/P1, sw/P2", "reference": "quarter.s2p", "tol_db": "0.01"}})["id"])
+    assert m["status"] == "done", m.get("error")
+    assert m["summary"]["pass"] and m["summary"]["worst_db"] < 1e-6
+
+
+@pytest.mark.reference
+def test_verify_against_ngspice(app):
+    from quirket.io import ngspice
+
+    if not ngspice.available():
+        pytest.skip("ngspice not installed")
+    call, tmp, _ = app
+    call("/api/app/open", {"path": str(_ws_channel(tmp))})
+    m = _wait(call, call("/api/app/run", {"test": "verify", "params": {"nets": "ch/TXA, ch/RXA"}})["id"])
+    assert m["status"] == "done", m.get("error")
+    assert m["summary"]["pass"] and "reference.cir" in m["files"]

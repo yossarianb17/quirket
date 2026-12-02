@@ -273,14 +273,23 @@ class System:
         circuit = self.build()
         if self.stop is None:
             raise ValueError("no stop time: set [run] stop = <seconds>")
-        record = self.config.get("run", {}).get("record", "all")
-        result = circuit.run(self.stop, record=record, **kw)
+        rcfg = self.config.get("run", {})
+        record = rcfg.get("record", "all")
+        result = circuit.run(self.stop, record=record, **{**solver_options(rcfg), **kw})
         if save_to is not None:
             from quirket.results import save
 
             save(result, save_to, {"project": str(self.path), "system": True,
                                    "pcb": str(self.file("pcb") or "")})
         return circuit, result
+
+
+SOLVER_KEYS = ("method", "reltol", "abstol_v", "abstol_i", "max_step", "first_step")
+
+
+def solver_options(rcfg: dict) -> dict:
+    """Solver settings a ``[run]`` table may give (``reltol = 1e-5`` ...); the rest default."""
+    return {k: rcfg[k] for k in SOLVER_KEYS if k in rcfg}
 
 
 def _rel(entry, sys_root: Path, proj_root: Path):

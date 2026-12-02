@@ -1,0 +1,16 @@
+# The M1 RS422 channel (one AM26C31 driver, 10 m lossless twisted pair, AM26C32 receiver,
+# 120 ohm termination, 16 PRBS bytes at 115.2 kbit/s) as a one-board system, with M1's solver
+# settings. The app's Verify test compares it with ngspice the way validation/m1_gate.py does.
+
+[system]
+name = "m1_channel"
+
+[[board]]
+name = "ch"
+block = "quirket.boards.rs422:channel_board"
+params = { length = 10.0, baud = 115200, model = "lossless", n_bytes = 16 }
+
+[run]
+stop = 0.0014324431666666666   # quirket.boards.rs422.stop_time(10.0, 115200, 16)
+reltol = 1e-5                  # as M1 (Q_RELTOL)
+record = "all"

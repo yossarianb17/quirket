@@ -253,7 +253,9 @@ class Project:
         stop = rcfg.get("stop", "auto")
         stop = self.stop_auto if stop == "auto" else float(stop)
         record = rcfg.get("record", "all")
-        result = circuit.run(stop, record=record, **kw)
+        from quirket.system import solver_options
+
+        result = circuit.run(stop, record=record, **{**solver_options(rcfg), **kw})
         if save_to is not None:
             from quirket.results import save
 

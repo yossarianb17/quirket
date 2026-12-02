@@ -35,3 +35,17 @@ def make_channel(length_m=10.0, baud=115_200, data=None, n_bytes=12, terminated=
 
 def frame_time(n_bytes: int, baud: float) -> float:
     return 10 * n_bytes / baud
+
+
+def channel_board(c, length=10.0, baud=115_200, model="lossless", n_bytes=16):
+    """The M1 channel (``make_channel``) as a Python board for a system (M7): its blocks are
+    added to ``c``; no ports. ``stop_time`` gives the M1 stop for the same settings."""
+    for blk in make_channel(length, baud, n_bytes=n_bytes, cable_model=model).blocks.values():
+        blk._bound = {}
+        c.add(blk)
+    return {}
+
+
+def stop_time(length, baud, n_bytes):
+    """M1's stop: start bits, ``n_bytes`` 8N1 frames, 3 idle bits and three cable delays."""
+    return (2 + 10 * n_bytes + 3) / baud + 3 * length * 5.05e-9

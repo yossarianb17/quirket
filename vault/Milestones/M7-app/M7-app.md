@@ -29,7 +29,7 @@ that drive new tools and grow the block library.
 | B | App shell: Import, Parts, built-in code editor | each rev C part shows the mapping report's rule; fresh import flags the same parts | done: `tests/test_app.py` |
 | C | System view: zoomable blocks, layout by board / type / schematic, connect boards by hand | each net drawn between exactly its parts; each link drawn once | done (drawn by construction; model checked in `tests/test_app.py`) |
 | D | Tests and Results: test picker, run library, viewer tabs | app-started run equals the CLI run | done: [[Run 20261202-m7d-checks]] |
-| E | Verification tests (block or board vs a reference file), compare runs | rev C channel 1 verification reproduces the M1 result | not started |
+| E | Verification tests (block or board vs a reference file), compare runs | M1 channel through the app's Verify reproduces the M1 gate (rev C has no ngspice reference; see [[App - verification]]) | [[Run 20261202-m7e-checks]] |
 
 ## Design today
 - Workflow, answers, technology: [[App - plan]]
@@ -37,6 +37,7 @@ that drive new tools and grow the block library.
 - Stage A gate (A2 failed as written, A2b proposed): [[App - stage A gate]]
 - App page, actions, files it writes: [[App - shell]]
 - Tests, run folders and manifests, results: [[App - tests and results]]
+- Verify (ngspice, CSV, Touchstone) and Compare: [[App - verification]]
 
 ## Open items
 - [ ] Sam: accept A2b (1e-5 V) as the stage A voltage check? [[App - stage A gate]]

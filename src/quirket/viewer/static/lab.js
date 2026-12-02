@@ -671,8 +671,9 @@ function testsPage(){
     ${busy ? `<p class="note">Running <b>${esc(busy.title)}</b> (${esc(busy.id)})…</p>` : ""}
     ${M.error ? `<p class="err">The project does not build: ${esc(M.error)}</p>` : ""}
     <div class="cards">${Object.entries(TESTS).map(([k, t]) => `<div class="card"><b>${esc(t.title)}</b><p class="note">${esc(t.doc)}</p>
-      <table>${Object.entries(t.params).map(([pk, p]) => `<tr><td class="sub">${esc(p.label)}</td><td><input class="txt" data-tp="${k}.${pk}" value="${esc(p.default)}" size="18"${pk === "ports" ? ` list="netlist" placeholder="${esc(netHint())}"` : ""}></td></tr>`).join("")}</table>
+      <table>${Object.entries(t.params).map(([pk, p]) => `<tr><td class="sub">${esc(p.label)}</td><td><input class="txt" data-tp="${k}.${pk}" value="${esc(p.default)}" size="18"${pk === "ports" || pk === "nets" ? ` list="netlist" placeholder="${esc(netHint())}"` : pk.startsWith("run_") ? ' list="runlist" placeholder="a transient run id"' : ""}></td></tr>`).join("")}</table>
       <div class="row"><button class="btn pri" data-run="${k}"${busy || M.error ? " disabled" : ""}>Run</button></div></div>`).join("")}</div>
+    <datalist id="runlist">${RUNS.filter(r => (r.files || []).includes("result.qres")).map(r => `<option value="${esc(r.id)}">`).join("")}</datalist>
     <datalist id="netlist">${allNets().slice(0, 400).map(n => `<option value="${esc(n)}">`).join("")}</datalist></div>`;
 }
 function allNets(){
@@ -717,6 +718,17 @@ function runSummary(r){
     ${s.uart_received.length ? `<h3>UART bytes received</h3><table><tr><th>Receiver</th><th>Bytes</th><th>First bytes</th></tr>${s.uart_received.map(x => `<tr><td>${esc(x.name)}</td><td class="num">${x.bytes}</td><td class="mono">${esc(x.hex)}</td></tr>`).join("")}</table>` : ""}
     ${s.uart_sent.length ? `<h3>UART bytes sent</h3><table><tr><th>Sender</th><th>Bytes</th><th>First bytes</th></tr>${s.uart_sent.map(x => `<tr><td>${esc(x.name)}</td><td class="num">${x.bytes}</td><td class="mono">${esc(x.hex)}</td></tr>`).join("")}</table>` : ""}
 `;
+  if (r.test === "verify") return `<p class="sub">Against ${esc(s.reference)}: each net within ${(s.tol_rel * 100).toFixed(3)} % of the reference peak-to-peak, after letting the run slide up to ±${fmt(s.slide_s)}s (tube error).</p>
+    <p style="font-size:15px;font-weight:600;color:${s.pass ? "var(--k-library)" : "var(--bad)"}">${s.pass ? "Pass" : "Fail"}</p>
+    <table><tr><th>Net</th><th>Reference p-p</th><th>Tube error</th><th>% of p-p</th><th></th></tr>${s.nets.map(x => `<tr><td>${esc(x.net)}</td><td class="num">${fmt(x.pp_V)}V</td><td class="num">${fmt(x.tube_err_V)}V</td><td class="num">${(x.tube_err_rel * 100).toFixed(3)}</td><td style="color:${x.pass ? "var(--k-library)" : "var(--bad)"}">${x.pass ? "pass" : "FAIL"}</td></tr>`).join("")}</table>
+    <h3>${esc(s.chart.net)}</h3>${timeChart(s.chart.series)}
+    <div class="row" style="margin-top:10px"><button class="btn" id="openview">Open this run's waveforms and board</button></div><div id="viewer"></div>`;
+  if (r.test === "compare") return `<p class="sub">Run A ${esc(s.run_a)} and run B ${esc(s.run_b)}.</p>
+    <table><tr><th>Net</th><th>Largest difference</th><th>With ±${fmt(s.slide_s)}s slide</th></tr>${s.nets.map(x => `<tr><td>${esc(x.net)}</td><td class="num">${fmt(x.max_abs_V)}V</td><td class="num">${fmt(x.tube_err_V)}V</td></tr>`).join("")}</table>
+    <h3>${esc(s.chart.net)}</h3>${timeChart(s.chart.series)}`;
+  if (r.test === "verify_sparams") return `<p class="sub">Against ${esc(s.reference)}, every Sij within ${s.tol_db} dB at the file's ${s.freqs.length} frequencies.</p>
+    <p style="font-size:15px;font-weight:600;color:${s.pass ? "var(--k-library)" : "var(--bad)"}">${s.pass ? "Pass" : "Fail"} (worst ${s.worst_db.toFixed(3)} dB)</p>
+    <table><tr><th>Term</th><th>Largest difference (dB)</th><th></th></tr>${s.rows.map(x => `<tr><td>${x.s}</td><td class="num">${x.max_db.toFixed(4)}</td><td style="color:${x.pass ? "var(--k-library)" : "var(--bad)"}">${x.pass ? "pass" : "FAIL"}</td></tr>`).join("")}</table>${dbChart(s)}`;
   if (r.test === "sparams") return `<p class="sub">Ports ${s.ports.map(esc).join(", ")}, z0 ${s.z0} Ω, ${s.freqs.length} points; saved as <span class="mono">${esc(r.files[0])}</span>.</p>${dbChart(s)}`;
   return "";
 }
@@ -740,6 +752,26 @@ function dbChart(s){
     leg += `<span><span class="dot" style="background:${c}"></span>${name}</span>`;
   }
   return `<div class="legend" style="margin:8px 0">${leg}</div><svg viewBox="0 0 ${W} ${Hc}" style="width:100%;max-width:${W}px;background:var(--panel);border:1px solid var(--line);border-radius:8px">${g}<text x="12" y="${Hc / 2}" fill="var(--quiet)" font-size="11" transform="rotate(-90 12 ${Hc / 2})" text-anchor="middle">dB</text></svg>`;
+}
+function timeChart(series){
+  const W = 760, Hc = 300, L = 56, R = 16, T = 14, B = 40;
+  const pts = Object.values(series).flat();
+  if (!pts.length) return "";
+  let x0 = Math.min(...pts.map(p => p[0])), x1 = Math.max(...pts.map(p => p[0]));
+  let y0 = Math.min(...pts.map(p => p[1])), y1 = Math.max(...pts.map(p => p[1]));
+  const pad = (y1 - y0) * 0.08 || 1; y0 -= pad; y1 += pad; if (x1 === x0) x1 = x0 + 1;
+  const X = v => L + (v - x0) / (x1 - x0) * (W - L - R), Y = v => T + (y1 - v) / (y1 - y0) * (Hc - T - B);
+  let g = "";
+  for (let k = 0; k <= 4; k++){ const v = y0 + k * (y1 - y0) / 4, u = x0 + k * (x1 - x0) / 4;
+    g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(v) + 4}" text-anchor="end" fill="var(--quiet)" font-size="11">${fmt(+v.toPrecision(3))}</text>`
+      + `<text x="${X(u)}" y="${Hc - B + 16}" text-anchor="middle" fill="var(--quiet)" font-size="11">${fmt(+u.toPrecision(3))}s</text>`; }
+  let k = 0, leg = "";
+  for (const [name, ps] of Object.entries(series)){
+    const c = SCOL[k++ % SCOL.length];
+    g += `<path fill="none" stroke="${c}" stroke-width="${k === 1 ? 2.2 : 1.2}" opacity=".9" d="${ps.map((p, i) => (i ? "L" : "M") + X(p[0]).toFixed(1) + " " + Y(p[1]).toFixed(1)).join("")}"><title>${esc(name)}</title></path>`;
+    leg += `<span><span class="dot" style="background:${c}"></span>${esc(name)}</span>`;
+  }
+  return `<div class="legend" style="margin:8px 0">${leg}</div><svg viewBox="0 0 ${W} ${Hc}" style="width:100%;max-width:${W}px;background:var(--panel);border:1px solid var(--line);border-radius:8px">${g}<text x="12" y="${Hc / 2}" fill="var(--quiet)" font-size="11" transform="rotate(-90 12 ${Hc / 2})" text-anchor="middle">V</text></svg>`;
 }
 function resultsPage(){
   if (M.kind === "none") return `<div class="page"><h2>Results</h2><p class="note">Open a workspace first.</p></div>`;
