@@ -1,0 +1,103 @@
+{
+ "commit": "af3ce74742",
+ "checks": [
+  {
+   "check": "E1 BPSK Monte Carlo vs theory, 0-8 dB (binomial z)",
+   "worst": 1.467555441875433,
+   "tol": 4.0,
+   "pass": true,
+   "min_errors": 1000
+  },
+  {
+   "check": "E2 BPSK semi-analytic vs theory, 0-11 dB (relative)",
+   "worst": 0.0003784811700808799,
+   "tol": 0.003,
+   "pass": true,
+   "evm_db": -58.86903523635665
+  },
+  {
+   "check": "E1 QPSK Monte Carlo vs theory, 0-8 dB (binomial z)",
+   "worst": 1.6573000717414985,
+   "tol": 4.0,
+   "pass": true,
+   "min_errors": 1003
+  },
+  {
+   "check": "E2 QPSK semi-analytic vs theory, 0-11 dB (relative)",
+   "worst": 0.0005405481240308152,
+   "tol": 0.003,
+   "pass": true,
+   "evm_db": -58.95285575914633
+  },
+  {
+   "check": "E3 QPSK through a dispersive band-pass: Monte Carlo vs semi-analytic (binomial z)",
+   "worst": 1.8040481875496166,
+   "tol": 4.0,
+   "pass": true,
+   "points": 9,
+   "evm_db": -27.83349376543988,
+   "loss_at_1e3_db": 0.07638380797878686
+  },
+  {
+   "check": "E5c decision noise variance vs semi-analytic assumption (sigmas)",
+   "worst": 0.3650985043007842,
+   "tol": 4.0,
+   "pass": true,
+   "relative": 0.0020169033452511753
+  },
+  {
+   "check": "E4 Channel.apply vs direct FIR convolution (relative)",
+   "worst": 3.863256618353508e-06,
+   "tol": 0.0001,
+   "pass": true
+  },
+  {
+   "check": "E5a matched pad noise figure vs its loss (dB)",
+   "worst": 0.0,
+   "tol": 1e-09,
+   "pass": true
+  },
+  {
+   "check": "E5b Friis cascade vs closed form (dB)",
+   "worst": 0.0,
+   "tol": 1e-12,
+   "pass": true
+  },
+  {
+   "check": "E6 fractional delay (7.4 samples): semi-analytic vs theory (relative)",
+   "worst": 0.00036742726940452997,
+   "tol": 0.003,
+   "pass": true,
+   "delay_error_samples": 0.0002411364316081254
+  },
+  {
+   "check": "E6 delay found, error in samples",
+   "worst": 0.0002411364316081254,
+   "tol": null,
+   "pass": true
+  },
+  {
+   "check": "E7 ber_table vs a direct Link (dB)",
+   "worst": 0.0,
+   "tol": 1e-12,
+   "pass": true,
+   "isi_loss_db": 1.7420485014319098,
+   "nf_loss_db": 2.0000000000000018
+  },
+  {
+   "check": "E8a extended vs original network inside the data (|dS|)",
+   "worst": 0.0,
+   "tol": 1e-12,
+   "pass": true
+  },
+  {
+   "check": "E8b unknown flags: wrong flags (series block past its data must be flagged, inside never, 1 Gohm stub never)",
+   "worst": 0.0,
+   "tol": 0.0,
+   "pass": true,
+   "flagged": 35,
+   "expected": 35
+  }
+ ],
+ "pass": true
+}
