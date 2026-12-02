@@ -1,0 +1,133 @@
+{
+ "openems": "from source, thliebig/openEMS-Project",
+ "f_band_hz": [
+  500000000.0,
+  2000000000.0
+ ],
+ "cases": {
+  "F.Cu 0.20 mm pair, 0.20 mm gap, over In1: even": {
+   "xs": {
+    "layer": "F.Cu",
+    "width": 0.2,
+    "kind": "microstrip",
+    "plane_above": null,
+    "plane_below": "In1.Cu",
+    "gap_left": null,
+    "gap_right": null,
+    "coverage": 1.0
+   },
+   "gap_mm": 0.2,
+   "mode": "even",
+   "coarse": {
+    "z0": 85.59740855089699,
+    "z0_spread": 0.6176201858415027,
+    "delay_s_per_m": 5.991637768397392e-09,
+    "cells": 1063893,
+    "seconds": 230.3,
+    "hmin_um": 6.0
+   },
+   "fine": {
+    "z0": 85.6658192949603,
+    "z0_spread": 0.6162496256274466,
+    "delay_s_per_m": 5.987585039306183e-09,
+    "cells": 1766187,
+    "seconds": 472.2,
+    "hmin_um": 4.0
+   },
+   "mesh_change_z0": 0.0007992151307085749
+  },
+  "F.Cu 0.20 mm pair, 0.20 mm gap, over In1: odd": {
+   "xs": {
+    "layer": "F.Cu",
+    "width": 0.2,
+    "kind": "microstrip",
+    "plane_above": null,
+    "plane_below": "In1.Cu",
+    "gap_left": null,
+    "gap_right": null,
+    "coverage": 1.0
+   },
+   "gap_mm": 0.2,
+   "mode": "odd",
+   "coarse": {
+    "z0": 56.1138816415832,
+    "z0_spread": 0.838025558845878,
+    "delay_s_per_m": 5.369664843845821e-09,
+    "cells": 1063893,
+    "seconds": 209.2,
+    "hmin_um": 6.0
+   },
+   "fine": {
+    "z0": 56.451237951919495,
+    "z0_spread": 2.2154884967880832,
+    "delay_s_per_m": 5.3419451010409016e-09,
+    "cells": 1766187,
+    "seconds": 514.7,
+    "hmin_um": 4.0
+   },
+   "mesh_change_z0": 0.006011993832312212
+  },
+  "In2 0.20 mm pair, 0.20 mm gap, In1 and B.Cu: even": {
+   "xs": {
+    "layer": "In2.Cu",
+    "width": 0.2,
+    "kind": "stripline",
+    "plane_above": "In1.Cu",
+    "plane_below": "B.Cu",
+    "gap_left": null,
+    "gap_right": null,
+    "coverage": 1.0
+   },
+   "gap_mm": 0.2,
+   "mode": "even",
+   "coarse": {
+    "z0": 69.5266047618244,
+    "z0_spread": 1.8518897662288225,
+    "delay_s_per_m": 6.923698344688693e-09,
+    "cells": 1768800,
+    "seconds": 216.6,
+    "hmin_um": 6.0
+   },
+   "fine": {
+    "z0": 69.56460760136994,
+    "z0_spread": 1.7281238310307856,
+    "delay_s_per_m": 6.921998454625322e-09,
+    "cells": 2959926,
+    "seconds": 399.0,
+    "hmin_um": 4.0
+   },
+   "mesh_change_z0": 0.0005465942091624765
+  },
+  "In2 0.20 mm pair, 0.20 mm gap, In1 and B.Cu: odd": {
+   "xs": {
+    "layer": "In2.Cu",
+    "width": 0.2,
+    "kind": "stripline",
+    "plane_above": "In1.Cu",
+    "plane_below": "B.Cu",
+    "gap_left": null,
+    "gap_right": null,
+    "coverage": 1.0
+   },
+   "gap_mm": 0.2,
+   "mode": "odd",
+   "coarse": {
+    "z0": 44.1087767037304,
+    "z0_spread": 0.6657340451222211,
+    "delay_s_per_m": 6.815712440749533e-09,
+    "cells": 1768800,
+    "seconds": 100.3,
+    "hmin_um": 6.0
+   },
+   "fine": {
+    "z0": 44.31735880525501,
+    "z0_spread": 0.929963014035522,
+    "delay_s_per_m": 6.798568821357034e-09,
+    "cells": 2959926,
+    "seconds": 234.4,
+    "hmin_um": 4.0
+   },
+   "mesh_change_z0": 0.004728811749317385
+  }
+ }
+}
