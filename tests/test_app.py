@@ -172,7 +172,7 @@ def test_tests_step_runs_and_lists_results(app):
         '[[board]]\nname = "a"\ntouchstone = "thru.s2p"\n\n[[board]]\nname = "b"\ntouchstone = "thru.s2p"\n\n'
         '[[link]]\nfrom = "a.P2"\nto = "b.P1"\n\n[run]\nstop = 2e-6\n')
     call("/api/app/open", {"path": str(ws)})
-    assert {"transient", "sparams", "verify", "verify_sparams", "compare"} == set(call("/api/app/tests"))
+    assert {"transient", "sparams", "verify", "verify_sparams", "ber", "compare"} == set(call("/api/app/tests"))
     m = _wait(call, call("/api/app/run", {"test": "transient", "params": {"stop": "auto"}})["id"])
     assert m["status"] == "done", m.get("error")
     assert m["files"] == ["result.qres"] and (Path(m["dir"]) / "result.qres").exists()
@@ -365,3 +365,82 @@ def test_touchstone_board_summary_for_the_system_view(tmp_path):
     t = Workspace(tmp_path).model()["boards"][0]["touchstone"]
     assert (t["fmin"], t["fmax"], t["ports"], t["trace"]) == (1e9, 3e9, 2, "S21")
     assert t["db"] == [pytest.approx(-6.0206, abs=1e-3)] * 2
+
+
+# ---- stage F: the rest of Parts and Results ------------------------------------------------------
+def test_give_parts_a_library_part_an_sparameter_file_or_leave_them_out(app):
+    call, tmp, _ = app
+    ws = tmp / "ws"
+    call("/api/app/open", {"path": str(ws), "create": True})
+    call("/api/app/add_board", {"source": str(REVC / "kicad" / "rs422_uart.kicad_pro")})
+    (ws / "thru.s2p").write_text("# GHz S RI R 50\n1 0 0 1 0 1 0 0 0\n2 0 0 1 0 1 0 0 0\n")
+    names = [p["name"] for p in call("/api/app/parts")["parts"]]
+    assert "AM26C31" in names and len(names) == len(set(names))
+    b = "rs422_uart"
+    r = call("/api/app/map_part", {"board": b, "ref": "A1", "kind": "skip", "reason": "the Mega is its own board"})
+    assert r["rule"] == "skipped in the project" and r["history"]["undo"] == "model of A1"
+    r = call("/api/app/map_part", {"board": b, "ref": "R1", "kind": "touchstone", "file": "thru.s2p",
+                                   "ports": {"1": "1", "2": "2"}})
+    assert r["rule"] == "S-parameters" and r["blocks"] == ["R1"]
+    r = call("/api/app/map_part", {"board": b, "ref": "U1", "kind": "part", "part": "AM26C31"})
+    assert r["rule"] == "part library" and len(r["blocks"]) == 4
+    assert "no part 'NOPE'" in call("/api/app/map_part", {"board": b, "ref": "U2", "kind": "part", "part": "NOPE"})["error"]
+    assert "give a pin for each" in call("/api/app/map_part", {"board": b, "ref": "R2", "kind": "touchstone",
+                                                               "file": "thru.s2p", "ports": {"1": "1"}})["error"]
+    parts = {p["ref"]: p for p in call("/api/app/model")["boards"][0]["parts"]}
+    assert parts["A1"]["kind"] == "skipped" and parts["A1"]["flag"] == "the Mega is its own board"
+    assert parts["R1"]["kind"] == "project" and parts["R1"]["blocks"][0]["cls"].startswith("SParams")
+    models = call("/api/app/model")["boards"][0]["models"]
+    assert models["U1"] == {"part": "AM26C31"} and models["A1"] == {"skip": "the Mega is its own board"}
+    call("/api/app/map_part", {"board": b, "ref": "A1", "kind": "none"})
+    assert next(p for p in call("/api/app/model")["boards"][0]["parts"] if p["ref"] == "A1")["kind"] == "needs"
+    for _ in range(4):
+        call("/api/app/undo", {})
+    assert call("/api/app/model")["boards"][0]["models"] == {}
+
+
+def test_single_board_project_part_models(tmp_path):
+    import tomllib
+
+    from quirket.app.workspace import Workspace
+
+    ws = tmp_path / "revc"
+    shutil.copytree(REVC, ws, ignore=shutil.ignore_patterns("runs"))
+    w = Workspace(ws)
+    w.map_part(None, "R9", "skip")
+    assert tomllib.loads((ws / "quirket.toml").read_text())["blocks"] == {"R9": "skip"}
+    row = next(p for p in w.model()["boards"][0]["parts"] if p["ref"] == "R9")
+    assert row["kind"] == "skipped" and row["rule"] == "skipped in the project"
+
+
+def _rf_ws(tmp, s21=1.0):
+    ws = tmp / "rf"
+    ws.mkdir()
+    (ws / "a.s2p").write_text(f"# GHz S RI R 50\n1 0 0 {s21} 0 {s21} 0 0 0\n3 0 0 {s21} 0 {s21} 0 0 0\n")
+    (ws / "quirket.toml").write_text('[[board]]\nname = "a"\ntouchstone = "a.s2p"\n\n[[board]]\nname = "b"\n'
+                                     'touchstone = "a.s2p"\n\n[[link]]\nfrom = "a.P2"\nto = "b.P1"\n')
+    return ws
+
+
+def test_ber_through_two_thrus_is_the_ideal_curve_and_its_report(app):
+    from quirket.comms import ideal_ebn0
+
+    call, tmp, _ = app
+    call("/api/app/open", {"path": str(_rf_ws(tmp))})
+    m = _wait(call, call("/api/app/run", {"test": "ber", "params": {
+        "ports": "a/P1, b/P2", "rates": "10e6", "nf_db": "3"}})["id"])
+    assert m["status"] == "done", m.get("error")
+    s = m["summary"]
+    assert s["band"] == [1e9, 3e9] and [r["position"] for r in s["rows"]] == ["low edge", "centre", "high edge"]
+    centre = s["rows"][1]
+    assert not centre["unknown_data"] and s["rows"][0]["unknown_data"]  # the edge rows reach past the data
+    assert abs(centre["isi_loss_db"]) < 0.01 and abs(centre["gain_db"]) < 1e-6
+    assert centre["ebn0_db"] - ideal_ebn0(1e-6) == pytest.approx(centre["total_loss_db"])
+    assert centre["nf_loss_db"] == pytest.approx(10 * __import__("math").log10(1 + 10 ** 0.3 - 1), abs=0.01)
+    assert (Path(m["dir"]) / "ber.json").exists()
+    r = call("/api/app/report", {"id": m["id"]})
+    assert Path(r["file"]).name == "report.html" and Path(r["file"]).exists()
+    assert f"{centre['ebn0_db']:.2f} dB" in r["html"] and "<svg" in r["html"] and m["id"] in r["html"]
+    bad = _wait(call, call("/api/app/run", {"test": "ber", "params": {"ports": "a/P1", "rates": "1e6"}})["id"])
+    assert "input net and the output net" in bad["error"]
+    assert "Status failed" in call("/api/app/report", {"id": bad["id"]})["html"]

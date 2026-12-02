@@ -427,28 +427,68 @@ class Workspace:
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(code, encoding="utf-8")
         spec = f"{self._rel(f)}:{cls}"
+        self.map_part(board, ref, spec)
+        return {"file": self._rel(f), "spec": spec}
+
+    def _blocks_text(self, board: str | None, ref: str, entry) -> str:
+        """The open file's text with ``ref``'s ``[blocks]`` entry set (None: removed)."""
         text = self._text()
         if self.kind() == "system":
             for s, e, h in _tables(text):
                 seg = text[s:e]
-                if h == "[[board]]" and re.search(rf'(?m)^name\s*=\s*"{re.escape(board)}"', seg):
+                if h == "[[board]]" and re.search(rf'(?m)^name\s*=\s*"{re.escape(board or "")}"', seg):
                     seg = re.sub(rf'(?m)^blocks\.{re.escape(toml_key(ref))}\s*=.*\n', "", seg)
-                    m = re.search(r"(?m)^name\s*=.*\n", seg)
-                    seg = seg[:m.end()] + f"blocks.{toml_key(ref)} = {toml_value(spec)}\n" + seg[m.end():]
-                    self._write(text[:s] + seg + text[e:])
-                    return {"file": self._rel(f), "spec": spec}
+                    if entry is not None:
+                        m = re.search(r"(?m)^name\s*=.*\n", seg)
+                        seg = seg[:m.end()] + f"blocks.{toml_key(ref)} = {toml_value(entry)}\n" + seg[m.end():]
+                    return text[:s] + seg + text[e:]
             raise ValueError(f"no board {board!r}")
         tabs = [(s, e) for s, e, h in _tables(text) if h == "[blocks]"]
-        line = f"{toml_key(ref)} = {toml_value(spec)}\n"
+        line = f"{toml_key(ref)} = {toml_value(entry)}\n" if entry is not None else ""
         if tabs:
             s, e = tabs[0]
             seg = re.sub(rf"(?m)^{re.escape(toml_key(ref))}\s*=.*\n", "", text[s:e])
             nl = seg.index("\n") + 1
-            text = text[:s] + seg[:nl] + line + seg[nl:] + text[e:]
-        else:
-            text = text.rstrip("\n") + "\n\n[blocks]  # parts given blocks in the app\n" + line
-        self._write(text)
-        return {"file": self._rel(f), "spec": spec}
+            return text[:s] + seg[:nl] + line + seg[nl:] + text[e:]
+        if not line:
+            return text
+        return text.rstrip("\n") + "\n\n[blocks]  # parts given models in the app\n" + line
+
+    def map_part(self, board: str | None, ref: str, entry) -> dict:
+        """Give part ``ref`` a model in ``[blocks]``: a block (``"file.py:Class"``), a library
+        part (``{part = ...}``), an S-parameter file (``{touchstone = ..., ports = {...}}``) or
+        ``"skip"``; None removes the entry. Refused if the part's rule would then fail."""
+        new = self._blocks_text(board, ref, entry)
+        cfg = tomllib.loads(new)
+        try:
+            if self.kind() == "system":
+                from quirket.system import System
+
+                sysm = System(self.path, cfg)
+                sysm.build()
+                rows = [r for b, r in sysm.rows if b == board]
+            else:
+                from quirket import project as qp
+
+                pr = qp.Project(self.path, cfg)
+                pr.build()
+                rows = pr.rows
+        except Exception as e:  # noqa: BLE001 - any build error is shown in the app
+            raise ValueError(f"not saved, the project would not build: {type(e).__name__}: {e}") from None
+        row = next((r for r in rows if r.ref == ref), None)
+        if row is None:
+            raise ValueError(f"no part {ref!r}")
+        skip = entry == "skip" or (isinstance(entry, dict) and "skip" in entry)
+        if entry is not None and not skip and not row.blocks:
+            raise ValueError(f"not saved: {row.flag or 'the part got no blocks'}")
+        self._write(new)
+        return {"ref": ref, "rule": row.rule, "blocks": list(row.blocks)}
+
+    def library_parts(self) -> list[dict]:
+        from quirket.library import LIBRARY
+
+        return [{"name": p.name, "description": p.description, "patterns": p.patterns}
+                for p in sorted({id(p): p for p in LIBRARY.values()}.values(), key=lambda p: p.name)]
 
     def save_source(self, file: str, code: str) -> dict:
         """Save edits to a block file that belongs to this project (library files are read-only)."""

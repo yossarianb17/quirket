@@ -17,13 +17,14 @@ from quirket.core.block import Analog, Digital, Param
 KINDS = {"part library": "library", "passive": "passive", "pull (digital)": "passive",
          "KiCad Sim fields": "passive", "fixture": "fixture", "connector": "port",
          "project block": "project", "excluded in KiCad": "skipped", "mechanical": "skipped",
-         "crystal": "skipped", "Quirket field": "library"}
+         "crystal": "skipped", "Quirket field": "library", "skipped in the project": "skipped",
+         "S-parameters": "project"}
 
 
 def part_kind(row) -> str:
     """library / passive / project / fixture / port / skipped / needs: how a part was filled."""
     if row.rule in KINDS and (row.blocks or row.rule in ("connector", "fixture", "excluded in KiCad",
-                                                          "mechanical", "crystal")):
+                                                          "mechanical", "crystal", "skipped in the project")):
         return KINDS[row.rule]
     return "needs"
 
@@ -157,6 +158,7 @@ def _board_from_project(name, pr, circuit, classes, prefix=""):
     return {"name": name, "kind": "project", "source": str(pr.path), "pcb": str(pcb or ""),
             "sch": str(sch or ""), "parts": parts, "attached": attached, "fixtures": fixtures,
             "supplies": pr.config.get("supply", []), "overrides": pr.config.get("params", {}),
+            "models": dict(pr.config.get("blocks", {})),
             "stimulus": pr.config.get("stimulus", {}), "stop_auto": pr.stop_auto}
 
 
