@@ -41,6 +41,44 @@ def _frac(z, pos, half: int = 16):
     return np.sum(z[ii] * w, axis=1)
 
 
+def sync_symbols(z, sym, use, base: int, sps: int, max_d: int):
+    """Data-aided timing and gain on a matched-filter output ``z``: the sample offset (whole
+    samples from ``-sps`` to ``max_d``, then fractional by golden section on band-limited
+    interpolation) that maximises the correlation with the known symbols ``sym[use]``, and
+    the complex gain there. Returns (decision positions, gain, offset in samples)."""
+    k = np.arange(sym.size)
+    best, best_d = -1.0, 0
+    for d in range(-sps, max_d + 1):
+        ii = base + d + k[use] * sps
+        if ii[0] < 0 or ii[-1] >= z.size:
+            continue
+        c = abs(np.vdot(sym[use], z[ii]))
+        if c > best:
+            best, best_d = c, d
+
+    def corr(mu):
+        return abs(np.vdot(sym[use], _frac(z, base + best_d + mu + k[use] * sps)))
+
+    a_, b_ = -0.75, 0.75
+    g = (np.sqrt(5.0) - 1.0) / 2.0
+    c1, c2 = b_ - g * (b_ - a_), a_ + g * (b_ - a_)
+    f1, f2 = corr(c1), corr(c2)
+    for _ in range(30):
+        if f1 > f2:
+            b_, c2, f2 = c2, c1, f1
+            c1 = b_ - g * (b_ - a_)
+            f1 = corr(c1)
+        else:
+            a_, c1, f1 = c1, c2, f2
+            c2 = a_ + g * (b_ - a_)
+            f2 = corr(c2)
+    mu = (a_ + b_) / 2.0
+    idx = base + best_d + mu + k * sps
+    zk = _frac(z, idx)
+    gain = np.vdot(sym[use], zk[use]) / np.vdot(sym[use], sym[use])
+    return idx, complex(gain), best_d + mu
+
+
 def q_func(x):
     return 0.5 * erfc(np.asarray(x, dtype=float) / np.sqrt(2.0))
 
@@ -122,7 +160,6 @@ class Link:
         x = m.modulate(self.sym)
         z = self._filter(x)
         base = m.h.size - 1
-        k = np.arange(self.sym.size)
         use = np.zeros(self.sym.size, dtype=bool)
         if sync is None:
             use[self.guard:self.sym.size - self.guard] = True
@@ -130,36 +167,8 @@ class Link:
             use[sync] = True
         max_d = min(z.size - base - (self.sym.size - 1) * m.sps - 1,
                     int(np.ceil(abs(self.channel.delay) * self.fs)) + 4 * m.sps)
-        best, best_d = -1.0, 0
-        for d in range(-m.sps, max_d + 1):
-            ii = base + d + k[use] * m.sps
-            if ii[0] < 0 or ii[-1] >= z.size:
-                continue
-            c = abs(np.vdot(self.sym[use], z[ii]))
-            if c > best:
-                best, best_d = c, d
-        # fractional timing: maximise the correlation between whole samples (golden section on
-        # band-limited interpolation of the matched-filter output)
-        def corr(mu):
-            return abs(np.vdot(self.sym[use], _frac(z, base + best_d + mu + k[use] * m.sps)))
-
-        a_, b_ = -0.75, 0.75
-        g = (np.sqrt(5.0) - 1.0) / 2.0
-        c1, c2 = b_ - g * (b_ - a_), a_ + g * (b_ - a_)
-        f1, f2 = corr(c1), corr(c2)
-        for _ in range(30):
-            if f1 > f2:
-                b_, c2, f2 = c2, c1, f1
-                c1 = b_ - g * (b_ - a_)
-                f1 = corr(c1)
-            else:
-                a_, c1, f1 = c1, c2, f2
-                c2 = a_ + g * (b_ - a_)
-                f2 = corr(c2)
-        mu = (a_ + b_) / 2.0
-        idx = base + best_d + mu + k * m.sps
+        idx, gain, d = sync_symbols(z, self.sym, use, base, m.sps, max_d)
         zk = _frac(z, idx)
-        gain = np.vdot(self.sym[use], zk[use]) / np.vdot(self.sym[use], self.sym[use])
         zn = zk / gain
         # noise path: white noise through the channel and the matched filter, in the frequency
         # domain (a fractional delay has long sinc tails that a short impulse would cut off)
@@ -170,7 +179,7 @@ class Link:
                            / abs(gain) ** 2)
         err = zn[use] - self.sym[use]
         evm = np.sqrt(np.mean(np.abs(err) ** 2) / np.mean(np.abs(self.sym[use]) ** 2))
-        out = {"z": zn, "gain": complex(gain), "delay": (best_d + mu) / self.fs, "idx": idx, "raw": z,
+        out = {"z": zn, "gain": complex(gain), "delay": d / self.fs, "idx": idx, "raw": z,
                "noise_gain": noise_gain, "evm_db": float(20 * np.log10(max(evm, 1e-30))),
                "use": use}
         if sync is None:
