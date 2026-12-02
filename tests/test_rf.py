@@ -214,3 +214,31 @@ def test_touchstone_header_pinout():
     assert pinout("MODEL: RLM-63-2W+\nPORT-1= PIN 4,PORT-2= PIN 1.") == {"1": "4", "2": "1"}
     assert pinout("PIN OUT: PORT 1 - PIN 2, PORT 2 - PIN 8, GROUND - PADDLE") == {"1": "2", "2": "8"}
     assert pinout("Created with skrf\nfreq ReS11 ImS11") == {}
+
+
+def test_qpc6044_matches_its_datasheet_tables():
+    """Library QPC6044 against Qorvo's Rev. J p. 2 tables (reference: the datasheet; tolerance
+    0.01 dB at each table frequency): insertion loss, RFC-RFx and RFx-RFx isolation, on and
+    off return loss; the 2-pin truth table picks the throw."""
+    import numpy as np
+
+    from quirket.library import LIBRARY
+    from quirket.parts import qorvo as q
+
+    f = q.QPC6044_F
+    for on in (1, 4):
+        s = q.qpc6044_state(on, f).s
+        db = lambda x: -20 * np.log10(np.abs(x))
+        off = 2 if on == 1 else 1
+        assert np.allclose(db(s[:, on, 0]), q.QPC6044_IL, atol=0.01)
+        assert np.allclose(db(s[:, 0, 0]), q.QPC6044_RL_ON, atol=0.01)
+        assert np.allclose(db(s[:, off, 0]), q.QPC6044_ISO_C, atol=0.01)
+        assert np.allclose(db(s[:, off, on]), q.QPC6044_ISO_X, atol=0.01)
+        assert np.allclose(db(s[:, off, off]), q.QPC6044_RL_OFF, atol=0.01)
+        assert np.linalg.svd(s, compute_uv=False).max() <= 1 + 1e-9  # passive
+    pins = {"22": "C", "14": "A1", "11": "A2", "8": "A3", "5": "A4", "17": "V1", "18": "V2",
+            "19": "GND"}
+    (sw,) = LIBRARY["QPC6044"].make("U1", pins)
+    assert sw.table[(1, 0)] == 1 and sw.table[(0, 0)] == 4 and sw.rf1.net == "A1"
+    with pytest.raises(ValueError, match="3-pin"):
+        LIBRARY["QPC6044"].make("U1", {**pins, "19": "V3"})

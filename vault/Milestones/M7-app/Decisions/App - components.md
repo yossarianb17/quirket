@@ -158,6 +158,56 @@ confirmed: no
 - **Who decided:** Claude, under Sam's rule; confirmed: no.
 - **Supersedes:** port k on pin k as the only default.
 
+## 2026-12-02: Library parts QPC6044, SN74LVC2G17, SN74LVC1G14; 0 ohm links; logic inputs
+
+- **What:**
+  - `parts/qorvo.py` adds QPC6044, an SP4T with 2-pin control. Its S comes from the Rev. J
+    (May 2022) p. 2 tables, and its truth table and 150 ns switching time from p. 3. Qorvo
+    publishes no phase, so the phase is assumed (confirmed: no). With V3 not grounded the part
+    is refused.
+  - `parts/ti.py` adds SN74LVC2G17 (SCES381O) and SN74LVC1G14 (SCES218AA). TI gives only min
+    and max thresholds and tpd, so the model takes the middle of each range at VCC 3 V / 3.3 V
+    (confirmed: no).
+  - `library.adapt_logic_inputs`: a Schmitt input on a net that only logic drives becomes a
+    logic input. The engine keeps analog and digital nets apart, and a logic edge crosses both
+    thresholds at once anyway.
+  - 0 ohm resistors are links (rule "0 ohm link"). Their two nets become one node, and the
+    net higher in the sheet hierarchy keeps its name.
+- **Why:** under Sam's rule, parts a private board needed go into the library, citing the
+  datasheet, in place of a hand-written board model. 0 ohm jumpers made the solver fail
+  ("resistance must be > 0").
+- **Validation:**
+  - QPC6044 against the datasheet tables: every IL, isolation and return loss within 0.01 dB
+    at the six table frequencies, and S passive.
+  - Schmitt parts against SCES381O / SCES218AA 5.5: switching voltage of a slow ramp within
+    5 mV of the model thresholds, and inverter delay exact.
+- **Evidence:**
+  - `tests/test_rf.py::test_qpc6044_matches_its_datasheet_tables`
+  - `tests/test_kicad_import.py::test_schmitt_parts_switch_at_their_datasheet_thresholds`
+  - `tests/test_kicad_import.py::test_zero_ohm_links_join_their_nets`
+- **Fixed on the way:** the circuit's error message for a net with both analog and digital
+  pins named `LogicOut` / `LogicIn` bridges, which do not exist.
+- **Who decided:** Claude, under Sam's rule; confirmed: no.
+- **Supersedes:** none
+
+## 2026-12-02: Frequency-domain tests run in a state set by conditions
+
+- **What:** the S-parameter, Verify S-parameters and bit error rate tests take `conditions`
+  (`NET=volts`, for example a connector's control pins) and a `settle` time. Each net gets
+  an ideal source, and the board runs in time so its logic settles. Each stateful RF block
+  (SPnT, RFAmp) keeps its settled state for the analysis (`rf_initial`, which `build` reads).
+  With no conditions, switches stay in their power-on state, all throws off.
+- **Why:** a switched board in an S-parameter run had every throw off, and the only way to
+  set a band was board code.
+- **Validation:** reference is QPC6044 Rev. J at 450 MHz, tolerance 0.01 dB. On a synthetic
+  board, BAND0/BAND1 drive SN74LVC2G17 buffers into the QPC6044. The selected throw shows the
+  0.87 dB insertion loss and a terminated other throw the 66 dB isolation. This found a
+  0.05 dB error from interpolating the switch's frequency grid, fixed by putting the table
+  frequencies on the grid.
+- **Evidence:** `tests/test_app.py::test_sparams_in_a_state_the_conditions_set`.
+- **Who decided:** Claude, under Sam's rule; confirmed: no.
+- **Supersedes:** none
+
 ## History
 | date | decision | replaced because | who |
 |---|---|---|---|
@@ -167,3 +217,5 @@ confirmed: no
 | 2026-12-02 | Board gaps become app features | Sam: "stop doing these obfuscated workarounds" | Sam |
 | 2026-12-02 | covered_by mapping choice | a board needed a hand-written through class | Claude, confirmed: no |
 | 2026-12-02 | S-parameter ports from the file's header pin-out | vendor files with reversed ports | Claude, confirmed: no |
+| 2026-12-02 | QPC6044 / LVC2G17 / LVC1G14 library parts; 0 ohm links; logic inputs | a board needed them | Claude, confirmed: no |
+| 2026-12-02 | Conditions for frequency-domain tests | switches were all off in S-parameter runs | Claude, confirmed: no |

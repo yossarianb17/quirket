@@ -407,3 +407,50 @@ def test_app_maps_a_part_as_covered(tmp_path):
     out = ws.map_part(None, "C3", {"covered_by": "U2"})
     assert out["rule"] == "covered by another model"
     assert 'C3 = { covered_by = "U2" }' in (tmp_path / "quirket.toml").read_text()
+
+
+def test_schmitt_parts_switch_at_their_datasheet_thresholds():
+    """SN74LVC2G17 / SN74LVC1G14 library parts (reference: TI SCES381O and SCES218AA section
+    5.5, the middle of the VT+ / VT- ranges at VCC 3 V; tolerance: the switching voltage of a
+    slow ramp within 5 mV). A 1G14 fed by the 2G17's logic output becomes a logic input."""
+    from quirket import Circuit
+    from quirket.blocks import Resistor, VSource
+    from quirket.library import LIBRARY, adapt_logic_inputs
+
+    c = Circuit("schmitt")
+    c.add(VSource("VIN", "IN", "GND", pwl=[(0, 0.0), (1e-3, 3.3), (2e-3, 0.0)]))
+    c.add(Resistor("RL", "IN", "GND", 1e6))
+    for b in LIBRARY["SN74LVC2G17"].make("U1", {"1": "IN", "6": "Y1", "2": "GND", "5": "V3"}):
+        c.add(b)
+    for b in LIBRARY["SN74LVC1G14"].make("U2", {"2": "Y1", "4": "YN", "3": "GND", "5": "V3"}):
+        c.add(b)
+    assert adapt_logic_inputs(c) == ["U2.A"]
+    r = c.run(2e-3, max_step=2e-6)
+    up, down = r.d("Y1").edges(1)[0], r.d("Y1").edges(-1)[0]
+    assert abs(up / 1e-3 * 3.3 - 1.65) < 5e-3 and abs((2e-3 - down) / 1e-3 * 3.3 - 1.05) < 5e-3
+    assert abs(r.d("YN").edges(-1)[0] - up - 3.05e-9) < 1e-12
+    assert abs(r.d("YN").edges(1)[-1] - down - 3.05e-9) < 1e-12
+
+
+def test_zero_ohm_links_join_their_nets(tmp_path):
+    """A 0 ohm resistor is a link: its two nets become one node (the higher-level net name is
+    kept), and its row says so; a 0 ohm part given a model in [blocks] is left alone."""
+    from quirket import project as qp
+
+    (tmp_path / "j.net").write_text("""(export (version "E")
+  (components (comp (ref "R1") (value "0R")) (comp (ref "R2") (value "50")) (comp (ref "J1") (value "SMA")))
+  (nets
+    (net (code "1") (name "/IN") (node (ref "J1") (pin "1")) (node (ref "R1") (pin "1")))
+    (net (code "2") (name "/CH/RFC") (node (ref "R1") (pin "2")) (node (ref "R2") (pin "1")))
+    (net (code "3") (name "GND") (node (ref "R2") (pin "2")) (node (ref "J1") (pin "2")))))
+""")
+    (tmp_path / "quirket.toml").write_text('[board]\nname = "j"\nnetlist = "j.net"\n')
+    pr = qp.load(tmp_path / "quirket.toml")
+    c = pr.build()
+    assert "R1" not in c.blocks and c.blocks["R2"]._nets["a"] == "IN"
+    row = next(r for r in pr.rows if r.ref == "R1")
+    assert row.rule == "0 ohm link"
+    (tmp_path / "quirket.toml").write_text('[board]\nname = "j"\nnetlist = "j.net"\n\n[blocks]\n'
+                                           'R1 = { skip = "kept apart" }\n')
+    c = qp.load(tmp_path / "quirket.toml").build()
+    assert c.blocks["R2"]._nets["a"] == "CH/RFC"

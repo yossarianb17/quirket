@@ -78,6 +78,31 @@ def _led(i_s, n):
 # Model note: vault/Shared/Models/LTST-C191KGKT.md.
 register(Part("LTST-C191KGKT", ["LTST-C191KGKT*"], _led(3.2e-19, 2.0),
               "green 0603 LED, diode fitted to VF = 2.0 V at 20 mA (DS22-2000-228 fig. 2)"))
+def _qpc6044(ref, pins, **kw):
+    from quirket.parts.qorvo import QPC6044
+
+    if pins.get("19") not in (None, "", "GND"):
+        raise ValueError("QPC6044 with 3-pin control (V3, pin 19, not grounded) is not modelled")
+    return bind_by_number(QPC6044, ref, pins, **kw)
+
+
+def _ti(cls_name):
+    def make(ref, pins, **kw):
+        from quirket.parts import ti
+
+        return bind_by_number(getattr(ti, cls_name), ref, pins, **kw)
+    return make
+
+
+register(Part("SN74LVC2G17", ["SN74LVC2G17*", "74LVC2G17*"], _ti("SN74LVC2G17"),
+              "TI dual Schmitt-trigger buffer, 6-pin SC70/SOT-23 (SCES381O)",
+              aliases=["ti.SN74LVC2G17"]))
+register(Part("SN74LVC1G14", ["SN74LVC1G14*", "74LVC1G14*"], _ti("SN74LVC1G14"),
+              "TI single Schmitt-trigger inverter, 5-pin SC70/SOT-23 (SCES218AA)",
+              aliases=["ti.SN74LVC1G14"]))
+register(Part("QPC6044", ["QPC6044*"], _qpc6044,
+              "Qorvo absorptive SP4T 5 MHz-6 GHz, 2-pin control (V3 grounded), QFN-24; "
+              "S from the Rev. J tables (no published phase)", aliases=["qorvo.QPC6044"]))
 register(Part("ATmega2560", ["ATMEGA2560*"],
               lambda ref, pins, **kw: bind_by_number(ATmega2560, ref, pins, **kw),
               "Microchip ATmega2560, TQFP-100 pin numbers", aliases=["microchip.ATmega2560"]))
@@ -147,6 +172,40 @@ def _passive_kind(comp: Component) -> str | None:
         except ValueError:
             return None
     return None
+
+
+def is_zero_ohm(comp: Component) -> bool:
+    """A 0 ohm resistor (a jumper link): a resistor whose value parses to 0."""
+    if _passive_kind(comp) != "R":
+        return False
+    try:
+        return _value(comp.value) == 0.0
+    except ValueError:
+        return False
+
+
+def zero_ohm_merges(nl, skip=()) -> dict[str, str]:
+    """Nets that 0 ohm links join: {dropped: kept}, raw netlist names. Of each link's two nets
+    the one higher in the sheet hierarchy (fewer '/'), then the shorter name, is kept, so a
+    connector's net keeps its name. Parts in ``skip`` (given a model in the project) stay."""
+    merges: dict[str, str] = {}
+
+    def root(n):
+        while n in merges:
+            n = merges[n]
+        return n
+
+    for ref, comp in sorted(nl.components.items()):
+        own = any(k.lower().startswith(("sim.", "quirket")) or k.lower() in ("exclude_from_sim", "dnp")
+                  for k in comp.fields)  # an earlier rule decides these
+        if ref in skip or own or not is_zero_ohm(comp):
+            continue
+        a, b = (root(comp.pins.get(p, "")) for p in ("1", "2"))
+        if not a or not b or a == b:
+            continue
+        keep, drop = sorted((a, b), key=lambda n: (n.strip("/").count("/"), len(n), n))
+        merges[drop] = keep
+    return {d: root(d) for d in merges}
 
 
 def default_rules(params: dict | None = None) -> list[Rule]:
@@ -227,6 +286,7 @@ def default_rules(params: dict | None = None) -> list[Rule]:
         Rule("excluded in KiCad", excluded, lambda c, p: "excluded from simulation in KiCad"),
         Rule("KiCad Sim fields", lambda c: bool(_field(c, "Sim.Device")), sim_fields),
         Rule("part library", library_match, library_make),
+        Rule("0 ohm link", is_zero_ohm, lambda c, p: "0 ohm link: its two nets are one node"),
         Rule("passive", lambda c: _passive_kind(c) is not None, passive),
         Rule("connector", is_connector,
              lambda c, p: "board edge; a fixture or supply attaches to its nets"),
@@ -264,6 +324,43 @@ def bridge_pull_resistors(circuit, rails=("+5V", "+3V3", "VCC", "GND")):
                 done.append(name)
                 break
     return done
+
+
+def adapt_logic_inputs(circuit):
+    """Make a Schmitt input a logic input where its net is otherwise all logic.
+
+    The engine keeps analog and digital nets apart. A Schmitt-trigger part (``GATES``) watches
+    an analog voltage, but on a board its input may be fed by another logic output; there a
+    logic edge crosses both thresholds at once, so the input becomes a logic input. Returns the
+    pins changed, as ``block.pin``. Call after every block is added.
+    """
+    domains: dict[str, set] = {}
+    for blk in circuit.blocks.values():
+        for pname, pin in blk.pins().items():
+            net = blk._nets.get(pname)
+            if net:
+                domains.setdefault(net, set()).add((blk.name, pname, pin.domain))
+    changed = []
+    for name, blk in list(circuit.blocks.items()):
+        gates = getattr(blk, "GATES", None)
+        if not gates:
+            continue
+        logic = []
+        for a in gates:
+            net = blk._nets.get(a)
+            others = {d for b, p, d in domains.get(net, ()) if (b, p) != (name, a)}
+            if net and "digital" in others and not others - {"digital"}:
+                logic.append(a)
+        if logic:
+            kw = {k: v for k, v in blk._params.items()}
+            nets = {p: n for p, n in blk._nets.items() if n}
+            del circuit.blocks[name]
+            cls = getattr(blk, "schmitt_class", type(blk))
+            prior = tuple(getattr(blk, "logic_inputs", ()))
+            circuit.add(cls(name, logic_inputs=prior + tuple(a for a in logic if a not in prior),
+                            **nets, **kw))
+            changed += [f"{name}.{a}" for a in logic]
+    return changed
 
 
 def tie_rail_inputs(circuit, rails=("+5V", "+3V3", "VCC", "GND")):

@@ -18,7 +18,8 @@ KINDS = {"part library": "library", "passive": "passive", "pull (digital)": "pas
          "KiCad Sim fields": "passive", "fixture": "fixture", "connector": "port",
          "project block": "project", "excluded in KiCad": "skipped", "mechanical": "skipped",
          "crystal": "skipped", "Quirket field": "library", "skipped in the project": "skipped",
-         "S-parameters": "project", "covered by another model": "covered"}
+         "S-parameters": "project", "covered by another model": "covered",
+         "0 ohm link": "passive"}
 
 
 def part_kind(row) -> str:
@@ -26,7 +27,7 @@ def part_kind(row) -> str:
     filled."""
     if row.rule in KINDS and (row.blocks or row.rule in ("connector", "fixture", "excluded in KiCad",
                                                           "mechanical", "crystal", "skipped in the project",
-                                                          "covered by another model")):
+                                                          "covered by another model", "0 ohm link")):
         return KINDS[row.rule]
     return "needs"
 

@@ -626,3 +626,53 @@ def test_footprint_body_from_courtyard(tmp_path):
     pos = pcb_positions(tmp_path / "b.kicad_pcb")
     assert pos["R1"][:4] == pytest.approx([10.0, 20.0, 3.0, 1.4])
     assert pos["R2"][2:4] == pytest.approx([2.0, 7.0])  # turned 90 degrees: the 7 x 2 box stands up
+
+
+SW_NET = """(export (version "E")
+  (components
+    (comp (ref "U1") (value "QPC6044"))
+    (comp (ref "U2") (value "SN74LVC2G17DCKR"))
+    (comp (ref "R1") (value "100k")) (comp (ref "R2") (value "100k"))
+    (comp (ref "R3") (value "50")) (comp (ref "R4") (value "50")) (comp (ref "R5") (value "50")))
+  (nets
+    (net (code "1") (name "/RFC") (node (ref "U1") (pin "22")))
+    (net (code "2") (name "/A1") (node (ref "U1") (pin "14")))
+    (net (code "3") (name "/A2") (node (ref "U1") (pin "11")) (node (ref "R3") (pin "1")))
+    (net (code "4") (name "/A3") (node (ref "U1") (pin "8")) (node (ref "R4") (pin "1")))
+    (net (code "5") (name "/A4") (node (ref "U1") (pin "5")) (node (ref "R5") (pin "1")))
+    (net (code "6") (name "/V1") (node (ref "U1") (pin "17")) (node (ref "U2") (pin "6")))
+    (net (code "7") (name "/V2") (node (ref "U1") (pin "18")) (node (ref "U2") (pin "4")))
+    (net (code "8") (name "/BAND0") (node (ref "U2") (pin "1")) (node (ref "R1") (pin "1")))
+    (net (code "9") (name "/BAND1") (node (ref "U2") (pin "3")) (node (ref "R2") (pin "1")))
+    (net (code "10") (name "+3V3") (node (ref "U2") (pin "5")))
+    (net (code "11") (name "GND") (node (ref "U1") (pin "19")) (node (ref "U2") (pin "2"))
+      (node (ref "R1") (pin "2")) (node (ref "R2") (pin "2")) (node (ref "R3") (pin "2"))
+      (node (ref "R4") (pin "2")) (node (ref "R5") (pin "2")))))
+"""
+
+
+def test_sparams_in_a_state_the_conditions_set(tmp_path):
+    """S-parameter tests can set nets first (a connector's control pins): the board settles in
+    time, the Schmitt buffers drive the switch's controls, and the switch keeps that state.
+    Reference: QPC6044 Rev. J insertion loss at 450 MHz (0.87 dB) on the throw the truth table
+    picks, isolation (66 dB) on another with the rest in 50 ohm; tolerance 0.01 dB."""
+    from quirket.app.runs import run_sparams
+
+    (tmp_path / "sw.net").write_text(SW_NET)
+    (tmp_path / "quirket.toml").write_text('[board]\nname = "sw"\nnetlist = "sw.net"\n\n'
+                                           '[[supply]]\nname = "V"\nnet = "+3V3"\nvolts = 3.3\n')
+
+    def s21(cond, port):
+        out = tmp_path / f"o{abs(hash(cond))}{port}"
+        out.mkdir(exist_ok=True)
+        r = run_sparams(tmp_path / "quirket.toml", out, {
+            "ports": f"RFC, {port}", "f_start": "4.5e8", "f_stop": "4.6e8", "points": "2",
+            "conditions": cond, "settle": "2e-6"})["summary"]
+        return r["db"]["S21"][0], r.get("state", {})
+
+    il, state = s21("BAND0=3.3, BAND1=0", "A1")  # (V1, V2) = (1, 0): RF1
+    assert abs(il + 0.87) < 0.01 and state["U1"] == "(1, 1, 1.0)"
+    iso, _ = s21("BAND0=0, BAND1=3.3", "A1")  # RF2 on: A1 isolated
+    assert abs(iso + 66) < 0.01
+    off, state = s21("", "A1")  # no conditions: power-on, all off
+    assert off < -60 and state == {}

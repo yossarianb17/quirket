@@ -52,7 +52,12 @@ from quirket.blocks import Resistor, VSource
 from quirket.bridges import TwistedPair
 from quirket.digital import UartRx, UartTx, prbs_bytes
 from quirket.io.kicad import build_circuit, read_netlist, read_project
-from quirket.library import bridge_pull_resistors, default_rules, tie_rail_inputs
+from quirket.library import (
+    adapt_logic_inputs,
+    bridge_pull_resistors,
+    default_rules,
+    tie_rail_inputs,
+)
 from quirket.parts.ti import AM26C31, AM26C32
 
 # ---------------------------------------------------------------------------------------------
@@ -342,6 +347,10 @@ class Project:
         netlist = self.netlist
         rails = {"GND", *(s["net"] for s in cfg.get("supply", []))}
         merges = covered_merges(netlist, cfg.get("blocks", {}), rails)
+        from quirket.library import zero_ohm_merges
+
+        links = zero_ohm_merges(merge_nets(netlist, merges), skip=set(cfg.get("blocks", {})))
+        merges = {d: links.get(k, k) for d, k in merges.items()} | links
         if merges:
             from quirket.io.kicad import net_name
 
@@ -387,6 +396,7 @@ class Project:
         if self.layout is not None:  # a power net's pin nodes are rails too
             rails = (*rails, *sorted(self.layout.power_nodes - set(rails)))
         self.ties = tie_rail_inputs(circuit, rails)
+        self.logic_inputs = adapt_logic_inputs(circuit)
         self.pulls = bridge_pull_resistors(circuit, rails)
         for row in self.rows:
             if row.ref in self.pulls:

@@ -267,7 +267,9 @@ class SPnT(Block):
         nets = [self.rfc.net, "GND"]
         for k in range(1, self.throws + 1):
             nets += [self.pin(f"rf{k}").net, "GND"]
-        self._mix = (0, 0, 1.0)
+        # the state a frequency-domain analysis sees: rf_initial if a test set one (a settled
+        # run's state), else power-on, all throws off
+        self._mix = self.__dict__.get("rf_initial") or (0, 0, 1.0)
 
         def s_func(f):
             a, c, k = self._mix
@@ -353,7 +355,7 @@ class RFAmp(Block):
 
     def build(self, b):
         b.resistor(self.vdd, self.gnd, self.v_on / self.idd)
-        self._k = 1.0
+        self._k = self.__dict__.get("rf_initial", 1.0)  # a settled run's supply level, if set
         off = 10 ** (self.s21_off_db / 20.0)
 
         cache = {}
