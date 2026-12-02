@@ -28,6 +28,7 @@ Decision: vault/Milestones/M5-layout/Decisions/Layout - traces in the netlist.md
 from __future__ import annotations
 
 import fnmatch
+import itertools
 import math
 import re
 from dataclasses import dataclass, field
@@ -51,7 +52,8 @@ class LayoutOptions:
     ``"all"``) modelled as their DC resistance between pins (`quirket.layout.plane`), with plane
     cells of at most ``plane_cell`` mm. ``coupling``: neighbouring traces of modelled nets get
     mutual C and L (`quirket.layout.coupling`) when their edge gap is at most ``couple_gap`` mm
-    (default three times the trace's height over its nearest plane).
+    (default three times the trace's height over its nearest plane). ``vias``: signal vias as
+    barrel R and L with pad capacitance (`quirket.layout.via`) instead of ideal joins.
     """
 
     nets: list[str] | str = field(default_factory=list)
@@ -61,6 +63,7 @@ class LayoutOptions:
     power: list[str] | str = field(default_factory=list)
     plane_cell: float = 0.1
     coupling: bool = False
+    vias: bool = False
     couple_gap: float | None = None  # mm; default 3 times the trace's height over its plane
 
     @classmethod
@@ -68,14 +71,14 @@ class LayoutOptions:
         if not cfg:
             return None
         known = {"nets", "cell_delay", "z_tol", "enabled", "power", "plane_cell",
-                 "coupling", "couple_gap"}
+                 "coupling", "couple_gap", "vias"}
         bad = set(cfg) - known
         if bad:
             raise ValueError(f"[layout]: unknown keys {sorted(bad)}; known: {sorted(known)}")
         out = cls(nets=cfg.get("nets", []), cell_delay=float(cfg.get("cell_delay", 50e-12)),
                   z_tol=float(cfg.get("z_tol", 0.05)), enabled=bool(cfg.get("enabled", True)),
                   power=cfg.get("power", []), plane_cell=float(cfg.get("plane_cell", 0.1)),
-                  coupling=bool(cfg.get("coupling", False)),
+                  coupling=bool(cfg.get("coupling", False)), vias=bool(cfg.get("vias", False)),
                   couple_gap=None if cfg.get("couple_gap") is None else float(cfg["couple_gap"]))
         if not out.enabled or not (out.nets or out.power):
             return None
@@ -130,6 +133,7 @@ class TraceModel:
     sections: list[Section]
     ties: list[tuple[str, str]] = field(default_factory=list)  # ideal joins
     notes: list[str] = field(default_factory=list)
+    shunts: list[tuple[str, float]] = field(default_factory=list)  # (node, F to GND): via pads
 
     @property
     def length(self) -> float:
@@ -149,6 +153,7 @@ class TraceModel:
         return {"net": self.net,
                 "pin_nodes": {f"{r}.{p}": n for (r, p), n in self.pin_nodes.items()},
                 "ties": [list(t) for t in self.ties], "notes": list(self.notes),
+                "shunts": [[n, c] for n, c in self.shunts],
                 "sections": [{"a": s.a, "b": s.b, "length_mm": s.length, "r_ohm": s.r,
                               "l_h": s.l, "c_f": s.c, "z0_ohm": None if s.c <= 0 else s.z0,
                               "delay_s": s.td, "layers": list(s.layers),
@@ -182,21 +187,27 @@ def pin_node(net: str, ref: str, pin: str) -> str:
 
 
 def extract(graph, net: str, pins: list[tuple[str, str]], home: tuple[str, str], params,
-            z_tol: float = 0.05, coupled: dict | None = None) -> TraceModel:
+            z_tol: float = 0.05, coupled: dict | None = None, vias=None) -> TraceModel:
     """Reduce ``graph`` (a `NetGraph`) to sections.
 
     ``net``: the Quirket net name. ``pins``: the netlist's (ref, pin) pairs on the net.
     ``home``: the pin whose node keeps the bare name. ``params(segment)``: `LineParams` per
     metre, or None when the segment has no reference plane. ``coupled``: id(segment) ->
     (cluster id, position) for pieces that run beside another net's (stage D); each stays a
-    section of its own.
+    section of its own. ``vias``: a `quirket.layout.via.ViaModel`; each via then becomes one
+    node per copper layer it connects, joined by barrel R and L, with its pad capacitance
+    (stage D). Without it a via is an ideal join (stage C).
     """
     coupled = coupled or {}
     notes: list[str] = []
     uf = _UF()
+    links = list(graph.links)
+    via_edges, shunts = [], []
+    if vias is not None:
+        links, via_edges, shunts = _split_vias(graph, links, vias)
     for nid in graph.nodes:
         uf.find(nid)
-    for a, b in graph.links:
+    for a, b in links:
         uf.union(a, b)
 
     # Name each copper group: home first, then netlist pins, then other pads, in natural order.
@@ -242,6 +253,11 @@ def extract(graph, net: str, pins: list[tuple[str, str]], home: tuple[str, str],
                           lp.z0, [seg], coupled.get(id(s))])
     if no_plane:
         notes.append(f"{no_plane} segment(s) without a reference plane: R only")
+    for a, b, length, r, ind, info in via_edges:
+        ga, gb = uf.find(a), uf.find(b)
+        if ga != gb:
+            edges.append([ga, gb, length, r, ind, 0.0, 1, tuple(info["layers"]), float("nan"),
+                          [info], None])
 
     # Keep only copper connected to a pad; join pad-bearing pieces that the routing leaves apart.
     adj: dict[str, set[str]] = {}
@@ -297,7 +313,50 @@ def extract(graph, net: str, pins: list[tuple[str, str]], home: tuple[str, str],
     # Groups that must stay nodes: pads, zones, branch points.
     fixed = {g for g in keep_groups if g in pad_groups}
     fixed |= {uf.find(n.id) for n in graph.nodes.values() if n.kind == "zone"}
-    return TraceModel(net, pin_nodes, _collapse(edges, fixed, name, z_tol), ties, notes)
+    model = TraceModel(net, pin_nodes, _collapse(edges, fixed, name, z_tol), ties, notes)
+    model.shunts = [(name[uf.find(n)], c) for n, c in shunts
+                    if c > 0 and uf.find(n) in keep_groups]
+    return model
+
+
+def _split_vias(graph, links, vias):
+    """Per-layer via nodes, barrel edges between the layers used, pad capacitance."""
+    from quirket.layout.graph import Node
+
+    used: dict[str, set[str]] = {}
+    out = []
+    for a, b in links:
+        va, vb = graph.nodes[a].kind == "via", graph.nodes[b].kind == "via"
+        if va == vb:
+            out.append((a, b))
+            continue
+        v, o = (a, b) if va else (b, a)
+        lays = [x for x in graph.nodes[o].layers if x in graph.nodes[v].layers]
+        lay = lays[0] if lays else graph.nodes[v].layers[0]
+        nid = f"{v}:{lay}"
+        used.setdefault(v, set()).add(lay)
+        out.append((nid, o))
+    order = [x.name for x in vias.copper]
+    edges, shunts = [], []
+    for v, lays in used.items():
+        nd = graph.nodes[v]
+        for lay in lays:
+            nid = f"{v}:{lay}"
+            if nid not in graph.nodes:
+                graph.nodes[nid] = Node(nid, "via", nd.x, nd.y, (lay,))
+        i = int(v[3:])
+        seq = sorted(lays, key=order.index)
+        for la, lb in itertools.pairwise(seq):
+            h, r, ind = vias.barrel(i, la, lb)
+            edges.append((f"{v}:{la}", f"{v}:{lb}", h, r, ind,
+                          {"via": v, "layer": "via", "layers": [la, lb], "x1": nd.x,
+                           "y1": nd.y, "x2": nd.x, "y2": nd.y, "mid": None, "length_mm": h,
+                           "drill_mm": vias.vias[i].drill, "z0_ohm": None,
+                           "delay_s_per_m": None, "r_ohm_per_m": r / (h * 1e-3)}))
+        if len(seq) > 1:
+            c = vias.pad_capacitance(i, seq)
+            shunts += [(f"{v}:{seq[0]}", c / 2), (f"{v}:{seq[-1]}", c / 2)]
+    return out, edges, shunts
 
 
 def _r_dc(s) -> float:
@@ -376,6 +435,8 @@ class TraceNetwork(Block):
         m = self.model
         for a, c in m.ties:
             b.resistor(a, c, TIE_R)
+        for node, c in m.shunts:
+            b.capacitor(node, "GND", c)
         for k, s in enumerate(m.sections):
             if s.cluster is not None:
                 continue  # built by its CouplingNetwork
@@ -451,6 +512,7 @@ class LayoutReport:
     skipped: dict[str, str] = field(default_factory=dict)  # net -> reason
     cell_delay: float = 50e-12
     clusters: list = field(default_factory=list)  # coupled stretches (stage D)
+    findings: list = field(default_factory=list)  # return-path findings (stage D)
 
     def to_dict(self) -> dict:
         """Plain JSON for viewers: signal sections with ordered geometry and circuit nodes,
@@ -471,7 +533,8 @@ class LayoutReport:
                               "length_mm": c.length, "offsets_mm": c.offsets,
                               "widths_mm": c.widths, "k_l": c.k_l(), "k_c": c.k_c(),
                               "pieces": [[p.x1, p.y1, p.x2, p.y2] for _n, p in c.members]}
-                             for c in self.clusters]}
+                             for c in self.clusters],
+                "findings": [f.to_dict() for f in self.findings]}
 
     @property
     def power_nodes(self) -> set[str]:
@@ -605,7 +668,12 @@ def apply_layout(circuit, rows, nl: Netlist, pcb, chosen: list[str],
                 tags[id(piece)] = (cl.id, pos)
 
     for q, (g, pins, home, on) in ready.items():
-        model = extract(g, q, pins, home, params, opts.z_tol, coupled=tags)
+        vm = None
+        if opts.vias and st.layers:
+            from quirket.layout.via import ViaModel
+
+            vm = ViaModel(pcb, st, raw.get(q, q))
+        model = extract(g, q, pins, home, params, opts.z_tol, coupled=tags, vias=vm)
         for blk, pname, _d in on:
             base, pp = blk._nets[pname].split(SEP, 1)
             ref, pin = pp.split(".", 1)
@@ -641,6 +709,11 @@ def apply_layout(circuit, rows, nl: Netlist, pcb, chosen: list[str],
         report.clusters.append(cl)
     for q, m in report.models.items():
         circuit.add(TraceNetwork(f"trace:{q}", m, opts.cell_delay))
+    if st.layers:  # return-path findings: information only, no circuit change
+        from quirket.layout.findings import find_return_paths
+
+        for q in report.models:
+            report.findings += find_return_paths(pcb, build_graph(pcb, raw.get(q, q)), st)
     # nets split in the netlist but not chosen in the end (should not happen) go back
     for base, lst in users.items():
         if base not in chosen and base not in power:

@@ -1,0 +1,382 @@
+"""M5 stage D checks: coupled traces, vias and return-path findings, on the rev C example board.
+
+Tolerances (stated before running, in vault/Milestones/M5-layout/Decisions/Layout - stage D
+plan.md):
+* G4a: the coupled 2D solver against Cohn's exact edge-coupled stripline (zero thickness), even
+  and odd Z0: 1 %.
+* G4b: the coupled solver against openEMS on the rev C pair cross-section, odd and even Z0 3 %,
+  delay 2 % (bench `validation/benches/openems_pairs.py`, run separately with openEMS's Python).
+* G7a: engine, coupled cells against ngspice (L and K lines) on the identical netlist: 1 % of
+  p-p after a 50 ps slide, crossings within 50 ps.
+* G7b: lumped coupled cells against exact coupled lines (chain matrix of the multiconductor
+  line, frequency domain, numerical Laplace inversion) on each rev C differential pair: victim
+  near-end and far-end waveforms within 2 % of the aggressor p-p, 50 ps.
+* Report: rev C with coupling and vias on: all 8 channels decode with 0 errors; the coupling
+  found (pairs and between channels), via sections, and the return-path findings.
+
+Bench (G7): 1 V step with 0.5 ns rise through 50 ohm into the aggressor's home pad (the
+connector), 1 kohm from every other pin node of both nets to ground; the victim's home pad 50
+ohm to ground.
+
+Usage: python validation/m5d_checks.py [g4a|g7|report|note|all] [--run-id ID]
+Outputs go to validation/runs/M5-layout/<run id>/ and the run note to
+vault/Milestones/M5-layout/Runs/. Never edit those by hand; rerun this script.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+
+import numpy as np
+
+from quirket.compare import edge_errors, tube_error
+from quirket.core.block import Block
+from quirket.core.circuit import Circuit
+from quirket.core.waveform import Waveform
+from quirket.layout.netlist import TIE_R, CouplingNetwork, TraceNetwork
+
+ROOT = Path(__file__).resolve().parent.parent
+BOARD = ROOT / "boards" / "rs422_uart_revC" / "quirket.toml"
+RUNS = ROOT / "validation" / "runs" / "M5-layout"
+VAULT_RUNS = ROOT / "vault" / "Milestones" / "M5-layout" / "Runs"
+
+T_SLIDE = 50e-12
+TOL_A, TOL_B = 0.01, 0.02
+RISE, T_ON, T_OFF, STOP = 0.5e-9, 1e-9, 11e-9, 25e-9
+T_PER, DT_FFT = 100e-9, 2e-12
+SIGMA = 10 / T_PER
+R_SRC, R_LOAD, R_VICTIM = 50.0, 1e3, 50.0
+NG_OPTIONS = "reltol=1e-6 abstol=1e-12 vntol=1e-9"
+Q_RELTOL = 1e-6
+LAYOUT = {"nets": "all", "coupling": True, "vias": True}
+
+
+def commit() -> str:
+    try:
+        h = subprocess.check_output(["git", "rev-parse", "--short=10", "HEAD"], cwd=ROOT,
+                                    text=True).strip()
+        dirty = subprocess.call(["git", "diff", "--quiet", "HEAD", "--", "src"], cwd=ROOT)
+        return h + ("-dirty" if dirty else "")
+    except Exception:  # noqa: BLE001
+        return "unknown"
+
+
+def _key(n):
+    return "".join(ch if ch.isalnum() or ch == "_" else "_" for ch in n).lower()
+
+
+# G4a -------------------------------------------------------------------------------------------
+def g4a():
+    from quirket.layout.xsection import Geometry, Rect, cohn_coupled_z0, solve_matrix
+
+    rows = []
+    for w, s in ((0.2, 0.2), (0.5, 0.2), (0.3, 0.3), (1.0, 0.5)):
+        b, er = 1.0, 4.0
+        side = w + s / 2 + 6 * b
+        mm = 1e-3
+        rects = [Rect((-s / 2 - w) * mm, b / 2 * mm, -s / 2 * mm, b / 2 * mm, 1.0),
+                 Rect(s / 2 * mm, b / 2 * mm, (s / 2 + w) * mm, b / 2 * mm, 1.0)]
+        geo = Geometry(-side * mm, side * mm, 0, b * mm, [(0, b * mm, er)], rects,
+                       ground_bottom=True, ground_top=True)
+        m = solve_matrix(geo, min(w, s) * mm / 1000, b * mm / 20, 1.15).modes()
+        ref = cohn_coupled_z0(w, s, b, er)
+        for mode in ("even", "odd"):
+            err = m[mode]["z0"] / ref[mode] - 1
+            rows.append({"w_mm": w, "s_mm": s, "b_mm": b, "er": er, "mode": mode,
+                         "z0": m[mode]["z0"], "ref": ref[mode], "err": err,
+                         "pass": abs(err) <= 0.01})
+    return {"rows": rows, "pass": all(r["pass"] for r in rows)}
+
+
+# G7 bench -----------------------------------------------------------------------------------------
+class Bench(Block):
+    def __init__(self, name, drive, loads, victim_home):
+        super().__init__(name)
+        self.drive, self.loads, self.victim_home = drive, loads, victim_home
+
+    def build(self, b):
+        pwl = [(0.0, 0.0), (T_ON, 0.0), (T_ON + RISE, 1.0), (T_OFF, 1.0), (T_OFF + RISE, 0.0)]
+        b.vsource("src", "GND", pwl, name="VSRC")
+        b.resistor("src", self.drive, R_SRC, name="RSRC")
+        b.resistor(self.victim_home, "GND", R_VICTIM, name="RVIC")
+        for i, n in enumerate(self.loads):
+            b.resistor(n, "GND", R_LOAD, name=f"RL{i}")
+
+
+def bench_parts(report, a, v):
+    """The aggressor and victim models and the clusters that join only them."""
+    models = {a: report.models[a], v: report.models[v]}
+    cls = [c for c in report.clusters if set(c.nets) <= {a, v}]
+    return models, cls
+
+
+def bench(report, a, v):
+    models, cls = bench_parts(report, a, v)
+    c = Circuit(f"g7 {a} {v}")
+    nodes = sorted({n for m in models.values() for n in m.pin_nodes.values()})
+    loads = [n for n in nodes if n not in (a, v)]
+    c.add(Bench("bench", a, loads, v))
+    for q, m in models.items():
+        c.add(TraceNetwork(f"trace:{q}", m, report.cell_delay))
+    for cl in cls:
+        mem = []
+        ref = cl.members[0][1]
+        for pos, (net, piece) in enumerate(cl.members):
+            m = models[net]
+            k = next(i for i, s in enumerate(m.sections) if s.cluster == (cl.id, pos))
+            fwd = ((piece.x2 - piece.x1) * (ref.x2 - ref.x1)
+                   + (piece.y2 - piece.y1) * (ref.y2 - ref.y1)) > 0
+            mem.append((m, k, fwd))
+        c.add(CouplingNetwork(f"couple:{cl.id}", cl, mem, report.cell_delay))
+    return c, nodes
+
+
+def exact(report, a, v, nodes):
+    """Exact solution of the same bench: sections and clusters as distributed lines."""
+    from scipy.linalg import expm
+
+    models, cls = bench_parts(report, a, v)
+    names = set(nodes)
+    for m in models.values():
+        for s in m.sections:
+            names |= {s.a, s.b}
+        for t in m.ties:
+            names |= set(t)
+        names |= {n for n, _c in m.shunts}
+    names = sorted(names)
+    ix = {n: i for i, n in enumerate(names)}
+    extra = []  # internal nodes: (model, k, end)
+
+    def node(tag):
+        extra.append(tag)
+        return len(names) + len(extra) - 1
+
+    sec_nodes = {}
+    for q, m in models.items():
+        for k, s in enumerate(m.sections):
+            sec_nodes[(q, k)] = (node((q, k, "a")), node((q, k, "b")))
+    dim = len(names) + len(extra)
+    n_f = round(T_PER / DT_FFT)
+    w = 2 * np.pi * np.fft.rfftfreq(n_f, DT_FFT)
+    s_all = SIGMA + 1j * w
+    in_cluster = {}
+    for cl in cls:
+        for pos, (net, _p) in enumerate(cl.members):
+            k = next(i for i, s in enumerate(models[net].sections) if s.cluster == (cl.id, pos))
+            in_cluster[(net, k)] = (cl, pos)
+    V = np.zeros((len(s_all), len(nodes)), complex)
+    for i0 in range(0, len(s_all), 1000):
+        s = s_all[i0:i0 + 1000]
+        Y = np.zeros((len(s), dim, dim), complex)
+
+        def g(i, j, y, Y=Y):
+            Y[:, i, i] += y
+            Y[:, j, j] += y
+            Y[:, i, j] -= y
+            Y[:, j, i] -= y
+
+        for q, m in models.items():
+            for x, y in m.ties:
+                g(ix[x], ix[y], 1 / TIE_R)
+            for n, cval in m.shunts:
+                Y[:, ix[n], ix[n]] += s * cval
+            for k, sec in enumerate(m.sections):
+                xa, xb = sec_nodes[(q, k)]
+                r2 = max(sec.r / 2, TIE_R)
+                g(ix[sec.a], xa, 1 / r2)
+                g(xb, ix[sec.b], 1 / r2)
+                if (q, k) in in_cluster:
+                    continue
+                if sec.c > 0:
+                    th = s * sec.td
+                    coth, csch = 1 / np.tanh(th), 1 / np.sinh(th)
+                    Y[:, xa, xa] += coth / sec.z0
+                    Y[:, xb, xb] += coth / sec.z0
+                    Y[:, xa, xb] -= csch / sec.z0
+                    Y[:, xb, xa] -= csch / sec.z0
+                elif sec.l > 0:
+                    g(xa, xb, 1 / (s * sec.l))
+                else:
+                    g(xa, xb, 1 / TIE_R)
+        for cl in cls:
+            nmem = len(cl.members)
+            L, C = cl.params.l, cl.params.c
+            length = cl.length * 1e-3
+            ref = cl.members[0][1]
+            ends_a, ends_b = [], []
+            for pos, (net, piece) in enumerate(cl.members):
+                k = next(i for i, x in enumerate(models[net].sections)
+                         if x.cluster == (cl.id, pos))
+                xa, xb = sec_nodes[(net, k)]
+                fwd = ((piece.x2 - piece.x1) * (ref.x2 - ref.x1)
+                       + (piece.y2 - piece.y1) * (ref.y2 - ref.y1)) > 0
+                ends_a.append(xa if fwd else xb)
+                ends_b.append(xb if fwd else xa)
+            idx = ends_a + ends_b
+            for f in range(len(s)):
+                A = np.zeros((2 * nmem, 2 * nmem), complex)
+                A[:nmem, nmem:] = -s[f] * L
+                A[nmem:, :nmem] = -s[f] * C
+                P = expm(A * length)
+                Aa, Bb, Cc, Dd = P[:nmem, :nmem], P[:nmem, nmem:], P[nmem:, :nmem], P[nmem:, nmem:]
+                Bi = np.linalg.inv(Bb)
+                y11, y12 = -Bi @ Aa, Bi
+                y21, y22 = -Cc + Dd @ Bi @ Aa, -Dd @ Bi
+                Yb = np.block([[y11, y12], [y21, y22]])
+                Y[f][np.ix_(idx, idx)] += Yb
+        Y[:, ix[a], ix[a]] += 1 / R_SRC
+        Y[:, ix[v], ix[v]] += 1 / R_VICTIM
+        for n in nodes:
+            if n not in (a, v):
+                Y[:, ix[n], ix[n]] += 1 / R_LOAD
+        X = (np.exp(-s * T_ON) - np.exp(-s * (T_ON + RISE)) - np.exp(-s * T_OFF)
+             + np.exp(-s * (T_OFF + RISE))) / (RISE * s * s)
+        rhs = np.zeros((len(s), dim), complex)
+        rhs[:, ix[a]] = X / R_SRC
+        sol = np.linalg.solve(Y, rhs[..., None])[..., 0]
+        V[i0:i0 + len(s)] = sol[:, [ix[n] for n in nodes]]
+    tt = np.arange(n_f) * DT_FFT
+    out = {}
+    for j, n in enumerate(nodes):
+        y = np.fft.irfft(V[:, j], n_f) * np.exp(SIGMA * tt) / DT_FFT
+        out[n] = Waveform(tt[tt <= STOP], y[tt <= STOP], n)
+    return out
+
+
+def compare_pair(report, a, v):
+    from quirket.io import ngspice
+
+    c, nodes = bench(report, a, v)
+    t0 = time.time()
+    r = c.run(STOP, reltol=Q_RELTOL, record="all")
+    row = {"aggressor": a, "victim": v, "t_quirket_s": time.time() - t0, "nodes": {}}
+    c._elaborate()
+    ng = ngspice.run(c.spice(stop=STOP, options=NG_OPTIONS, maxstep=10e-12, save=nodes))
+    t0 = time.time()
+    ex = exact(report, a, v, nodes)
+    row["t_exact_s"] = time.time() - t0
+    q_a = r.v(a)
+    pp_agg = q_a.max - q_a.min
+    ok = {"a": True, "b": True}
+    for n in nodes:
+        q = r.v(n)
+        nd = {}
+        for tag, ref, tol in (("a", ng[_key(n)], TOL_A), ("b", ex[n], TOL_B)):
+            pp = ref.max - ref.min
+            te = tube_error(q, ref, T_SLIDE)
+            scale = pp if tag == "a" else pp_agg  # G7b: relative to the aggressor swing
+            entry = {"pp_V": pp, "tube_err_V": te, "tube_err_rel": te / max(scale, 1e-12)}
+            ok_n = te <= tol * max(scale, 1e-12) if tag == "b" else te <= tol * max(pp, 0.01)
+            if pp > 0.2:  # crossings only on nets that swing
+                de, n_ref, n_test = edge_errors(q, ref, 0.5 * (ref.max + ref.min),
+                                                min_sep=0.2e-9)
+                entry.update(edge_err_s=de, crossings=[n_ref, n_test])
+                ok_n &= de <= T_SLIDE and n_ref == n_test
+            entry["pass"] = bool(ok_n)
+            ok[tag] &= ok_n
+            nd[tag] = entry
+        nd["victim"] = n.split("@")[0] == v
+        nd["max_V"] = float(np.max(np.abs(ex[n].y)))
+        row["nodes"][n] = nd
+    row["pass_a"], row["pass_b"] = bool(ok["a"]), bool(ok["b"])
+    row["clusters"] = [c_.id for c_ in report.clusters if set(c_.nets) <= {a, v}]
+    return row, (r, ng, ex, nodes)
+
+
+def plot_pair(data, path, title):
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    r, ng, ex, nodes = data
+    fig, ax = plt.subplots(len(nodes), 1, figsize=(9, 2.2 * len(nodes)), squeeze=False)
+    for a_, n in zip(ax[:, 0], nodes, strict=True):
+        a_.plot(ex[n].t * 1e9, ex[n].y, lw=2.5, alpha=0.4, label="exact coupled lines (G7b)")
+        a_.plot(ng[_key(n)].t * 1e9, ng[_key(n)].y, lw=1.2, label="ngspice, same netlist (G7a)")
+        a_.plot(r.v(n).t * 1e9, r.v(n).y, "--", lw=1, label="Quirket coupled cells")
+        a_.set_ylabel(n, fontsize=7)
+        a_.set_xlim(0, 14)
+    ax[0, 0].legend(fontsize=7)
+    ax[-1, 0].set_xlabel("time (ns)")
+    fig.suptitle(title, fontsize=9)
+    fig.tight_layout()
+    fig.savefig(path, dpi=110)
+    plt.close(fig)
+
+
+def build_revc():
+    from quirket.project import load
+
+    p = load(BOARD)
+    p.layout_override = dict(LAYOUT)
+    t0 = time.time()
+    p.build()
+    return p, time.time() - t0
+
+
+def g7(out: Path):
+    path = out / "g7.json"
+    res = json.loads(path.read_text()) if path.exists() else {"rows": []}
+    done = {(x["aggressor"], x["victim"]) for x in res["rows"]}
+    p, t_build = build_revc()
+    rep = p.layout
+    res["t_build_s"] = t_build
+    pairs = sorted({tuple(sorted(c.nets)) for c in rep.clusters if len(set(c.nets)) == 2})
+    res["pairs"] = [list(x) for x in pairs]
+    worst = (None, -1.0)
+    for a, v in pairs:
+        if (a, v) in done:
+            continue
+        row, data = compare_pair(rep, a, v)
+        res["rows"].append(row)
+        wb = max(x["b"]["tube_err_rel"] for x in row["nodes"].values())
+        if wb > worst[1]:
+            worst = ((a, v, data), wb)
+        print(f"{a} -> {v}: G7a {'pass' if row['pass_a'] else 'FAIL'}, "
+              f"G7b {'pass' if row['pass_b'] else 'FAIL'}", flush=True)
+        path.write_text(json.dumps(res, indent=1))
+    if worst[0] is not None:
+        a, v, data = worst[0]
+        plot_pair(data, out / "g7_worst.png", f"{a} driven, {v} victim")
+        res["worst"] = [a, v]
+    res["pass_a"] = all(x["pass_a"] for x in res["rows"])
+    res["pass_b"] = all(x["pass_b"] for x in res["rows"])
+    path.write_text(json.dumps(res, indent=1))
+    return res
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("what", nargs="?", default="all", choices=["g4a", "g7", "report", "note",
+                                                                "all"])
+    ap.add_argument("--run-id", default=dt.datetime.now(dt.UTC).strftime("%Y%m%d")
+                    + "-m5d-checks")
+    a = ap.parse_args(argv)
+    out = RUNS / a.run_id
+    out.mkdir(parents=True, exist_ok=True)
+    meta_path = out / "meta.json"
+    meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
+    meta.update({"commit": commit(), "python": sys.version.split()[0], "layout": LAYOUT})
+    meta_path.write_text(json.dumps(meta, indent=1))
+    if a.what in ("g4a", "all"):
+        r = g4a()
+        (out / "g4a.json").write_text(json.dumps(r, indent=1))
+        print(f"G4a {'pass' if r['pass'] else 'FAIL'}")
+    if a.what in ("g7", "all"):
+        r = g7(out)
+        print(f"G7a {'pass' if r['pass_a'] else 'FAIL'}, G7b {'pass' if r['pass_b'] else 'FAIL'}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
