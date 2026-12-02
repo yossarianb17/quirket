@@ -151,3 +151,26 @@ def test_project_blocks_table_maps_a_flagged_part(tmp_path):
     assert type(c.blocks["X1"]).__name__ == "MyPart"
     assert c.blocks["X1"]._params["r"] == 2e3 and c.blocks["X1"]._nets == {"a": "A", "b": "GND"}
     assert [r.rule for r in pr.rows] == ["project block"]
+
+
+def test_nodes_a_block_names_follow_the_links_joins():
+    """A block under a board prefix that names its own nodes (board copper) gets the prefix,
+    and then the name a link gave the joined net, so copper on a linked port net stays joined
+    to the other board."""
+    from quirket.core.block import Block
+    from quirket.core.circuit import Circuit
+
+    class Copper(Block):  # no pins: builds on node names, as board copper does
+        def build(self, b):
+            b.resistor("N@J1.1", "N", 1.0)
+            b.resistor("N", "GND", 1.0)
+
+    c = Circuit("sys")
+    blk = c.add(Copper("a/trace:N"))
+    blk._node_prefix = "a/"
+    joined = {"a/N@J1.1": "b/M@J2.1"}
+    c.node_alias = lambda n: joined.get(n, n)
+    c._elements, c._watches = [], []
+    blk.build(__import__("quirket.core.circuit", fromlist=["Builder"]).Builder(c, blk))
+    nodes = sorted({x for el in c._elements for x in el.nodes})
+    assert nodes == ["GND", "a/N", "b/M@J2.1"]

@@ -551,8 +551,8 @@ class LayoutReport:
             rows.append(f"| {n} | {len(m.sections)} | {m.length:.1f} | {m.c_total * 1e12:.2f} | "
                         f"{td * 1e12:.0f} | {'; '.join(m.notes)} |")
         for n, m in self.power.items():
-            rmax = max((m.resistance(m.net, x) for x in set(m.pin_nodes.values()) if x != m.net),
-                       default=0.0)
+            rs = [m.resistance(m.net, x) for x in set(m.pin_nodes.values()) if x != m.net]
+            rmax = max((r for r in rs if math.isfinite(r)), default=0.0)
             rows.append(f"| {n} (power) | {len(m.resistors)} resistors | - | - | - | largest pin "
                         f"resistance to {n}: {rmax * 1e3:.2f} mohm; {m.cells} plane cells; "
                         f"{'; '.join(m.notes)} |")
@@ -621,6 +621,12 @@ def apply_layout(circuit, rows, nl: Netlist, pcb, chosen: list[str],
 
         home = next((p for p in on_board if p[0] in blockless), on_board[0])
         pm = extract_power(pcb, st, g, q, pins, home, h=opts.plane_cell)
+        if pm.pieces() > 1:  # the netlist says one net; the copper in the file does not join it
+            report.skipped[q] = (f"its copper in the PCB file comes in {pm.pieces()} pieces that "
+                                 "the netlist joins (zones not filled?); left as one node")
+            for blk, pname, _d in on:
+                blk._nets[pname] = q
+            continue
         for blk, pname, _d in on:
             _base, pp = blk._nets[pname].split(SEP, 1)
             ref, pin = pp.split(".", 1)

@@ -41,6 +41,28 @@
 - **Who decided:** Claude, confirmed: no. Lesson: [[Blocks that name nodes must follow a board prefix]].
 - **Supersedes:** none
 
+## 2026-12-02: RF tests and board copper choice on a system of boards
+
+- **What:**
+  - `Project.port_node` / `System.port_node`: a test port `board/NET` goes on that board's
+    copper node (its connector pin where the net's copper is modelled), in the system's names
+    after the links' joins; `copper_nets()` lists `board/NET` for every board.
+  - A board's connector ports (what links join) use the connector pad's own node where the
+    net's copper is modelled (`Project.pin_node`), so a link attaches at the pad.
+  - Nodes a block names itself follow the links' joins too: `Builder._n` applies the
+    circuit's `node_alias` (`uf.find` in a system) after the board prefix.
+  - The Board copper choice (project / off / traces / traces+power) works on a system: it
+    applies to every project board (boards without a PCB file keep none).
+- **Why:** a second two-board rerun on `2fbf671`: S-parameter and BER tests on linked boards
+  with copper failed ("no net"), the copper choice was refused on a system, and copper on a
+  linked port net could split from the other board.
+- **Validation:** `test_rf_tests_on_linked_boards_with_copper` (each board's S11 equals the
+  board alone to 1e-9; copper off gives R1 || R2 against 50 ohm to 1e-9),
+  `test_nodes_a_block_names_follow_the_links_joins`; the earlier node-prefix test now really
+  inspects element nodes.
+- **Who decided:** Claude, confirmed: no.
+- **Supersedes:** none
+
 ## History
 | date | decision | replaced because | who |
 |---|---|---|---|

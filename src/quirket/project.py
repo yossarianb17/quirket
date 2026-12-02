@@ -552,6 +552,50 @@ class Project:
         power = opts.select(sorted(supplies | planes), set(), opts.power) if opts.power else []
         return signal, power, opts, pcb
 
+    def set_copper(self, choice: str):
+        """Board copper for one run: "project" keeps [layout] as it is, "off" ideal wires,
+        "traces" every routed signal net, "traces+power" those and the power nets."""
+        choice = str(choice or "project").strip()
+        if choice not in ("project", "off", "traces", "traces+power"):
+            raise ValueError(f"layout: {choice!r}; choose project, off, traces or traces+power")
+        if choice == "project":
+            self.layout_override = None
+        elif choice == "off":
+            self.layout_override = {}
+        else:
+            if self.file("pcb") is None:
+                raise ValueError(f"{self.path}: board copper needs the board's PCB file "
+                                 "([board] pcb = ...)")
+            base = {k: v for k, v in (self.config.get("layout") or {}).items()
+                    if k not in ("nets", "power", "enabled")}
+            self.layout_override = {**base, "nets": "all",
+                                    "power": "all" if choice == "traces+power" else []}
+
+    def port_node(self, net: str) -> str:
+        """The node a test port named ``net`` goes on. A net whose copper is modelled has a node
+        per pin: the connector's pin (a J / P / X / CN part) when there is one, else the node
+        that keeps the bare net name. Any other name is used as it is."""
+        import re
+
+        m = self.layout.models.get(net) if self.layout is not None else None
+        if m is None:
+            return net
+        conn = [node for (ref, _p), node in sorted(m.pin_nodes.items())
+                if re.match(r"(J|P|X|CN)\d", ref)]
+        return conn[0] if len(conn) == 1 else net
+
+    def pin_node(self, ref: str, pin: str, net: str) -> str:
+        """The node of part ``ref``'s ``pin`` on ``net``: its own node where the net's copper is
+        modelled (a link to another board attaches at this connector's pad), else the net."""
+        rep = self.layout
+        for models in ((rep.models, rep.power) if rep is not None else ()):
+            if net in models:
+                return models[net].pin_nodes.get((ref, pin), net)
+        return net
+
+    def copper_nets(self) -> set[str]:
+        return set(self.layout.models) if self.layout is not None else set()
+
     def copper_nodes(self) -> dict[str, str]:
         """{net modelled as copper: its home node} after a build (empty without [layout])."""
         rep = self.layout

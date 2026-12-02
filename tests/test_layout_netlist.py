@@ -230,7 +230,7 @@ power = ["+5V"]
     c._elaborate()
     for el in c._elements:
         board = el.block.split("/")[0]
-        nodes = [x for x in vars(el).values() if isinstance(x, str) and x != el.name and x != el.block]
+        nodes = list(el.nodes)
         assert all(n in ("GND", "0") or n.startswith(board + "/") for n in nodes), (el.name, nodes)
     r = c.run(20e-9, record="all")
     alone = load(proj).build().run(20e-9, record="all")
@@ -270,3 +270,70 @@ SIG = 1.0
     assert p.copper_nodes()["SIG"] == "SIG" and "BENCH_SIG" in c.blocks
     r = c.run(20e-9, record="all")
     assert abs(r.v("SIG@R2.1").y[-1] - 1.0) < 1e-4
+
+
+def test_rf_tests_on_linked_boards_with_copper(tmp_path):
+    """S-parameter tests on a system of boards with copper: a port named board/NET goes on
+    that board's copper node, the copper choice applies to every board, and each board gives
+    what it gives alone. Reference: the single board's S11 at SIG, tolerance 1e-9; with copper
+    off, R1 || R2 = 666.7 ohm against 50 ohm, tolerance 1e-9."""
+    from types import SimpleNamespace as NS
+
+    import numpy as np
+
+    from quirket.app.runs import run_sparams
+    from quirket.project import Project
+
+    proj = tmp_path / "mini"
+    proj.mkdir()
+    (proj / "quirket.toml").write_text(f"""
+[board]
+netlist = "{(MINI / 'mini.net').as_posix()}"
+pcb = "{(MINI / 'mini.kicad_pcb').as_posix()}"
+[[supply]]
+name = "V5"
+net = "+5V"
+volts = 5.0
+[layout]
+nets = ["SIG"]
+""")
+    (tmp_path / "quirket.toml").write_text(
+        '[system]\nname = "two"\n\n[[board]]\nname = "a"\nproject = "mini"\n\n'
+        '[[board]]\nname = "b"\nproject = "mini"\n\n[run]\nstop = 20e-9\n')
+    sweep = {"f_start": "1e8", "f_stop": "1e9", "points": "3"}
+
+    def s11(path, port, **kw):
+        out = tmp_path / f"o{abs(hash((str(path), port, str(kw))))}"
+        out.mkdir()
+        s = run_sparams(path, out, {"ports": port, **sweep, **kw})["summary"]
+        return np.array(s["db"]["S11"])
+
+    alone = s11(proj / "quirket.toml", "SIG")
+    for b in ("a", "b"):
+        assert np.max(np.abs(s11(tmp_path / "quirket.toml", f"{b}/SIG") - alone)) < 1e-9
+    off = s11(tmp_path / "quirket.toml", "a/SIG", layout="off")
+    r = 1e3 * 2e3 / 3e3
+    assert np.max(np.abs(off - 20 * np.log10((r - 50) / (r + 50)))) < 1e-9
+    # a link attaches at a connector's own pad node where the net's copper is modelled
+    pr = NS(layout=NS(models={"N": NS(pin_nodes={("J1", "1"): "N@J1.1", ("U1", "2"): "N"})},
+                      power={}))
+    assert Project.pin_node(pr, "J1", "1", "N") == "N@J1.1"
+    assert Project.pin_node(pr, "J1", "1", "OTHER") == "OTHER"
+
+
+def test_power_copper_in_pieces():
+    """A power net whose copper in the file comes in pieces (zones not filled, say): the
+    resistance between pieces is infinite instead of a singular solve, and the pieces are
+    counted, so the layout step leaves the net as one node with a reason. Reference: two
+    1 ohm resistors in series, 2 ohm, exact."""
+    import math
+
+    from quirket.layout.plane import PowerModel
+
+    pm = PowerModel("P", {("U1", "1"): "P", ("U2", "1"): "P@U2.1", ("U3", "1"): "P@U3.1",
+                          ("TP1", "1"): "P@TP1.1"},
+                    [("P", "X", 1.0), ("X", "P@U2.1", 1.0), ("P@U3.1", "P@TP1.1", 5.0)])
+    assert pm.resistance("P", "P@U2.1") == 2.0
+    assert pm.resistance("P", "P@U3.1") == math.inf
+    assert pm.pieces() == 2
+    assert PowerModel("Q", {("U1", "1"): "Q"}, []).pieces() == 1

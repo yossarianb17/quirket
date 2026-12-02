@@ -694,13 +694,13 @@ def test_ports_on_modelled_copper_go_on_the_connector_pin():
     stay apart (a jumper resistance) instead of joining nets."""
     from types import SimpleNamespace as NS
 
-    from quirket.app.runs import _port_nodes
     from quirket.io.kicad import Component, Netlist
     from quirket.library import zero_ohm_merges
+    from quirket.project import Project
 
     pr = NS(layout=NS(models={"IN": NS(pin_nodes={("J1", "1"): "IN", ("U1", "2"): "IN@U1.2"}),
                               "MID": NS(pin_nodes={("U1", "3"): "MID@U1.3", ("J9", "1"): "MID@J9.1"})}))
-    assert _port_nodes(pr, None, ["IN", "MID", "OUT"]) == ["IN", "MID@J9.1", "OUT"]
+    assert [Project.port_node(pr, n) for n in ("IN", "MID", "OUT")] == ["IN", "MID@J9.1", "OUT"]
     nl = Netlist("x", {"R1": Component("R1", "0R", pins={"1": "/IN", "2": "/A/B"})}, {})
     assert zero_ohm_merges(nl) == {"/A/B": "/IN"}
     assert zero_ohm_merges(nl, apart={"IN"}) == {}
@@ -821,3 +821,10 @@ def test_sparams_past_a_parts_data_hold_and_flag(tmp_path):
         "ports": "IN, OUT", "reference": "ref.s2p", "tol_db": "0.01", "terms": "S21"})["summary"]
     s21 = next(r for r in v["rows"] if r["s"] == "S21")
     assert v["pass"] and s21["unknown_points"] == 2 and s21["max_db"] < 1e-9
+    from quirket.app.runs import run_ber
+
+    ber = {"ports": "IN, OUT", "band": "4e9, 5e9", "rates": "10e6", "target": "1e-6"}
+    b = run_ber(tmp_path / "quirket.toml", tmp_path, ber)["summary"]  # wholly past U1's data
+    assert b["held"]["U1"] == [1e9, 3e9] and all(r["unknown_data"] for r in b["rows"])
+    with pytest.raises(ValueError, match="outside"):
+        run_ber(tmp_path / "quirket.toml", tmp_path, {**ber, "outside": "error"})

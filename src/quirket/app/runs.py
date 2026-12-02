@@ -161,22 +161,8 @@ def _load(project_path: Path, params: dict):
 
 
 def _set_layout(pr, choice):
-    """Board copper for this run: "project" leaves quirket.toml's [layout] as it is."""
-    choice = str(choice or "project").strip()
-    if choice == "project":
-        return
-    if choice not in ("off", "traces", "traces+power"):
-        raise ValueError(f"layout: {choice!r}; choose project, off, traces or traces+power")
-    if not hasattr(pr, "layout_override"):
-        raise ValueError("Board copper works on a single-board project with a PCB file; this is a "
-                         "system of boards (set [layout] in each board's own project instead)")
-    if choice == "off":
-        pr.layout_override = {}
-        return
-    if pr.file("pcb") is None:
-        raise ValueError("Board copper needs the board's PCB file ([board] pcb = ...)")
-    base = {k: v for k, v in (pr.config.get("layout") or {}).items() if k not in ("nets", "power", "enabled")}
-    pr.layout_override = {**base, "nets": "all", "power": "all" if choice == "traces+power" else []}
+    """Board copper for this run (``Project.set_copper`` / ``System.set_copper``)."""
+    pr.set_copper(choice)
 
 
 def layout_json(pr) -> dict | None:
@@ -295,7 +281,9 @@ def run_layout_effect(project_path: Path, out: Path, params: dict) -> dict:
             if node == q or node not in r_on._col:
                 continue
             w = r_on.v(node)
-            power.append({"pin": f"{ref}.{pin}", "net": q, "node": node, "R_ohm": pm.resistance(q, node),
+            res = pm.resistance(q, node)  # inf: copper does not join this pin to the net's home
+            power.append({"pin": f"{ref}.{pin}", "net": q, "node": node,
+                          "R_ohm": None if not np.isfinite(res) else res,
                           "min_V": float(w.y.min()), "mean_V": float(w.y.mean()),
                           "drop_max_V": float(np.max(nom.at(w.t) - w.y)) if nom is not None else None})
     power.sort(key=lambda x: -(x["drop_max_V"] or 0))
@@ -309,25 +297,6 @@ def run_layout_effect(project_path: Path, out: Path, params: dict) -> dict:
         "skipped": lay["skipped"], "pins": pins, "power": power, "chart": chart,
         "seconds_off": s_off, "seconds_on": s_on,
         "steps_off": int(r_off.stats["steps"]), "steps_on": int(r_on.stats["steps"])}}
-
-
-def _port_nodes(pr, c, nets):
-    """The circuit node for each port net. A net whose copper is modelled ([layout]) has a node
-    per pin; the port goes on the connector's pin (a J / P / X / CN part), else on the node
-    that keeps the bare net name; a name like ``NET@REF.PIN`` picks a pin's node itself."""
-    import re
-
-    layout = getattr(pr, "layout", None)
-    out = []
-    for net in nets:
-        m = layout.models.get(net) if layout is not None else None
-        if m is None:
-            out.append(net)
-            continue
-        conn = [node for (ref, _p), node in sorted(m.pin_nodes.items())
-                if re.match(r"(J|P|X|CN)\d", ref)]
-        out.append(conn[0] if len(conn) == 1 else net)
-    return out
 
 
 def _same(a, b) -> bool:
@@ -352,8 +321,8 @@ def _bench_states(project_path: Path, params: dict):
     _set_layout(pr, params.get("layout"))
     c = pr.build()
     c.project_root = Path(project_path).parent if Path(project_path).suffix else Path(project_path)
-    c.port_nodes = lambda nets: _port_nodes(pr, c, nets)
-    c.copper_nets = set(pr.layout.models) if getattr(pr, "layout", None) is not None else set()
+    c.port_nodes = lambda nets: [pr.port_node(n) for n in nets]
+    c.copper_nets = pr.copper_nets()
     bench = getattr(pr, "bench", None)
     at = [_num(x, "at") for x in str(params.get("at") or "").replace(",", " ").split()]
     if bench is None:
@@ -512,11 +481,7 @@ def _ber(c, cond, out: Path, params: dict, tag: str) -> dict:
     # the channel grid reaches past the band edges; S-parameter files are held flat there and
     # any row that depends on the held part is marked (M6 E8: unknown_tol_db)
     margin = max(1.5 * 1.35 * max(rates), 20e6) * 1.01
-    if str(params.get("outside") or "flag").strip() not in ("flag", "error"):
-        raise ValueError("outside: flag or error")
-    for b in c.blocks.values():
-        if getattr(b, "network", None) is not None and params.get("outside") != "error":
-            b.network = b.network.extended(max(b.network.f[0] - margin - (hi - lo), 1.0), b.network.f[-1] + margin + (hi - lo))
+    held = _hold_outside(c, [max(lo - margin - (hi - lo), 1.0), hi + margin + (hi - lo)], params)
     rows = ber_table({"path": Band(lo, hi, lambda f: c.sparams(f, nodes, unknown_tol_db=0.5), nf)}, rates,
                      modulation=mod, target=target, curves=True)
     if not rows:
@@ -531,6 +496,7 @@ def _ber(c, cond, out: Path, params: dict, tag: str) -> dict:
 
     e = [float(x) for x in rows[0]["ebn0"]]
     return {"files": [f"ber{tag}.json"], "summary": {**cond,
+        **({"held": held} if held else {}),
         "ports": ports, "band": [lo, hi], "modulation": mod, "target": target, "nf_db": nf,
         "ideal_ebn0_db": ideal_ebn0(target, mod), "rows": table, "ebn0_db": e,
         "ber": {"ideal": [float(x) for x in ber_theory(np.asarray(e), mod)], **curves}}}
