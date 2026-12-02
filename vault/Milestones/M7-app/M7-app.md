@@ -24,7 +24,7 @@ that drive new tools and grow the block library.
 - 2026-12-02: "the tolerance is ok" (stage A voltage check A2b, 1e-5 V)
 - 2026-12-02: "run those suggestions. also take a pass from a UX perspective" (cancel, edit settings, undo)
 - 2026-12-02: picked "Finish the plan (Parts, Results)" as the next stage (stage G below)
-- 2026-12-02: "lets queue all these tasks" (layout views, stage H)
+- 2026-12-02: "lets queue all these tasks" (layout views, stage H); accepted H2b / H3b
 
 ## Stages and gates (proposed, confirmed: no)
 | Stage | Scope | Gate (reference, tolerance) | Status |
@@ -35,7 +35,7 @@ that drive new tools and grow the block library.
 | E | Verification tests (block or board vs a reference file), compare runs | M1 channel through the app's Verify reproduces the M1 gate (rev C has no ngspice reference; see [[App - verification]]) | [[Run 20261202-m7e-checks]] |
 | F | Settings, raw TOML, undo, cancel, UX pass | app run = CLI run with the progress hook | [[Run 20261202-m7d-recheck]] |
 | G | Part models, BER test, run report | see [[App - parts and results]] | [[Run 20261202-m7g-checks]] |
-| H | Layout views: trace map, routes, plane drop, copper on/off | H1-H4; H2, H3 failed as written, H2b/H3b await Sam | [[Run 20261202-m7h-checks2]] |
+| H | Layout views: trace map, routes, plane drop, copper on/off | H1-H4; H2, H3 failed as written, H2b/H3b (Sam) | [[Run 20261202-m7h-checks2]] |
 
 ## Design today
 - Workflow, answers, technology: [[App - plan]]
@@ -51,7 +51,7 @@ that drive new tools and grow the block library.
 ## Open items
 - [x] Sam accepted A2b (1e-5 V) as the stage A voltage check (2026-12-02)
 - [ ] Library validation stays in the development workflow, not the app (Sam)
-- [ ] Sam: accept H2b / H3b in place of H2 / H3 ([[App - layout views]])
+- [x] Sam accepted H2b / H3b in place of H2 / H3 (2026-12-02)
 
 ## Links
 - Plan doc: https://claude.ai/artifact/Mr6XWm32aXzXbM3mj8ZWh7

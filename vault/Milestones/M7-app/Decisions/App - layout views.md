@@ -66,7 +66,8 @@ confirmed: no
 - **Why:** the views were correct and the selections in the checks were wrong. Both rows stay
   in the run notes.
 - **Evidence:** [[Run 20261202-m7h-checks]], [[Run 20261202-m7h-checks2]]
-- **Who decided:** Claude, confirmed: no. Sam to accept H2b and H3b, or ask for more.
+- **Who decided:** proposed by Claude; Sam accepted H2b and H3b on the decision card
+  ("Accept H2b and H3b", 2026-12-02).
 - **Supersedes:** none
 
 ## History
