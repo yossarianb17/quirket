@@ -349,12 +349,14 @@ class Project:
         merges = covered_merges(netlist, cfg.get("blocks", {}), rails)
         from quirket.library import zero_ohm_merges
 
-        links = zero_ohm_merges(merge_nets(netlist, merges), skip=set(cfg.get("blocks", {})))
+        links = zero_ohm_merges(merge_nets(netlist, merges), skip=set(cfg.get("blocks", {})),
+                                apart=set(lay_nets or []) | set(lay_power or []))
         merges = {d: links.get(k, k) for d, k in merges.items()} | links
         if merges:
             from quirket.io.kicad import net_name
 
-            laid = {net_name(n) for n in merges} & (set(lay_nets or []) | set(lay_power or []))
+            joined = {net_name(n) for n in (*merges, *merges.values())}
+            laid = joined & (set(lay_nets or []) | set(lay_power or []))
             if laid:
                 raise ValueError(f"covered_by joins {sorted(laid)}, which [layout] models as "
                                  "copper; leave those nets out of [layout]")
@@ -362,7 +364,7 @@ class Project:
         if lay_nets or lay_power:
             from quirket.layout.netlist import split_netlist
 
-            netlist = split_netlist(self.netlist, set(lay_nets) | set(lay_power))
+            netlist = split_netlist(netlist, set(lay_nets) | set(lay_power))
         circuit, self.rows = build_circuit(netlist, rules, name=name)
         self.layout = None
         if lay_nets or lay_power:

@@ -283,6 +283,25 @@ def run_layout_effect(project_path: Path, out: Path, params: dict) -> dict:
         "steps_off": int(r_off.stats["steps"]), "steps_on": int(r_on.stats["steps"])}}
 
 
+def _port_nodes(pr, c, nets):
+    """The circuit node for each port net. A net whose copper is modelled ([layout]) has a node
+    per pin; the port goes on the connector's pin (a J / P / X / CN part), else on the node
+    that keeps the bare net name; a name like ``NET@REF.PIN`` picks a pin's node itself."""
+    import re
+
+    layout = getattr(pr, "layout", None)
+    out = []
+    for net in nets:
+        m = layout.models.get(net) if layout is not None else None
+        if m is None:
+            out.append(net)
+            continue
+        conn = [node for (ref, _p), node in sorted(m.pin_nodes.items())
+                if re.match(r"(J|P|X|CN)\d", ref)]
+        out.append(conn[0] if len(conn) == 1 else net)
+    return out
+
+
 def _small_signal_circuit(project_path: Path, params: dict):
     """The project's circuit for a frequency-domain test, in the state its ``conditions`` set.
 
@@ -295,7 +314,10 @@ def _small_signal_circuit(project_path: Path, params: dict):
     from quirket.blocks import VSource
     from quirket.rf.envelope import Probe, _stateful
 
-    c = qp.load(project_path).build()
+    pr = qp.load(project_path)
+    c = pr.build()
+    c.port_nodes = lambda nets: _port_nodes(pr, c, nets)
+    c.copper_nets = set(pr.layout.models) if getattr(pr, "layout", None) is not None else set()
     conds = {}
     for item in str(params.get("conditions") or "").split(","):
         if item.strip():
@@ -338,14 +360,15 @@ def run_sparams(project_path: Path, out: Path, params: dict) -> dict:
     z0 = _num(params.get("z0") or 50, "z0")
     if not (0 < f0 < f1) or n < 2:
         raise ValueError(f"sweep: need 0 < start < stop and at least 2 points (got {f0:g} to {f1:g} Hz)")
+    nodes = c.port_nodes(ports)
     known = set()
     for b in c.blocks.values():
         known.update(b._nets.values())
-    bad = [p for p in ports if p not in known]
+    bad = [p for p, q in zip(ports, nodes, strict=True) if q == p and p not in known | c.copper_nets]
     if bad:
         raise ValueError(f"no net {bad[0]!r} in the circuit")
     freqs = np.geomspace(f0, f1, n) if f1 / f0 > 20 else np.linspace(f0, f1, n)
-    net = c.sparams(freqs, ports, z0=z0)
+    net = c.sparams(freqs, nodes, z0=z0)
     name = f"sparams.s{len(ports)}p"
     touchstone.write(net, out / name, comments=f"Quirket S-parameters, ports {', '.join(ports)}")
     s = np.asarray(net.s)
@@ -372,7 +395,8 @@ def run_ber(project_path: Path, out: Path, params: dict) -> dict:
         raise ValueError("ports: give the input net and the output net")
     c, cond = _small_signal_circuit(project_path, params)
     known = {n for b in c.blocks.values() for n in b._nets.values()}
-    bad = [p for p in ports if p not in known]
+    nodes = c.port_nodes(ports)
+    bad = [p for p, q in zip(ports, nodes, strict=True) if q == p and p not in known | c.copper_nets]
     if bad:
         raise ValueError(f"no net {bad[0]!r} in the circuit")
     band = [x for x in str(params.get("band", "")).replace(",", " ").split() if x]
@@ -395,7 +419,7 @@ def run_ber(project_path: Path, out: Path, params: dict) -> dict:
     for b in c.blocks.values():
         if getattr(b, "network", None) is not None:
             b.network = b.network.extended(max(b.network.f[0] - margin - (hi - lo), 1.0), b.network.f[-1] + margin + (hi - lo))
-    rows = ber_table({"path": Band(lo, hi, lambda f: c.sparams(f, ports, unknown_tol_db=0.5), nf)}, rates,
+    rows = ber_table({"path": Band(lo, hi, lambda f: c.sparams(f, nodes, unknown_tol_db=0.5), nf)}, rates,
                      modulation=mod, target=target, curves=True)
     if not rows:
         raise ValueError(f"no symbol rate fits in the band ({lo:g} to {hi:g} Hz) with roll-off 0.35")
@@ -517,7 +541,7 @@ def run_verify_sparams(project_path: Path, out: Path, params: dict) -> dict:
         raise ValueError(f"{f.name} has {ref.n_ports} ports; {len(ports)} nets given")
     tol = _num(params.get("tol_db") or 0.5, "tol_db")
     c, cond = _small_signal_circuit(project_path, params)
-    net = c.sparams(np.asarray(ref.f), ports, z0=float(np.atleast_1d(ref.z0)[0]))
+    net = c.sparams(np.asarray(ref.f), c.port_nodes(ports), z0=float(np.atleast_1d(ref.z0)[0]))
     def db(x):  # below -100 dB both are "nothing": a match next to 1e-12 is not a 200 dB error
         return 20 * np.log10(np.maximum(np.abs(x), 1e-5))
 

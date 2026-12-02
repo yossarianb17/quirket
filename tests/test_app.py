@@ -676,3 +676,21 @@ def test_sparams_in_a_state_the_conditions_set(tmp_path):
     assert abs(iso + 66) < 0.01
     off, state = s21("", "A1")  # no conditions: power-on, all off
     assert off < -60 and state == {}
+
+
+def test_ports_on_modelled_copper_go_on_the_connector_pin():
+    """With [layout], a net has a node per pin: a port named by the net goes on its connector's
+    pin; a net without modelled copper is used as named. 0 ohm links touching modelled copper
+    stay apart (a jumper resistance) instead of joining nets."""
+    from types import SimpleNamespace as NS
+
+    from quirket.app.runs import _port_nodes
+    from quirket.io.kicad import Component, Netlist
+    from quirket.library import zero_ohm_merges
+
+    pr = NS(layout=NS(models={"IN": NS(pin_nodes={("J1", "1"): "IN", ("U1", "2"): "IN@U1.2"}),
+                              "MID": NS(pin_nodes={("U1", "3"): "MID@U1.3", ("J9", "1"): "MID@J9.1"})}))
+    assert _port_nodes(pr, None, ["IN", "MID", "OUT"]) == ["IN", "MID@J9.1", "OUT"]
+    nl = Netlist("x", {"R1": Component("R1", "0R", pins={"1": "/IN", "2": "/A/B"})}, {})
+    assert zero_ohm_merges(nl) == {"/A/B": "/IN"}
+    assert zero_ohm_merges(nl, apart={"IN"}) == {}

@@ -32,11 +32,11 @@ that drive new tools and grow the block library.
 | A | Systems: `[[board]]` / `[[link]]`, hierarchy in runs | rev C as 9 boards = fixture run; A2b 1e-5 V (Sam) | [[Run 20261202-m7a-checks]] |
 | B, C | Shell, code editor; system view, connect by hand | parts show the mapping rule; nets and links drawn once | `tests/test_app.py` |
 | D | Tests, run library, viewer | app run = CLI run | [[Run 20261202-m7d-checks]] |
-| E | Verification tests (block or board vs a reference file), compare runs | M1 channel through the app's Verify reproduces the M1 gate (rev C has no ngspice reference; see [[App - verification]]) | [[Run 20261202-m7e-checks]] |
+| E | Verification tests (block or board vs a reference file), compare runs | M1 channel through the app's Verify reproduces the M1 gate (see [[App - verification]]) | [[Run 20261202-m7e-checks]] |
 | F | Settings, raw TOML, undo, cancel, UX pass | app run = CLI run with the progress hook | [[Run 20261202-m7d-recheck]] |
 | G | Part models, BER test, run report | see [[App - parts and results]] | [[Run 20261202-m7g-checks]] |
 | H | Layout views: trace map, routes, plane drop, copper on/off | H1-H4; H2, H3 failed as written, H2b/H3b (Sam) | [[Run 20261202-m7h-checks2]] |
-| I | [[App - components]] | tests | `test_app.py` |
+| I | [[App - components]], [[App - RF board import]] | tests | `test_app.py` |
 
 ## Design today
 - Workflow, answers, technology: [[App - plan]]

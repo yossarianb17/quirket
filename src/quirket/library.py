@@ -22,7 +22,7 @@ import re
 from dataclasses import dataclass, field
 
 from quirket.blocks import Capacitor, Diode, Inductor, ISource, Resistor, VSource
-from quirket.io.kicad import Component, Rule, parse_value
+from quirket.io.kicad import Component, Rule, net_name, parse_value
 from quirket.parts.microchip import ATmega2560
 from quirket.parts.ti import am26c31_channels, am26c32_channels
 
@@ -184,10 +184,15 @@ def is_zero_ohm(comp: Component) -> bool:
         return False
 
 
-def zero_ohm_merges(nl, skip=()) -> dict[str, str]:
+JUMPER_R = 1e-3  # ohm: a 0 ohm link whose nets stay apart (typical jumper resistance is mohm)
+
+
+def zero_ohm_merges(nl, skip=(), apart=()) -> dict[str, str]:
     """Nets that 0 ohm links join: {dropped: kept}, raw netlist names. Of each link's two nets
     the one higher in the sheet hierarchy (fewer '/'), then the shorter name, is kept, so a
-    connector's net keeps its name. Parts in ``skip`` (given a model in the project) stay."""
+    connector's net keeps its name. Parts in ``skip`` (given a model in the project) stay, and so
+    do links touching a net in ``apart`` (its copper is modelled, pin by pin): those become a
+    ``JUMPER_R`` resistor instead."""
     merges: dict[str, str] = {}
 
     def root(n):
@@ -201,7 +206,7 @@ def zero_ohm_merges(nl, skip=()) -> dict[str, str]:
         if ref in skip or own or not is_zero_ohm(comp):
             continue
         a, b = (root(comp.pins.get(p, "")) for p in ("1", "2"))
-        if not a or not b or a == b:
+        if not a or not b or a == b or net_name(a) in apart or net_name(b) in apart:
             continue
         keep, drop = sorted((a, b), key=lambda n: (n.strip("/").count("/"), len(n), n))
         merges[drop] = keep
@@ -286,7 +291,9 @@ def default_rules(params: dict | None = None) -> list[Rule]:
         Rule("excluded in KiCad", excluded, lambda c, p: "excluded from simulation in KiCad"),
         Rule("KiCad Sim fields", lambda c: bool(_field(c, "Sim.Device")), sim_fields),
         Rule("part library", library_match, library_make),
-        Rule("0 ohm link", is_zero_ohm, lambda c, p: "0 ohm link: its two nets are one node"),
+        Rule("0 ohm link", is_zero_ohm,
+             lambda c, p: ("0 ohm link: its two nets are one node" if p.get("1") == p.get("2")
+                           else [Resistor(c.ref, p.get("1"), p.get("2"), JUMPER_R)])),
         Rule("passive", lambda c: _passive_kind(c) is not None, passive),
         Rule("connector", is_connector,
              lambda c, p: "board edge; a fixture or supply attaches to its nets"),

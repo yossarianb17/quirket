@@ -1,0 +1,139 @@
+---
+milestone: M7-app
+topic: getting real RF boards into the app natively (mapping choices, library parts, test conditions, copper)
+confirmed: no
+---
+# App - RF board import
+
+Rule (Sam): board gaps become app features with tests, never per-board workaround code.
+Private board numbers stay in the project's private notes, not in this public vault.
+
+## 2026-12-02: Board gaps become app features, not per-board workarounds
+
+- **What:** the private RF boards are test cases for the app, and for how Claude works with
+  it. When a board needs something the app cannot do, the fix goes into Quirket or the app,
+  with a test. No more hand-written per-board model files, wrapper modules, "through"
+  classes or one-off check scripts.
+- **Why:** Sam: "we need to stop doing these obfuscated workarounds: these boards are
+  somethign we are using to evaluate teh performance of the app and how you work with the
+  app. we should not be prioritizing the board results, we need to prioritize the good design
+  of the app".
+- **Who decided:** Sam, in his words above.
+- **Supersedes:** hand-built per-board model and wrapper files as ways to get a board into
+  the app.
+
+## 2026-12-02: "Inside another part's model" is a mapping choice (covered_by)
+
+- **What:** `[blocks] L1 = { covered_by = "U2" }`, also offered as a tab in the app's model
+  panel. If the part sits across ground or a supply, it is left out. If it is in series, its
+  two nets become one node at the far side of the covering part. The part shows the kind
+  "In another part's model". Joining a net that `[layout]` models as copper is refused.
+- **Why:** vendor S-parameter files measured on an eval board already include the board's
+  bias choke, match and DC block. Before this, a private RF board needed a hand-written
+  "through" class. Under Sam's rule (board gaps become
+  app features), this replaces it.
+- **Validation:** the reference is the S-parameter file itself.
+  - Synthetic amplifier board: S between the connectors equals the file to within 1e-12.
+  - A private RF board: equals the same parts wired by hand to 1e-12 (results in the
+    project's private notes).
+- **Evidence:**
+  - `tests/test_kicad_import.py::test_parts_covered_by_another_parts_model`
+  - `tests/test_kicad_import.py::test_app_maps_a_part_as_covered`
+- **Who decided:** Claude, under Sam's rule; confirmed: no.
+- **Supersedes:** a private board's hand-written through class (deleted).
+
+## 2026-12-02: S-parameter ports follow the pin-out in the file's header
+
+- **What:** `touchstone.pinout` reads the vendor's port-to-pin line ("PORT-1= PIN 4",
+  "PORT 1 - PIN 2"). If `[blocks]` gives no `ports`, the file's pin-out places them, and only
+  if the header states none does port k go on pin k. The app's S-parameter panel shows the
+  file's range and header, and offers "Use the file's pin-out" (GET `touchstone?file=`).
+- **Why:** vendor files often put port 1 on a part's output pin. Before this, getting that
+  right needed hand mapping.
+- **Validation:** on a private board, leaving out `ports` gives the same S as the hand-wired
+  chain (results in the project's private notes). Tests: `tests/test_rf.py::test_touchstone_header_pinout` and the
+  pin-out case in `tests/test_kicad_import.py::test_app_maps_a_part_as_covered`.
+- **Who decided:** Claude, under Sam's rule; confirmed: no.
+- **Supersedes:** port k on pin k as the only default.
+
+## 2026-12-02: Library parts QPC6044, SN74LVC2G17, SN74LVC1G14; 0 ohm links; logic inputs
+
+- **What:**
+  - `parts/qorvo.py` adds QPC6044, an SP4T with 2-pin control. Its S comes from the Rev. J
+    (May 2022) p. 2 tables, and its truth table and 150 ns switching time from p. 3. Qorvo
+    publishes no phase, so the phase is assumed (confirmed: no). With V3 not grounded the part
+    is refused.
+  - `parts/ti.py` adds SN74LVC2G17 (SCES381O) and SN74LVC1G14 (SCES218AA). TI gives only min
+    and max thresholds and tpd, so the model takes the middle of each range at VCC 3 V / 3.3 V
+    (confirmed: no).
+  - `library.adapt_logic_inputs`: a Schmitt input on a net that only logic drives becomes a
+    logic input. The engine keeps analog and digital nets apart, and a logic edge crosses both
+    thresholds at once anyway.
+  - 0 ohm resistors are links (rule "0 ohm link"). Their two nets become one node, and the
+    net higher in the sheet hierarchy keeps its name.
+- **Why:** under Sam's rule, parts a private board needed go into the library, citing the
+  datasheet, in place of a hand-written board model. 0 ohm jumpers made the solver fail
+  ("resistance must be > 0").
+- **Validation:**
+  - QPC6044 against the datasheet tables: every IL, isolation and return loss within 0.01 dB
+    at the six table frequencies, and S passive.
+  - Schmitt parts against SCES381O / SCES218AA 5.5: switching voltage of a slow ramp within
+    5 mV of the model thresholds, and inverter delay exact.
+- **Evidence:**
+  - `tests/test_rf.py::test_qpc6044_matches_its_datasheet_tables`
+  - `tests/test_kicad_import.py::test_schmitt_parts_switch_at_their_datasheet_thresholds`
+  - `tests/test_kicad_import.py::test_zero_ohm_links_join_their_nets`
+- **Fixed on the way:** the circuit's error message for a net with both analog and digital
+  pins named `LogicOut` / `LogicIn` bridges, which do not exist.
+- **Who decided:** Claude, under Sam's rule; confirmed: no.
+- **Supersedes:** none
+
+## 2026-12-02: Frequency-domain tests run in a state set by conditions
+
+- **What:** the S-parameter, Verify S-parameters and bit error rate tests take `conditions`
+  (`NET=volts`, for example a connector's control pins) and a `settle` time. Each net gets
+  an ideal source, and the board runs in time so its logic settles. Each stateful RF block
+  (SPnT, RFAmp) keeps its settled state for the analysis (`rf_initial`, which `build` reads).
+  With no conditions, switches stay in their power-on state, all throws off.
+- **Why:** a switched board in an S-parameter run had every throw off, and the only way to
+  set a band was board code.
+- **Validation:** reference is QPC6044 Rev. J at 450 MHz, tolerance 0.01 dB. On a synthetic
+  board, BAND0/BAND1 drive SN74LVC2G17 buffers into the QPC6044. The selected throw shows the
+  0.87 dB insertion loss and a terminated other throw the 66 dB isolation. This found a
+  0.05 dB error from interpolating the switch's frequency grid, fixed by putting the table
+  frequencies on the grid.
+- **Evidence:** `tests/test_app.py::test_sparams_in_a_state_the_conditions_set`.
+- **Who decided:** Claude, under Sam's rule; confirmed: no.
+- **Supersedes:** none
+
+## 2026-12-02: Board copper in S-parameter tests; finding: layout lines have no RF loss
+
+- **What:**
+  - S-parameter, verify and BER tests run with the board's `[layout]` copper. A port named
+    by a net with modelled copper goes on its connector's pin node.
+  - 0 ohm links that touch modelled copper stay apart as a `JUMPER_R` (1 mohm) resistor
+    instead of joining nets.
+  - `covered_by` refuses to join nets on either side of modelled copper.
+  - Fixed on the way: with `[layout]` on, `covered_by` and 0 ohm merges were silently dropped,
+    because the split used the unmerged netlist.
+- **Finding:** layout sections are R (DC), L and C only. They have no dielectric loss
+  (tan d) and no skin effect, so RF paths come out too low in loss. On a private board, path
+  S21 came out 0.7 to 1.1 dB better than an earlier cascade that has both losses. Z0 and
+  delay agree closely (49.8 vs 49.3 ohm). Another private board's match moved much closer to
+  its reference once its copper was in. Numbers are in the project's private notes.
+- **Gap:** an S-parameter file with no data at a frequency stops the run. A path that is off
+  in a band still needs its filter's data there. A per-part "hold the last point" choice
+  would be an explicit option.
+- **Evidence:** `tests/test_app.py::test_ports_on_modelled_copper_go_on_the_connector_pin`.
+- **Who decided:** Claude, confirmed: no.
+- **Supersedes:** none
+
+## History
+| date | decision | replaced because | who |
+|---|---|---|---|
+| 2026-12-02 | Board gaps become app features | Sam: "stop doing these obfuscated workarounds" | Sam |
+| 2026-12-02 | covered_by mapping choice | a board needed a hand-written through class | Claude, confirmed: no |
+| 2026-12-02 | S-parameter ports from the file's header pin-out | vendor files with reversed ports | Claude, confirmed: no |
+| 2026-12-02 | QPC6044 / LVC2G17 / LVC1G14 library parts; 0 ohm links; logic inputs | a board needed them | Claude, confirmed: no |
+| 2026-12-02 | Conditions for frequency-domain tests | switches were all off in S-parameter runs | Claude, confirmed: no |
+| 2026-12-02 | Board copper in frequency-domain tests; layout lines lack RF loss (finding) | RF boards need copper | Claude, confirmed: no |
