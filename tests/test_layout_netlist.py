@@ -198,3 +198,44 @@ def test_via_capacitance_field():
     assert 0.2e-12 < c2 < 0.6e-12
     assert via_capacitance_field(st, 0.3, 0.6, {"In1.Cu": 0.8, "In2.Cu": 0.8}) > c2
     assert via_capacitance_field(st, 0.3, 0.6, {}) == pytest.approx(0.0, abs=1e-18)
+
+
+def test_board_copper_in_a_system_of_boards(tmp_path):
+    """Two boards in a system, both with [layout] and the same net names: each board's copper
+    stays on its own board's nodes (prefixed with the board's name), and each board gives
+    what it gives alone. Reference: the same board run on its own; tolerance 1e-6 V."""
+    import numpy as np
+
+    from quirket.project import load
+
+    proj = tmp_path / "mini"
+    proj.mkdir()
+    (proj / "quirket.toml").write_text(f"""
+[board]
+netlist = "{(MINI / 'mini.net').as_posix()}"
+pcb = "{(MINI / 'mini.kicad_pcb').as_posix()}"
+[[supply]]
+name = "V5"
+net = "+5V"
+volts = 5.0
+[layout]
+nets = ["SIG"]
+power = ["+5V"]
+""")
+    (tmp_path / "quirket.toml").write_text(
+        '[system]\nname = "two"\n\n[[board]]\nname = "a"\nproject = "mini"\n\n'
+        '[[board]]\nname = "b"\nproject = "mini"\n\n[run]\nstop = 20e-9\n')
+    sysm = load(tmp_path / "quirket.toml")
+    c = sysm.build()
+    c._elaborate()
+    for el in c._elements:
+        board = el.block.split("/")[0]
+        nodes = [x for x in vars(el).values() if isinstance(x, str) and x != el.name and x != el.block]
+        assert all(n in ("GND", "0") or n.startswith(board + "/") for n in nodes), (el.name, nodes)
+    r = c.run(20e-9, record="all")
+    alone = load(proj).build().run(20e-9, record="all")
+    want = alone.v("SIG@R2.1")
+    for b in ("a", "b"):
+        got = r.v(f"{b}/SIG@R2.1")
+        assert np.max(np.abs(np.interp(want.t, got.t, got.y) - want.y)) < 1e-6
+        assert got.y[-1] == pytest.approx(5.0 * 2 / 3, rel=1e-3)

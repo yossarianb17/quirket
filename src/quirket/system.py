@@ -195,6 +195,7 @@ class System:
             for blk in list(c.blocks.values()):
                 blk._nets = {p: pre(name, n) for p, n in blk._nets.items()}
                 blk.name = f"{name}{SEP}{blk.name}"
+                blk._node_prefix = f"{name}{SEP}"  # nodes it names itself (board copper)
                 blk._bound = {}
                 sysc.add(blk)
                 names.append(blk.name)
