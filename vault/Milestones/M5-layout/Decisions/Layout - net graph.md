@@ -15,9 +15,18 @@
   another net; the board's DRC reports 0 unconnected pads), exact:
   `test_rev_c_copper_joins_every_net_as_kicad_does`. A private RF board passes the same check
   locally (notes in the private project folder) and fails it without the crossing join.
-  Excess C: `test_a_crossed_pad_adds_its_excess_capacitance` (stand-in C', exact). The joint
-  against a field solver (openEMS, crossed pad on microstrip) is being run by the RF thread;
-  until it reports, the excess-C model is unvalidated for design conclusions.
+  Excess C: `test_a_crossed_pad_adds_its_excess_capacitance` (stand-in C', exact). Against
+  openEMS (RF thread; 0.6 mm pad on a 0.36 mm microstrip over 0.2 mm FR4, 3-10 GHz,
+  tolerances stated before the run): P1 change in S21 from the pad 0.020 dB / 1.11 deg (pass,
+  0.1 dB / 2 deg; bare junction 0.026 dB / 1.47 deg); P3 transmission past a 100 ohm shunt on
+  the pad 0.038 dB / 0.54 deg (pass, 0.1 dB / 3 deg); P2 reflection off that shunt 1.05 dB /
+  9.3 deg (FAIL, 0.5 dB / 6 deg; bare junction 18.7 deg; main without the crossing join 77-180
+  deg). The part joins at the right place (1 mm off would be 75 deg at 10 GHz).
+- **Known gap (Sam chose "Merge, record P2 as a known gap"):** reflection from parts on a
+  crossed pad above about 6 GHz is off by up to 1 dB and 9 deg; the real pad discontinuity is
+  larger than the excess C (openEMS bare-pad S11 up to -21 dB against about -27 dB), and the
+  reference's own |S11| moves 0.48 dB between meshes. It must not feed a design conclusion
+  until a fuller pad model (with its lower L) passes P2.
 - **Who decided:** Sam asked for both checks ("let's do that real quick"); the model:
   Claude, confirmed: no
 - **Supersedes:** none
