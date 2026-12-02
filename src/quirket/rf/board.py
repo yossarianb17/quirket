@@ -6,9 +6,10 @@ M5 (``quirket.layout``) owns the geometry: it reads the stackup, walks each net'
 sections between pads and branch points and field-solves every cross-section (Z0, eps_eff, C, L
 per metre, with solder mask and coplanar fill). For transient work it turns each section into
 lumped RLC cells. For RF those cells are only good well below their cutoff, and they carry no
-dispersion and no frequency-dependent loss. :func:`distribute` replaces, on nets whose block pins
-are all RF, the lumped cells by distributed lines, one per routed segment in order along each
-section, using the same nodes, so nothing else in the circuit changes:
+dispersion and no frequency-dependent loss. :func:`distribute` replaces, on nets the envelope carries
+(an RF pin's net, or one joined to it through R, L and C: :func:`rf_reach`), the lumped cells by distributed lines, one per routed segment in order along each
+section, using the same nodes (prefixed like any board copper in a system of boards), so
+nothing else in the circuit changes:
 
 - :class:`SolvedLine`: the field-solved quasi-static Z0 and eps_eff of the segment's cross-section;
   for microstrip, Kirschning-Jansen dispersion of eps_eff and Z0 (the closed-form ratios applied
@@ -114,6 +115,16 @@ class SolvedLine:
     def r_dc(self) -> float:
         return self.rho / (self.w * self.t) if self.t > 0 else 0.0
 
+    def at(self, f: float) -> tuple[complex, complex]:
+        """(Zc, gamma per metre) at one frequency, memoised: an S-parameter sweep stamps every
+        line at each frequency, and again for each held-data check."""
+        memo = self.__dict__.setdefault("_memo", {})
+        got = memo.get(f)
+        if got is None:
+            fa = np.array([f])
+            got = memo[f] = (complex(self.zc(fa)[0]), complex(self.gamma(fa)[0]))
+        return got
+
     def network(self, f, length, z0=50.0, name="sline"):
         from quirket.rf.lines import line_s
         from quirket.rf.network import Network
@@ -134,7 +145,16 @@ def line_from_xs(st, xs, cache: dict | None = None) -> SolvedLine | None:
     """The :class:`SolvedLine` of a `quirket.layout.stackup.CrossSection` (None: no plane)."""
     from quirket.layout.stackup import line_params
 
-    lp = line_params(st, xs, cache)
+    if cache is None:
+        return _line_from_xs(st, xs, line_params(st, xs, cache))
+    # one SolvedLine per cross-section, so its frequency memo is shared by every segment
+    key = ("solved_line", repr(xs))
+    if key not in cache:
+        cache[key] = _line_from_xs(st, xs, line_params(st, xs, cache))
+    return cache[key]
+
+
+def _line_from_xs(st, xs, lp) -> SolvedLine | None:
     if lp is None:
         return None
     lay = st.copper(xs.layer)
@@ -196,7 +216,9 @@ class RFTraceNetwork(Block):
                 if line is None:
                     b.resistor(x, y, max(s.r * length / max(s.length * MM, 1e-12), 1e-6))
                     continue
-                b._add(E.ACLine(f"{self.name}.{k}.{i}", x, "GND", y, "GND", line, length))
+                # through the Builder's naming, so a board in a system of boards keeps its prefix
+                b._add(E.ACLine(f"{self.name}.{k}.{i}", b._n(x), "GND", b._n(y), "GND", line,
+                                length))
 
 
 def section_lines(pcb, st, model, cache: dict | None = None) -> dict[int, list]:
@@ -219,26 +241,61 @@ def section_lines(pcb, st, model, cache: dict | None = None) -> dict[int, list]:
     return out
 
 
-def distribute(circuit, report, pcb, st=None, cache: dict | None = None) -> list[str]:
-    """Replace M5's lumped trace cells by distributed lines on every modelled net whose block
-    pins are all RF. Returns the nets changed."""
-    from quirket.layout.stackup import Stackup
+def rf_reach(circuit, report) -> dict[str, bool]:
+    """Per modelled net: True when the envelope will carry it (see ``Circuit._partition``).
 
-    st = st or Stackup.from_pcb(pcb)
-    cache = {} if cache is None else cache
-    users: dict[str, set[str]] = {}
-    nodes_of = {q: {m.net, *m.pin_nodes.values()} for q, m in report.models.items()}
+    A net is RF when an RF pin sits on it, or when it joins an RF net through two-terminal
+    passives (a DC block, a matching or filter part) and nothing else: the envelope grows the RF
+    domain through R, L, C and lines the same way. A net with any digital pin, or an analog pin
+    of a part that is not a passive, stays lumped.
+    """
+    from quirket.blocks.passive import _TwoTerminal
+    from quirket.core import elements as E
+
+    groups = {q: {m.net, *m.pin_nodes.values()} for q, m in report.models.items()}
+    home = {n: q for q, ns in groups.items() for n in ns}
+
+    def key(net):
+        return home.get(net, net)
+
+    rf, adj, blocked = set(), {}, set()
     for blk in circuit.blocks.values():
         if blk.name.startswith(("trace:", "couple:", "rftrace:")):
             continue
         pins = blk.pins()
+        nets = {key(n) for p, n in blk._nets.items() if n not in E.GROUND}
+        passive = isinstance(blk, _TwoTerminal)
         for pname, net in blk._nets.items():
-            for q, ns in nodes_of.items():
-                if net in ns:
-                    users.setdefault(q, set()).add(pins[pname].domain)
+            dom = pins[pname].domain
+            if dom == "rf":
+                rf.add(key(net))
+            elif not passive:
+                blocked.add(key(net))
+        if passive and len(nets) == 2:
+            a, b = nets
+            adj.setdefault(a, set()).add(b)
+            adj.setdefault(b, set()).add(a)
+    todo = list(rf)
+    while todo:
+        n = todo.pop()
+        for m in adj.get(n, ()):
+            if m not in rf and m not in blocked:
+                rf.add(m)
+                todo.append(m)
+    return {q: q in rf and q not in blocked for q in report.models}
+
+
+def distribute(circuit, report, pcb, st=None, cache: dict | None = None) -> list[str]:
+    """Replace M5's lumped trace cells by distributed lines on every modelled net the envelope
+    carries (:func:`rf_reach`). Returns the nets changed."""
+    from quirket.layout.stackup import Stackup
+
+    st = st or Stackup.from_pcb(pcb)
+    cache = {} if cache is None else cache
+    reach = rf_reach(circuit, report)
     done = []
     for q, m in report.models.items():
-        if users.get(q) != {"rf"}:
+        if not reach[q]:
             continue
         name = f"trace:{q}"
         if name not in circuit.blocks:
