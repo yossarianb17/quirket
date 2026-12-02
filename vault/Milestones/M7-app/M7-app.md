@@ -1,0 +1,42 @@
+---
+milestone: M7-app
+phase: 7 (front-facing app)
+status: in progress
+release_of_record: none yet
+---
+# M7-app
+
+> Summary layer, 3.5 KB max. Detail: [[App - plan]].
+
+## Goal
+Quirket as a general app anyone can use: drop board files in, fill every part with a block,
+see the system as blocks inside blocks, run tests, read the results. Boards are examples
+that drive new tools and grow the block library.
+
+## Requirements (Sam's words, dated)
+- 2026-12-01: "it should have a front facing application that let's a human appreciate the tests being performed"
+- 2026-12-01: "the app is the goal ... the boards we are analyzing are just examples so we can make more tools"
+- 2026-12-01: "we should design this to be used by anyone" / "we should assume this app won't have AI integration"
+- 2026-12-01: "the user would likely import boards one at a time and then connect manually"
+- 2026-12-01: "we should have built in code editor to look at the blocks"
+- 2026-12-01: "the blocks are organized roughly how the are on the board" with an option "organized by block type"
+- 2026-12-01: "get working through all these" (stages A to E)
+
+## Stages and gates (proposed, confirmed: no)
+| Stage | Scope | Gate (reference, tolerance) | Status |
+|---|---|---|---|
+| A | Boards inside a system: `[[board]]` / `[[link]]` in quirket.toml, hierarchy saved with runs | rev C + 8 far-end boards as a system vs the fixture run: same bytes, node voltages within 1e-9 V | in progress |
+| B | App shell: Import, Parts, built-in code editor | each rev C part shows the mapping report's rule; fresh import flags the same parts | not started |
+| C | System view: zoomable blocks, layout by board / type / schematic, connect boards by hand | each net drawn between exactly its parts; each link drawn once | not started |
+| D | Tests and Results: test picker, run library, viewer tabs | app-started run equals the CLI run | not started |
+| E | Verification tests (block or board vs a reference file), compare runs | rev C channel 1 verification reproduces the M1 result | not started |
+
+## Design today
+- Workflow, answers, technology: [[App - plan]]
+- Systems of boards, links, hierarchy in runs: [[App - system]]
+
+## Open items
+- [ ] Library validation stays in the development workflow, not the app (Sam)
+
+## Links
+- Plan doc: https://claude.ai/artifact/Mr6XWm32aXzXbM3mj8ZWh7

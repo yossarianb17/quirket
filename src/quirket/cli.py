@@ -6,6 +6,7 @@
     quirket view [RESULT]    open the waveform viewer, linked to the board when a PCB is known;
                              RESULT is a .qres or a project (run first); the page can open others
                              (--html OUT writes it as one file to open or share instead)
+    quirket app [FOLDER]     open the app: import boards, give parts blocks, link boards, run
 
 Exit status: 0 on success, 1 when a check fails or a part is unmapped without a flag, 2 on bad
 input. Meant for CI jobs in board repositories as well as for people.
@@ -77,9 +78,12 @@ def cmd_run(a) -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     circuit, r = pr.run(save_to=out)
     print(f"{circuit.name}: {r.stats['steps']} steps to {r.stop * 1e6:.1f} us, saved {out}")
+    for name, b in getattr(pr, "boards", {}).items():
+        print(f"  board {name} ({b['kind']}): {len(b['blocks'])} blocks, ports {', '.join(b['ports'])}")
     for s in pr.config.get("supply", []):
         print(f"  {s['name']} ({s['net']}): average {r.supply_current(s['name']) * 1e3:.2f} mA")
-    unmapped = [x.ref for x in pr.rows if not x.blocks and not x.flag]
+    rows = [x[1] if isinstance(x, tuple) else x for x in pr.rows]
+    unmapped = [x.ref for x in rows if not x.blocks and not x.flag]
     return 1 if unmapped else 0
 
 
@@ -112,6 +116,14 @@ def cmd_view(a) -> int:
     return 0
 
 
+def cmd_app(a) -> int:
+    from quirket.app.api import AppState
+    from quirket.viewer import serve
+
+    serve(None, port=a.port, open_browser=not a.no_browser, app=AppState(a.path), page="lab.html")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="quirket", description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -135,6 +147,11 @@ def main(argv=None) -> int:
     p.add_argument("--html", metavar="OUT",
                    help="write a self-contained HTML viewer to OUT instead of serving")
     p.set_defaults(fn=cmd_view)
+    p = sub.add_parser("app", help="open the app on a workspace or project folder (or empty)")
+    p.add_argument("path", nargs="?", default="", help="workspace or project folder")
+    p.add_argument("--port", type=int, default=0)
+    p.add_argument("--no-browser", action="store_true")
+    p.set_defaults(fn=cmd_app)
     a = ap.parse_args(argv)
     try:
         return a.fn(a)
