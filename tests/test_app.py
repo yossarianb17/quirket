@@ -767,3 +767,57 @@ def test_one_bench_walks_through_states_marked_in_its_run(tmp_path):
     assert page.count("Board state at") == 3 and "Still switching at this time: U1" in page
     with pytest.raises(ValueError, match="pick a bench"):
         run_sparams(tmp_path / "quirket.toml", tmp_path, {"ports": "RFC, A1", "at": "1e-6"})
+    r0 = run_sparams(tmp_path / "quirket.toml", tmp_path, {
+        "ports": "RFC, A1", "f_start": "4.5e8", "f_stop": "4.6e8", "points": "2",
+        "bench": "walk", "at": "0", "layout": "off"})["summary"]
+    assert r0["t_s"] == 0.0 and r0["db"]["S21"][0] < -60  # at t = 0 the switch is all off
+    from quirket.app.runs import Runs
+
+    with pytest.raises(ValueError, match="has no setting 'copper'"):
+        Runs().start(tmp_path / "quirket.toml", "sparams", {"ports": "RFC, A1", "copper": "on"})
+
+
+CHAIN_NET = """(export (version "E")
+  (components
+    (comp (ref "J1") (value "SMA") (footprint "x"))
+    (comp (ref "U1") (value "FILT") (footprint "x"))
+    (comp (ref "U2") (value "AMP") (footprint "x"))
+    (comp (ref "J2") (value "SMA") (footprint "x")))
+  (nets
+    (net (code "1") (name "/IN") (node (ref "J1") (pin "1")) (node (ref "U1") (pin "1")))
+    (net (code "2") (name "/MID") (node (ref "U1") (pin "2")) (node (ref "U2") (pin "1")))
+    (net (code "3") (name "/OUT") (node (ref "U2") (pin "2")) (node (ref "J2") (pin "1")))
+    (net (code "4") (name "GND") (node (ref "U1") (pin "3")) (node (ref "U2") (pin "3")))))
+"""
+
+
+def test_sparams_past_a_parts_data_hold_and_flag(tmp_path):
+    """A sweep past one part's data: by default its edge values are held and only the result
+    points that depend on them are flagged (and left out of a verification); "error" stops as
+    before. Reference: the cascade of the two files (a 1 dB pad to 3 GHz, a 10 dB gain to
+    6 GHz): S21 = +9 dB where both have data, tolerance 1e-9 dB."""
+    from quirket.app.runs import run_sparams, run_verify_sparams
+
+    (tmp_path / "chain.net").write_text(CHAIN_NET)
+    pad, gain = 10 ** (-1 / 20), 10 ** (10 / 20)
+    (tmp_path / "u1.s2p").write_text("".join(f"{f} 0 0 {pad} 0 {pad} 0 0 0\n" for f in (1, 2, 3))
+                                     .join(["# GHz S RI R 50\n", ""]))
+    (tmp_path / "u2.s2p").write_text("".join(f"{f} 0 0 {gain} 0 0 0 0 0\n" for f in (1, 3, 6))
+                                     .join(["# GHz S RI R 50\n", ""]))
+    (tmp_path / "quirket.toml").write_text(
+        '[board]\nname = "chain"\nnetlist = "chain.net"\n\n[blocks]\n'
+        'U1 = { touchstone = "u1.s2p", ports = { "1" = "1", "2" = "2" } }\n'
+        'U2 = { touchstone = "u2.s2p", ports = { "1" = "1", "2" = "2" } }\n')
+    sweep = {"ports": "IN, OUT", "f_start": "1e9", "f_stop": "5e9", "points": "5"}
+    s = run_sparams(tmp_path / "quirket.toml", tmp_path, sweep)["summary"]
+    assert s["held"] == {"U1": [1e9, 3e9]}
+    assert s["unknown"]["S21"] == [False, False, False, True, True]
+    assert all(abs(x - 9) < 1e-9 for x in s["db"]["S21"][:3])
+    with pytest.raises(ValueError, match="outside"):
+        run_sparams(tmp_path / "quirket.toml", tmp_path, {**sweep, "outside": "error"})
+    (tmp_path / "ref.s2p").write_text("".join(f"{f} 0 0 {pad * gain} 0 0 0 0 0\n" for f in (1, 2, 3, 4, 5))
+                                      .join(["# GHz S RI R 50\n", ""]))
+    v = run_verify_sparams(tmp_path / "quirket.toml", tmp_path, {
+        "ports": "IN, OUT", "reference": "ref.s2p", "tol_db": "0.01", "terms": "S21"})["summary"]
+    s21 = next(r for r in v["rows"] if r["s"] == "S21")
+    assert v["pass"] and s21["unknown_points"] == 2 and s21["max_db"] < 1e-9

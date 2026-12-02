@@ -31,6 +31,12 @@ BENCH_PARAM = {"label": "Test bench", "default": "", "choices": "benches"}
 """Every test that runs the board takes one: a [bench.NAME] of quirket.toml (blank: [run] bench,
 else none). The app fills the choices from the project's benches."""
 
+COPPER_PARAM = {"label": "Board copper", "default": "project",
+                "choices": {"project": "As quirket.toml says", "off": "Off (ideal wires)",
+                            "traces": "Signal traces", "traces+power": "Signal traces and power planes"}}
+OUTSIDE_PARAM = {"label": "Outside a part's S-parameter data", "default": "flag",
+                 "choices": {"flag": "Hold its edge value; flag results that depend on it",
+                             "error": "Stop with an error"}}
 AT_PARAM = {"label": "Board states at (s in the bench's run, comma separated; blank: after settle)",
             "default": ""}
 """Frequency-domain tests: times marked in the bench's transient; one result per board state."""
@@ -64,7 +70,8 @@ TESTS = {
                        "z0 (needs analog or RF blocks between them). Conditions set nets (a "
                        "connector's control pins, say) before: the board settles and its "
                        "switches take their state.",
-                "params": {"bench": BENCH_PARAM, "at": AT_PARAM,
+                "params": {"bench": BENCH_PARAM, "at": AT_PARAM, "layout": COPPER_PARAM,
+                           "outside": OUTSIDE_PARAM,
                            "ports": {"label": "Port nets, comma separated", "default": ""},
                            "f_start": {"label": "Start (Hz; blank: data range)", "default": ""},
                            "f_stop": {"label": "Stop (Hz; blank: data range)", "default": ""},
@@ -83,7 +90,8 @@ TESTS = {
     "verify_sparams": {"title": "Verify S-parameters",
                        "doc": "Compare the S-parameters between nets with a Touchstone file "
                               "(a measurement or a vendor model), at the file's frequencies.",
-                       "params": {"bench": BENCH_PARAM, "at": AT_PARAM,
+                       "params": {"bench": BENCH_PARAM, "at": AT_PARAM, "layout": COPPER_PARAM,
+                           "outside": OUTSIDE_PARAM,
                            "ports": {"label": "Port nets, comma separated", "default": ""},
                                   "reference": {"label": "Reference .sNp path", "default": ""},
                                   "tol_db": {"label": "Tolerance (dB; floor -100 dB)", "default": "0.5"},
@@ -94,7 +102,8 @@ TESTS = {
                    "with root-raised-cosine shaping and a receiver noise figure: Eb/N0 to reach "
                    "the target BER at the band's edges and centre, split into filtering (ISI) "
                    "and noise-figure loss.",
-            "params": {"bench": BENCH_PARAM, "at": AT_PARAM,
+            "params": {"bench": BENCH_PARAM, "at": AT_PARAM, "layout": COPPER_PARAM,
+                           "outside": OUTSIDE_PARAM,
                            "ports": {"label": "Input net, output net", "default": ""},
                        "band": {"label": "Band (Hz, low, high; blank: data range)", "default": ""},
                        "rates": {"label": "Symbol rates (sym/s, comma separated)", "default": "1e6, 10e6"},
@@ -340,6 +349,7 @@ def _bench_states(project_path: Path, params: dict):
     from quirket.rf.envelope import Probe, _stateful
 
     pr = _load(project_path, params)
+    _set_layout(pr, params.get("layout"))
     c = pr.build()
     c.project_root = Path(project_path).parent if Path(project_path).suffix else Path(project_path)
     c.port_nodes = lambda nets: _port_nodes(pr, c, nets)
@@ -350,10 +360,10 @@ def _bench_states(project_path: Path, params: dict):
         if at:
             raise ValueError("at: marked times are times in a test bench's run; pick a bench")
         return c, [{}]
-    if any(t <= 0 for t in at):
-        raise ValueError("at: times must be > 0 s")
+    if any(t < 0 for t in at):
+        raise ValueError("at: times must be 0 s or later")
     times = at or [bench.settle]
-    res = c.run(max(times))
+    res = c.run(max(max(times), 1e-12))
     blocks = _stateful(c)
     states = []
     for t in times:
@@ -415,7 +425,8 @@ def _sparams(c, cond, out: Path, params: dict, tag: str) -> dict:
     if bad:
         raise ValueError(f"no net {bad[0]!r} in the circuit")
     freqs = np.geomspace(f0, f1, n) if f1 / f0 > 20 else np.linspace(f0, f1, n)
-    net = c.sparams(freqs, nodes, z0=z0)
+    held = _hold_outside(c, freqs, params)
+    net = c.sparams(freqs, nodes, z0=z0, unknown_tol_db=UNKNOWN_TOL_DB if held else None)
     name = f"sparams{tag}.s{len(ports)}p"
     touchstone.write(net, out / name, comments=f"Quirket S-parameters, ports {', '.join(ports)}"
                      + (f", board state at {cond['t_s']:g} s" if "t_s" in cond else ""))
@@ -423,7 +434,45 @@ def _sparams(c, cond, out: Path, params: dict, tag: str) -> dict:
     curves = {f"S{i + 1}{j + 1}": [float(x) for x in 20 * np.log10(np.maximum(np.abs(s[:, i, j]), 1e-15))]
               for i in range(len(ports)) for j in range(len(ports))}
     return {"files": [name], "summary": {**cond, "ports": ports, "z0": z0, "freqs": [float(f) for f in freqs],
-                                         "db": curves}}
+                                         "db": curves, **_unknown_summary(net, held, len(ports))}}
+
+
+UNKNOWN_TOL_DB = 0.5
+"""A result point depends on held data when replacing the held part's S by an open, short,
+match or thru moves it by more than this (``quirket.rf.envelope._unknown``)."""
+
+
+def _hold_outside(c, freqs, params) -> dict:
+    """Policy for frequencies outside a part's S-parameter data (the test's ``outside``):
+    "flag" holds each such part's edge values there and returns {part: [lo, hi]} of its data;
+    "error" leaves the parts as they are, so the analysis stops at the first one."""
+    how = str(params.get("outside") or "flag").strip()
+    if how not in ("flag", "error"):
+        raise ValueError("outside: flag or error")
+    held = {}
+    if how == "error":
+        return held
+    lo, hi = float(np.min(freqs)), float(np.max(freqs))
+    for b in c.blocks.values():
+        net = getattr(b, "network", None)
+        if net is None or not hasattr(net, "extended"):
+            continue
+        dlo, dhi = net.data_range
+        if lo < dlo or hi > dhi:
+            b.network = net.extended(lo, hi)
+            held[b.name] = [float(dlo), float(dhi)]
+    return held
+
+
+def _unknown_summary(net, held: dict, n: int) -> dict:
+    """{"held": {part: data range}, "unknown": {Sij: [bool per frequency]}} when parts were held."""
+    if not held:
+        return {}
+    mask = getattr(net, "unknown", None)
+    unk = {f"S{i + 1}{j + 1}": [bool(x) for x in (mask[:, i, j] if mask is not None else
+                                                     np.zeros(len(net.f), bool))]
+           for i in range(n) for j in range(n)}
+    return {"held": held, "unknown": unk}
 
 
 def _data_range(c, lo=1e6, hi=6e9):
@@ -463,8 +512,10 @@ def _ber(c, cond, out: Path, params: dict, tag: str) -> dict:
     # the channel grid reaches past the band edges; S-parameter files are held flat there and
     # any row that depends on the held part is marked (M6 E8: unknown_tol_db)
     margin = max(1.5 * 1.35 * max(rates), 20e6) * 1.01
+    if str(params.get("outside") or "flag").strip() not in ("flag", "error"):
+        raise ValueError("outside: flag or error")
     for b in c.blocks.values():
-        if getattr(b, "network", None) is not None:
+        if getattr(b, "network", None) is not None and params.get("outside") != "error":
             b.network = b.network.extended(max(b.network.f[0] - margin - (hi - lo), 1.0), b.network.f[-1] + margin + (hi - lo))
     rows = ber_table({"path": Band(lo, hi, lambda f: c.sparams(f, nodes, unknown_tol_db=0.5), nf)}, rates,
                      modulation=mod, target=target, curves=True)
@@ -586,7 +637,10 @@ def _verify_sparams(c, cond, out: Path, params: dict, tag: str) -> dict:
     if ref.n_ports != len(ports):
         raise ValueError(f"{f.name} has {ref.n_ports} ports; {len(ports)} nets given")
     tol = _num(params.get("tol_db") or 0.5, "tol_db")
-    net = c.sparams(np.asarray(ref.f), c.port_nodes(ports), z0=float(np.atleast_1d(ref.z0)[0]))
+    held = _hold_outside(c, np.asarray(ref.f), params)
+    net = c.sparams(np.asarray(ref.f), c.port_nodes(ports), z0=float(np.atleast_1d(ref.z0)[0]),
+                    unknown_tol_db=UNKNOWN_TOL_DB if held else None)
+    unk = getattr(net, "unknown", None)
     def db(x):  # below -100 dB both are "nothing": a match next to 1e-12 is not a 200 dB error
         return 20 * np.log10(np.maximum(np.abs(x), 1e-5))
 
@@ -613,9 +667,11 @@ def _verify_sparams(c, cond, out: Path, params: dict, tag: str) -> dict:
     for i in range(n):
         for j in range(n):
             name = f"S{i + 1}{j + 1}"
-            d = float(np.max(np.abs(db(net.s[inb, i, j]) - db(ref.s[inb, i, j]))))
-            judged = not terms or name in terms
-            rows.append({"s": name, "max_db": d, "pass": d <= tol, "judged": judged})
+            ok = inb & ~unk[:, i, j] if unk is not None else inb  # held data: not judged
+            d = float(np.max(np.abs(db(net.s[ok, i, j]) - db(ref.s[ok, i, j])))) if ok.any() else 0.0
+            judged = (not terms or name in terms) and bool(ok.any())
+            rows.append({"s": name, "max_db": d, "pass": d <= tol, "judged": judged,
+                         "unknown_points": int((inb & ~ok).sum())})
             if judged:
                 worst = max(worst, d)
     name = f"sparams{tag}.s{len(ports)}p"
@@ -624,6 +680,7 @@ def _verify_sparams(c, cond, out: Path, params: dict, tag: str) -> dict:
     return {"files": [name], "summary": {**cond,
         "reference": str(f), "tol_db": tol, "rows": rows, "worst_db": worst, "pass": worst <= tol,
         "terms": terms, "bands": bands, "points_judged": int(inb.sum()),
+        **_unknown_summary(net, held, n),
         "freqs": [float(x) for x in ref.f],
         "db": {f"{lbl} Quirket": [float(x) for x in db(net.s[:, -1, 0])],
                f"{lbl} reference": [float(x) for x in db(ref.s[:, -1, 0])]}}}
@@ -693,6 +750,10 @@ class Runs:
     def start(self, project_path: Path, test: str, params: dict) -> dict:
         if test not in RUNNERS:
             raise ValueError(f"unknown test {test!r}; tests: {sorted(RUNNERS)}")
+        extra = sorted(set(params or {}) - set(TESTS.get(test, {}).get("params", {})))
+        if extra:  # a setting the test does not have would be ignored without a word
+            raise ValueError(f"{TESTS[test]['title']} has no setting {', '.join(map(repr, extra))}; "
+                             f"its settings: {', '.join(TESTS[test]['params'])}")
         with self._lock:
             if any(j["status"] == "running" for j in self.active.values()):
                 raise ValueError("a run is already in progress")

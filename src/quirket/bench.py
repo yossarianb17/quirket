@@ -185,21 +185,26 @@ def net_domains(circuit) -> dict[str, set[str]]:
     return out
 
 
-def apply_drives(circuit, bench: Bench, stop: float) -> list[str]:
-    """Add the bench's drives to ``circuit``; the names of the blocks added."""
+def apply_drives(circuit, bench: Bench, stop: float, copper=None) -> list[str]:
+    """Add the bench's drives to ``circuit``; the names of the blocks added. ``copper`` maps a
+    net modelled as copper (its pins each on their own node) to the node a drive goes on: the
+    net's home node, at its connector where it has one."""
     from quirket.blocks import VSource
     from quirket.digital import Pattern
 
     doms = net_domains(circuit)
     added = []
-    for net, spec in bench.drive.items():
-        where = f"bench {bench.name!r}, drive {net}"
+    for net0, spec in bench.drive.items():
+        where = f"bench {bench.name!r}, drive {net0}"
+        net = (copper or {}).get(net0, net0)
+        if net != net0 or net in (copper or {}).values():
+            doms.setdefault(net, set()).add("analog")  # copper: an analog node
         if net not in doms:
             raise ValueError(f"{where}: no net {net!r} in the circuit")
         if "rf" in doms[net]:
             raise ValueError(f"{where}: {net} is an RF net; drive a control or supply net")
         pts = waveform(spec, stop, where)
-        name = "BENCH_" + re.sub(r"\W", "_", net)
+        name = "BENCH_" + re.sub(r"\W", "_", net0)
         if doms[net] == {"digital"}:
             hi = max(v for _t, v in pts) or 1.0
             lv = [int(v > 0.5 * hi) for _t, v in pts]

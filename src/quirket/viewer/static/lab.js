@@ -1386,6 +1386,12 @@ function runSummary(r){
   }
   return (r.status === "done" ? stateHead(S0) : "") + runSummary1(r);
 }
+function heldNote(s){
+  if (!s.held) return "";
+  const parts = Object.entries(s.held).map(([b, [lo, hi]]) => `${esc(b)} (data ${fmt(lo)}Hz to ${fmt(hi)}Hz)`).join(", ");
+  const unk = Object.entries(s.unknown || {}).filter(([, v]) => v.some(Boolean)).map(([k, v]) => `${k} at ${v.filter(Boolean).length} of ${v.length} points`);
+  return `<p class="note" style="color:var(--k-needs)">Past their data, ${parts} were held at their edge values. ${unk.length ? `Results that depend on that: ${esc(unk.join("; "))}${s.rows ? "; those points are not judged" : ""}.` : "No result here depends on the held values."}</p>`;
+}
 function runSummary1(r){
   if (r.status === "running") return `<p class="note">Still running…</p>`;
   if (r.status === "failed") return `<p class="err">${esc(r.error)}</p>`;
@@ -1408,7 +1414,7 @@ function runSummary1(r){
     <h3>${esc(s.chart.net)}</h3>${timeChart(s.chart.series)}`;
   if (r.test === "verify_sparams") return `<p class="sub">Against ${esc(s.reference)}, ${esc((s.terms || []).join(", ") || "every Sij")} within ${s.tol_db} dB at ${s.bands && s.bands.length ? `the file's ${s.points_judged} frequencies in ${s.bands.map(([lo, hi]) => `${fmt(lo)}Hz to ${fmt(hi)}Hz`).join(", ")}` : `the file's ${s.freqs.length} frequencies`}.</p>
     <p style="font-size:15px;font-weight:600;color:${s.pass ? "var(--k-library)" : "var(--bad)"}">${s.pass ? "Pass" : "Fail"} (worst ${s.worst_db.toFixed(3)} dB)</p>
-    <table><tr><th>Term</th><th>Largest difference (dB)</th><th></th></tr>${s.rows.map(x => `<tr><td>${x.s}</td><td class="num">${x.max_db.toFixed(4)}</td>${x.judged === false ? '<td class="sub">not judged</td>' : `<td style="color:${x.pass ? "var(--k-library)" : "var(--bad)"}">${x.pass ? "pass" : "FAIL"}</td>`}</tr>`).join("")}</table>${dbChart(s)}`;
+    ${heldNote(s)}<table><tr><th>Term</th><th>Largest difference (dB)</th><th></th></tr>${s.rows.map(x => `<tr><td>${x.s}</td><td class="num">${x.max_db.toFixed(4)}</td>${x.judged === false ? '<td class="sub">not judged</td>' : `<td style="color:${x.pass ? "var(--k-library)" : "var(--bad)"}">${x.pass ? "pass" : "FAIL"}</td>`}</tr>`).join("")}</table>${dbChart(s)}`;
   if (r.test === "ber"){
     const db = v => `${(Math.round(v * 100) / 100 + 0).toFixed(2)} dB`;
     return `<p class="sub">${esc(s.modulation.toUpperCase())} from ${esc(s.ports[0])} to ${esc(s.ports[1])}, band ${fmt(s.band[0])}Hz to ${fmt(s.band[1])}Hz, receiver noise figure ${s.nf_db} dB. Eb/N0 to reach BER ${s.target}; an ideal channel needs ${s.ideal_ebn0_db.toFixed(2)} dB.</p>
@@ -1425,7 +1431,7 @@ function runSummary1(r){
     ${s.chart ? `<h3>${esc(s.chart.net)}</h3>${timeChart(s.chart.series)}` : ""}
     <div class="row" style="margin-top:10px"><button class="btn pri" id="openview">Open the board-copper run</button><span class="note">Waveforms and the board; pick Signals along the routes or Plane voltage drop in Board.</span></div><div id="viewer"></div>`;
   }
-  if (r.test === "sparams") return `<p class="sub">Ports ${s.ports.map(esc).join(", ")}, z0 ${s.z0} Ω, ${s.freqs.length} points; saved as <span class="mono">${esc(r.files[0])}</span>.</p>${dbChart(s)}`;
+  if (r.test === "sparams") return `<p class="sub">Ports ${s.ports.map(esc).join(", ")}, z0 ${s.z0} Ω, ${s.freqs.length} points; saved as <span class="mono">${esc(r.files[0])}</span>.</p>${heldNote(s)}${dbChart(s)}`;
   return "";
 }
 /* hover readout: each chart keeps its series in pixels and values; the nearest point per series is shown */

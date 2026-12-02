@@ -154,6 +154,7 @@ class System:
 
                     ports[row.ref] = {pin: net_name(n) for pin, n in comp.pins.items() if n}
             info["pcb"] = str(pr.file("pcb") or "")
+            info["copper"] = pr.copper_nodes()
             info["stop"] = pr.stop_auto
             self.rows += [(name, r) for r in pr.rows]
             return c, ports, info
@@ -232,7 +233,9 @@ class System:
                 self.stop = bench.stop
             elif stop == "auto":
                 self.stop = max(self.stop or 0.0, bench.last_event() + 20e-6)
-            apply_drives(sysc, bench, self.stop)
+            copper = {f"{b}{SEP}{n}": uf.find(f"{b}{SEP}{h}") for b, i in self.boards.items()
+                      for n, h in (i.get("copper") or {}).items()}
+            apply_drives(sysc, bench, self.stop, copper)
         sysc.hierarchy = hier
         return sysc
 

@@ -110,6 +110,32 @@ Private board numbers stay in the project's private notes, not in this public va
 - **Who decided:** Claude, confirmed: no.
 - **Supersedes:** none
 
+## 2026-12-02: Gaps from the fresh two-board rerun, fixed in the app
+
+- **What:**
+  - A bench drive on a net modelled as copper goes on the net's home node (its connector),
+    also when no part's pin is there (`Project.copper_nodes`, systems too).
+  - A `covered_by` series part whose nets are modelled as copper keeps both nets and joins
+    them through the jumper resistance (as 0 ohm links do), so each keeps its copper. The
+    refusal is gone for this case.
+  - S-parameter, Verify S-parameters and BER tests have the "Board copper" choice; a test
+    started with a setting it does not have is refused instead of ignoring it.
+  - Marked time 0 is accepted.
+  - Outside a part's S-parameter data, the default ("flag") holds the part's edge values and
+    marks result points that depend on them (replacing its S by open, short, match or thru
+    moves the point by more than 0.5 dB); Verify S-parameters leaves those points out of the
+    judgement. "error" keeps the old behaviour. One short file no longer stops a whole chain.
+- **Why:** a fresh rerun of two imported boards on `722affb` (details kept privately): the
+  copper effect test failed, a covered part blocked copper on its net, the copper setting was
+  ignored, and one part's S-parameter data ending below the sweep stopped a whole chain.
+- **Validation:** `test_a_bench_drives_a_net_modelled_as_copper` (1e-4 V),
+  `test_a_covered_series_part_on_copper_is_a_jumper`,
+  `test_sparams_past_a_parts_data_hold_and_flag` (cascade +9 dB to 1e-9 dB where both files
+  have data; the two points past 3 GHz flagged and not judged),
+  `test_one_bench_walks_through_states_marked_in_its_run` (time 0, unknown setting).
+- **Who decided:** Claude, confirmed: no (gaps reported by the demo thread).
+- **Supersedes:** none
+
 ## History
 | date | decision | replaced because | who |
 |---|---|---|---|

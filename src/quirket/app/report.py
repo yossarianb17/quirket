@@ -124,6 +124,13 @@ def _summary(m: dict) -> str:
         return out
     if t in ("sparams", "verify_sparams"):
         out = ""
+        if s.get("held"):
+            unk = [f"{k} at {sum(v)} of {len(v)} points" for k, v in s.get("unknown", {}).items() if any(v)]
+            out += ("<p>Past their data, " + ", ".join(
+                f"{esc(b)} (data {si(lo, 'Hz')} to {si(hi, 'Hz')})" for b, (lo, hi) in s["held"].items())
+                + " were held at their edge values. "
+                + (f"Results that depend on that: {esc('; '.join(unk))}." if unk else
+                   "No result here depends on the held values.") + "</p>")
         if t == "verify_sparams":
             what = ", ".join(s.get("terms") or []) or "every Sij"
             where = (" in " + ", ".join(f"{si(lo, 'Hz')} to {si(hi, 'Hz')}" for lo, hi in s["bands"])

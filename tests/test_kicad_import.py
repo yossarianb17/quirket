@@ -454,3 +454,24 @@ def test_zero_ohm_links_join_their_nets(tmp_path):
                                            'R1 = { skip = "kept apart" }\n')
     c = qp.load(tmp_path / "quirket.toml").build()
     assert c.blocks["R2"]._nets["a"] == "CH/RFC"
+
+
+def test_a_covered_series_part_on_copper_is_a_jumper(tmp_path):
+    """With either net modelled as copper, a covered series part keeps both nets and joins them
+    through the jumper resistance, so each net keeps its own copper; without copper it merges
+    them as before."""
+    from quirket.io.kicad import read_netlist
+    from quirket.library import JUMPER_R
+    from quirket.project import covered_merges, project_block_rules
+
+    (tmp_path / "amp.net").write_text(AMP_NET)
+    nl = read_netlist(tmp_path / "amp.net")
+    table = {"C3": {"covered_by": "U2"}}
+    assert covered_merges(nl, table, {"GND", "+5V"}) == {"/AMP_OUT": "/OUT"}
+    jumpers = set()
+    assert covered_merges(nl, table, {"GND", "+5V"}, apart={"OUT"}, jumpers=jumpers) == {}
+    assert jumpers == {"C3"}
+    rule = next(r for r in project_block_rules(".", table, {}, jumpers)
+                if r.name == "covered by another model")
+    (blk,) = rule.make(nl.components["C3"], {"1": "AMP_OUT", "2": "OUT@C3.2"})
+    assert blk._params["r"] == JUMPER_R and set(blk._nets.values()) == {"AMP_OUT", "OUT@C3.2"}
