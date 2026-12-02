@@ -37,13 +37,13 @@ Per-net copper graph: [[Layout - net graph]], shown in the viewer's Layout tab
 power nets as resistance between pins ([[Layout - power nets]]); with `coupling = true`, side-by-side traces as coupled cells, and with `vias = true`, vias as barrel R and L plus field-solved pad capacitance ([[Layout - via capacitance]]); return-path findings in the report. Expected effect on rev C is small (longest signal route 48.6 mm, about 0.3 ns,
 against a 31 ns bit); rev C proves the plumbing and gives 5 V droop and crosstalk numbers.
 
-## Split with M6 stage D (proposed, confirmed: no)
+## Split with M6 stage D (Sam approved 2026-12-02)
 M5 owns geometry (`Stackup`, per-net `Segment` records), non-RF cross-sections and the
 transient circuit. M6-D uses the segments for RF networks, dispersion and discontinuities,
 gated on the SP4T and LNA boards (results outside the public repo). M5 does not edit M6 files.
 
 ## Open items
-- [ ] Sam: approve the M5 / M6-D split
+- [x] Sam: approve the M5 / M6-D split (2026-12-02, [[RF - stage plan]])
 - [ ] Sam: a built rev C and a meter, for G6?
 - [x] Sam: field reference is openEMS (2026-12-02)
 - [ ] Sam: can the rev C EM results in the SP4T note be M6-D's reference?

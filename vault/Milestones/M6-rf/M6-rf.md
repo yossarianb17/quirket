@@ -27,7 +27,7 @@ analysis, RF as a complex envelope on the shared timeline, comms figures of meri
 | B2 | Viewer RF mode (envelope traces, snapshots at the cursor) | page vs saved result, [[Run 20261201-m6b2-checks]], [[Run 20261201-m6b3-checks]] | pass |
 | B3 | Envelope dynamics (`rf.dynamic`, fitted blocks) | ngspice transients, [[Run 20261202-m6b3-dynamics-2]] | pass |
 | C1 | Memoryless nonlinear blocks (compression, limiter), BER chain with interferers | ngspice two-tone, datasheet points, Monte Carlo; [[Run 20261202-m6c1-checks-2]] | pass |
-| D | Microstrip from `.kicad_pcb` geometry (with M5) | field-solver or measured line | not started |
+| D | RF lines from M5 segments (Sam: split) | openEMS | in progress |
 | E1 | BER vs Eb/N0 through linear paths (S21), noise from NF, BPSK / QPSK | theory curves and Monte Carlo, [[Run 20261201-m6e1-checks]] | pass |
 | E2 | LO phase noise, Gardner and carrier loops | closed forms, [[Run 20261202-m6e2-sync]] | pass |
 
