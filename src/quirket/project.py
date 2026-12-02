@@ -174,7 +174,7 @@ def _entry(ent) -> dict:
     return dict(ent)
 
 
-def project_block_rules(root: Path, table: dict, params: dict) -> list:
+def project_block_rules(root: Path, table: dict, params: dict, jumpers=()) -> list:
     """Mapping rules for ``[blocks]`` in quirket.toml, checked before every other rule (M7).
     Each part reference takes one of:
 
@@ -195,6 +195,14 @@ def project_block_rules(root: Path, table: dict, params: dict) -> list:
     from quirket.library import LIBRARY, bind_by_number
 
     ents = {ref: _entry(e) for ref, e in table.items()}
+
+    def covered(c, p):
+        if c.ref in jumpers:  # in series between nets modelled as copper: keep both nets
+            from quirket.library import JUMPER_R
+
+            a, b = [n for n in dict.fromkeys(p.values()) if n][:2]
+            return [Resistor(c.ref, a, b, JUMPER_R)]
+        return f"inside {ents[c.ref]['covered_by']}'s model"
 
     def has(key):
         return lambda c: key in ents.get(c.ref, {})
@@ -232,19 +240,20 @@ def project_block_rules(root: Path, table: dict, params: dict) -> list:
         return [SParams(comp.ref, net, **{f"port{k}": pins[p] for k, p in ports.items()})]
 
     return [Rule("skipped in the project", has("skip"), lambda c, p: str(ents[c.ref]["skip"])),
-            Rule("covered by another model", has("covered_by"),
-                 lambda c, p: f"inside {ents[c.ref]['covered_by']}'s model"),
+            Rule("covered by another model", has("covered_by"), covered),
             Rule("part library", has("part"), part),
             Rule("S-parameters", has("touchstone"), sparams),
             Rule("project block", has("block"), block)]
 
 
-def covered_merges(nl, table: dict, rails: set[str]) -> dict[str, str]:
+def covered_merges(nl, table: dict, rails: set[str], apart=(), jumpers=None) -> dict[str, str]:
     """Nets to join for the ``covered_by`` entries of ``[blocks]``: {dropped: kept} in raw
     netlist names. A covered part with two signal nets (neither ground nor a supply in
     ``rails``) is in series inside the covering part's model, so its two nets are one node; the
     net on the covering part's side is dropped, since that part's model ends at the far side.
-    A covered part across ground or a rail just goes (its own rule leaves it out)."""
+    A covered part across ground or a rail just goes (its own rule leaves it out). When either
+    net is in ``apart`` (nets modelled as copper), the nets stay apart and the part's reference
+    goes in ``jumpers`` instead: its rule then joins them through a jumper resistance."""
     from quirket.io.kicad import net_name
 
     merges: dict[str, str] = {}
@@ -266,6 +275,10 @@ def covered_merges(nl, table: dict, rails: set[str]) -> dict[str, str]:
             raise ValueError(f"[blocks] {ref}: covered_by {by!r} needs exactly one of its nets "
                              f"({', '.join(sig)}) on {by}")
         far = sig[1 - sig.index(near[0])]
+        if net_name(near[0]) in apart or net_name(far) in apart:
+            if jumpers is not None:
+                jumpers.add(ref)
+            continue
         merges[near[0]] = merges.get(far, far)
     return merges
 
@@ -375,13 +388,15 @@ class Project:
             self.baud = float(params[ref].get("baud", self.baud))
             start_end = max(start_end, start + (n_bytes * 10 + 4) / self.baud * 1.03)
         name = cfg.get("board", {}).get("name", self.root.name)
-        rules = default_rules(params=params)
-        if self.config.get("blocks"):
-            rules = project_block_rules(self.root, self.config["blocks"], params) + rules
         lay_nets, lay_power, lay_opts, pcb = self._layout_plan()
         netlist = self.netlist
         rails = {"GND", *(s["net"] for s in cfg.get("supply", []))}
-        merges = covered_merges(netlist, cfg.get("blocks", {}), rails)
+        jumpers: set[str] = set()
+        merges = covered_merges(netlist, cfg.get("blocks", {}), rails,
+                                apart=set(lay_nets or []) | set(lay_power or []), jumpers=jumpers)
+        rules = default_rules(params=params)
+        if self.config.get("blocks"):
+            rules = project_block_rules(self.root, self.config["blocks"], params, jumpers) + rules
         from quirket.library import zero_ohm_merges
 
         links = zero_ohm_merges(merge_nets(netlist, merges), skip=set(cfg.get("blocks", {})),
@@ -438,7 +453,7 @@ class Project:
             start_end = max(start_end, bench.last_event())
             run_stop = cfg.get("run", {}).get("stop", "auto")
             until = bench.stop or (start_end + 20e-6 if run_stop == "auto" else float(run_stop))
-            self.bench_blocks = apply_drives(circuit, bench, until)
+            self.bench_blocks = apply_drives(circuit, bench, until, self.copper_nodes())
         rails = ("GND", *(s["net"] for s in cfg.get("supply", [])))
         if self.layout is not None:  # a power net's pin nodes are rails too
             rails = (*rails, *sorted(self.layout.power_nodes - set(rails)))
@@ -529,6 +544,14 @@ class Project:
         signal = opts.select(routed, supplies | planes)
         power = opts.select(sorted(supplies | planes), set(), opts.power) if opts.power else []
         return signal, power, opts, pcb
+
+    def copper_nodes(self) -> dict[str, str]:
+        """{net modelled as copper: its home node} after a build (empty without [layout])."""
+        rep = self.layout
+        if rep is None:
+            return {}
+        return {**{n: m.net for n, m in rep.models.items()},
+                **{n: m.net for n, m in rep.power.items()}}
 
     def run(self, save_to=None, **kw):
         circuit = self.build()

@@ -239,3 +239,34 @@ power = ["+5V"]
         got = r.v(f"{b}/SIG@R2.1")
         assert np.max(np.abs(np.interp(want.t, got.t, got.y) - want.y)) < 1e-6
         assert got.y[-1] == pytest.approx(5.0 * 2 / 3, rel=1e-3)
+
+
+def test_a_bench_drives_a_net_modelled_as_copper(tmp_path):
+    """A bench drive on a net with copper goes on the net's home node, even when no part's pin
+    sits there (here R1, whose pad is the home, is left out, as a connector would be). The
+    drive reaches R2 through the trace. Reference: the drive's 1 V, tolerance 1e-4 V (the trace
+    is still ringing down at 20 ns)."""
+    from quirket.project import load
+
+    (tmp_path / "quirket.toml").write_text(f"""
+[board]
+netlist = "{(MINI / 'mini.net').as_posix()}"
+pcb = "{(MINI / 'mini.kicad_pcb').as_posix()}"
+[[supply]]
+name = "V5"
+net = "+5V"
+volts = 5.0
+[blocks]
+R1 = "skip"
+[layout]
+nets = ["SIG"]
+[run]
+bench = "b"
+[bench.b.drive]
+SIG = 1.0
+""")
+    p = load(tmp_path / "quirket.toml")
+    c = p.build()
+    assert p.copper_nodes()["SIG"] == "SIG" and "BENCH_SIG" in c.blocks
+    r = c.run(20e-9, record="all")
+    assert abs(r.v("SIG@R2.1").y[-1] - 1.0) < 1e-4
