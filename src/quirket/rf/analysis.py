@@ -76,7 +76,7 @@ def ac(circuit, freqs, inject, gmin=1e-12) -> ACResult:
     return ACResult(freqs, x[:, :, 0], index, x_op)
 
 
-def sparams(circuit, freqs, ports, z0=50.0, gmin=1e-12) -> Network:
+def sparams(circuit, freqs, ports, z0=50.0, gmin=1e-12, unknown_tol_db=None) -> Network:
     from quirket.rf.envelope import _sparams
 
     freqs = np.atleast_1d(np.asarray(freqs, dtype=float))
@@ -84,6 +84,6 @@ def sparams(circuit, freqs, ports, z0=50.0, gmin=1e-12) -> Network:
     pairs = [_pair(p) for p in ports]
     for p, q in pairs:
         _ix(index, p), _ix(index, q)
-    net = _sparams(engine, index, freqs, pairs, _as_z0(z0, len(pairs)), x_op)
+    net = _sparams(engine, index, freqs, pairs, _as_z0(z0, len(pairs)), x_op, unknown_tol_db)
     net.name = f"{circuit.name}[{','.join(p for p, _ in pairs)}]"
     return net

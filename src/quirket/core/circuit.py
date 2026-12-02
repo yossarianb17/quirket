@@ -265,14 +265,19 @@ class Circuit:
 
         return ac(self, freqs, inject, gmin=gmin)
 
-    def sparams(self, freqs, ports, z0=50.0, gmin=1e-12):
+    def sparams(self, freqs, ports, z0=50.0, gmin=1e-12, unknown_tol_db=None):
         """S-parameters seen at ``ports`` (nets or ``(p, n)`` pairs) with reference ``z0``.
 
         Returns :class:`quirket.rf.Network`. Each port is terminated in its reference impedance.
+
+        ``unknown_tol_db``: where an S-parameter block is used outside its data range (a network
+        made with :meth:`Network.extended`), re-solve with that block replaced there by a
+        matched absorber, an open, a short and (two-ports) a thru; ``Network.unknown`` is True
+        for every entry and frequency that any of them moves by more than this many dB.
         """
         from quirket.rf.analysis import sparams
 
-        return sparams(self, freqs, ports, z0=z0, gmin=gmin)
+        return sparams(self, freqs, ports, z0=z0, gmin=gmin, unknown_tol_db=unknown_tol_db)
 
     # run -----------------------------------------------------------------------------------------
     def run(self, stop: float, record=None, method="trap", reltol=1e-3, abstol_v=1e-6,

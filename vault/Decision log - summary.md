@@ -19,7 +19,7 @@
 | M3-kicad-import | 6 | [[M3-kicad-import]]: PCB reader, roadmap after M2 |
 | M4-viewer | 8 | [[M4-viewer]]: board view from the PCB file (Sam) |
 | M5-layout | 5 | [[M5-layout]]: rev C first (Sam), net graph, openEMS reference (Sam) |
-| M6-rf | 14 | [[M6-rf]]: stage plan, network core, line models |
+| M6-rf | 16 | [[M6-rf]]: stage plan, network core, envelope, comms (E1), data ranges |
 | all | 8 | [[Engineering rules]], [[Rules card]], [[Lessons learned]] |
 
 ## Standing rules from Sam recorded in the log

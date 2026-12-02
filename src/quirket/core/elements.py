@@ -584,8 +584,13 @@ class SParamElement(Element):
     def stamp_ac(self, w, Y):
         self._stamp_s(self._s_at(w / (2 * np.pi)), Y)
 
+    s_override = None  # an (n, n) S used instead of the data outside its data range
+
     def _s_at(self, f):
-        """S interpolated at ``f``, cached (sweeps and envelope snapshots revisit frequencies)."""
+        """S interpolated at ``f``, cached (sweeps and envelope snapshots revisit frequencies).
+        With :attr:`s_override` set, frequencies outside the network's data range use it."""
+        if self.s_override is not None and not self.net.in_data(f):
+            return self.s_override
         cache = self.__dict__.setdefault("_scache", {})
         s = cache.get(f)
         if s is None:

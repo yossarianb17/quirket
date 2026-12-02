@@ -143,6 +143,24 @@ class Envelope:
             raise KeyError(f"no carrier at {f:g} Hz (carriers {self.carriers})")
         return k
 
+    def leakage(self, states: dict, signals: dict, out_port: int = 1, in_port: int = 0,
+                ports=None, z0=50.0, unknown_tol_db: float = 0.5) -> Leakage:
+        """Transmission |S[out_port, in_port]| (dB) with the block states at each time of
+        ``states`` ({name: t}) at each frequency of ``signals`` ({name: Hz}): which signals a
+        switched path passes and which it rejects. Ports as in :meth:`snapshot` (0-based
+        indices). Entries that depend on S-parameter data past its measured range by more than
+        ``unknown_tol_db`` are unknown (see ``Circuit.sparams``)."""
+        names, freqs = list(signals), np.array([float(signals[k]) for k in signals])
+        order = np.argsort(freqs)
+        mdb = np.zeros((len(states), len(names)))
+        unk = np.zeros((len(states), len(names)), dtype=bool)
+        for a, t in enumerate(states.values()):
+            net = self.snapshot(float(t), freqs[order], ports, z0, unknown_tol_db)
+            x = net.s[:, out_port, in_port]
+            mdb[a, order] = 20.0 * np.log10(np.maximum(np.abs(x), 1e-30))
+            unk[a, order] = net.unknown[:, out_port, in_port]
+        return Leakage(states, names, mdb, unk)
+
     # results ---------------------------------------------------------------------------------
     def phasor(self, net: str, f=None):
         """Complex envelope (peak phasor, volts) of ``net`` at the sample times, at carrier
@@ -211,12 +229,14 @@ class Envelope:
             return np.linspace(0.25 * self.fc, 1.75 * self.fc, n)
         return np.linspace(0.5 * self.carriers[0], 1.5 * self.carriers[-1], max(n, 401))
 
-    def snapshot(self, t: float, freqs, ports=None, z0=50.0) -> Network:
+    def snapshot(self, t: float, freqs, ports=None, z0=50.0, unknown_tol_db=None) -> Network:
         """S-parameters of the RF network with the block states at time ``t``.
 
         ``ports`` None: the RF source and load blocks, in netlist order, each at its own z0
         (their own terminations are lifted). Otherwise nets or (p, n) pairs, terminated in
         ``z0`` on top of whatever is connected there.
+
+        ``unknown_tol_db``: see :func:`quirket.rf.analysis.sparams` (``Network.unknown``).
         """
         freqs = np.atleast_1d(np.asarray(freqs, dtype=float))
         self.set_state(float(t))
@@ -233,7 +253,7 @@ class Envelope:
             zr = _as_z0(z0, len(pairs))
             names = [p for p, _ in pairs]
         try:
-            net = _sparams(self.engine, self.index, freqs, pairs, zr, self._x_op)
+            net = _sparams(self.engine, self.index, freqs, pairs, zr, self._x_op, unknown_tol_db)
         finally:
             for e in lifted:
                 e.active = True
@@ -241,7 +261,32 @@ class Envelope:
         return net
 
 
-def _sparams(engine, index, freqs, pairs, zr, x_op) -> Network:
+class Leakage:
+    """|S| from one port to another for each RF state (rows) at each test frequency (columns),
+    in dB. ``db`` is NaN where the value depends on S-parameter data outside its measured range
+    (``unknown``); ``model_db`` keeps the value the extended data gives there."""
+
+    def __init__(self, states, signals, model_db, unknown):
+        self.states, self.signals = list(states), list(signals)
+        self.model_db = np.asarray(model_db, dtype=float)
+        self.unknown = np.asarray(unknown, dtype=bool)
+        self.db = np.where(self.unknown, np.nan, self.model_db)
+
+    def to_dict(self) -> dict:
+        return {st: {sg: (None if self.unknown[a, b] else float(self.model_db[a, b]))
+                     for b, sg in enumerate(self.signals)} for a, st in enumerate(self.states)}
+
+    def table(self) -> str:
+        w = max(10, *(len(x) for x in self.signals))
+        lines = [" " * 12 + "".join(f"{sg:>{w + 1}s}" for sg in self.signals)]
+        for a, st in enumerate(self.states):
+            cells = ["unknown" if self.unknown[a, b] else f"{self.model_db[a, b]:+.1f} dB"
+                     for b in range(len(self.signals))]
+            lines.append(f"{st[:12]:12s}" + "".join(f"{c:>{w + 1}s}" for c in cells))
+        return "\n".join(lines)
+
+
+def _sparams(engine, index, freqs, pairs, zr, x_op, unknown_tol_db=None) -> Network:
     def ix(n):
         if n in E.GROUND:
             return -1
@@ -264,7 +309,41 @@ def _sparams(engine, index, freqs, pairs, zr, x_op) -> Network:
     for k, (ip, iq) in enumerate(ixs):
         v[:, k, :] = (x[:, ip, :] if ip >= 0 else 0.0) - (x[:, iq, :] if iq >= 0 else 0.0)
     s = 2.0 * v * np.sqrt(zr[None, None, :] / zr[None, :, None]) - np.eye(n)[None]
-    return Network(freqs, s, zr)
+    net = Network(freqs, s, zr)
+    if unknown_tol_db is not None:
+        net.unknown = _unknown(engine, index, freqs, pairs, zr, x_op, s, float(unknown_tol_db))
+    return net
+
+
+def _alternatives(n):
+    """S that an unmeasured N-port could have, far apart: matched absorber, open, short, and
+    for a two-port a matched thru."""
+    alts = [np.zeros((n, n), complex), np.eye(n, dtype=complex), -np.eye(n, dtype=complex)]
+    if n == 2:
+        alts.append(np.array([[0, 1], [1, 0]], dtype=complex))
+    return alts
+
+
+def _unknown(engine, index, freqs, pairs, zr, x_op, s, tol_db):
+    """True where some S-parameter block is used outside its data range and replacing its S
+    there by any of :func:`_alternatives` moves the entry by more than ``tol_db`` (magnitude
+    and vector: |S' - S| > (10^(tol/20) - 1) |S|)."""
+    mask = np.zeros(s.shape, dtype=bool)
+    lim = 10.0 ** (tol_db / 20.0) - 1.0
+    for e in engine.el:
+        if not isinstance(e, E.SParamElement):
+            continue
+        out = ~e.net.in_data(freqs)
+        if not out.any():
+            continue
+        for alt in _alternatives(e.net.n_ports):
+            e.s_override = alt
+            try:
+                s2 = _sparams(engine, index, freqs[out], pairs, zr, x_op).s
+            finally:
+                e.s_override = None
+            mask[out] |= np.abs(s2 - s[out]) > lim * np.abs(s[out]) + 1e-15
+    return mask
 
 
 def solve_envelope(circuit, res, elements, n_points=401) -> Envelope:

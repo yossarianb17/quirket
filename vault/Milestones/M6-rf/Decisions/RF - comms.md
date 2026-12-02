@@ -1,5 +1,19 @@
 # Decisions: RF / comms (stage E)
 
+## 2026-12-02: BER tables per band and leakage matrices as library tools
+
+- **What:** `ber_table(bands, rates)`: per band (edges, a function giving the path's
+  two-port, noise figure) and symbol rate, carriers at the centre and both edges with the
+  signal just inside, semi-analytic Eb/N0 at a target BER split into filtering (ISI) and noise
+  figure; `unknown_data` when S21 is unknown on the grid. `Envelope.leakage(states, signals)`:
+  |S21| per RF state and test tone, unknown entries NaN. Example `band_select_ber.py`.
+- **Why:** Sam: the app is the goal and boards are examples. These were hand-written in a
+  private board script; as tools they apply to any switched front end.
+- **Evidence:** E7, E8 in [[Run 20261202-m6e2-checks]]; `tests/test_comms.py`.
+- **Who decided:** Sam set the direction ("the goal is a generally applicable app"); the
+  tools: Claude, confirmed: no.
+- **Supersedes:** none
+
 ## 2026-12-01: E1, BER through a linear channel from the board's frequency response
 
 - **What:**
