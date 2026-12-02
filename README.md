@@ -90,6 +90,13 @@ group delay. Signals computed after a run can be saved with `save(..., series=..
 in the viewer as `bb:` rows. Example: `python examples/comms_ber.py plot.png`; checks against
 the theory curves: `python validation/m6e_checks.py`.
 
+`ber_table(bands, rates)` runs that per band, symbol rate and carrier position (centre and both
+edges) and splits the penalty into filtering and noise figure; `res.rf.leakage(states, tones)`
+gives |S21| of a switched path per state and test tone. A Touchstone file that stops short of
+the sweep can be stretched with `Network.extended`, and `unknown_tol_db=` then reports any
+result that depends on the stretched part as unknown instead of a number
+(`python examples/band_select_ber.py`).
+
 ## Direction
 
 - Our own modified-nodal-analysis (MNA) core with implicit, variable-step integration and

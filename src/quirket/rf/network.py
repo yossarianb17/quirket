@@ -128,7 +128,7 @@ def renormalize_s(s, z_old, z_new):
 class Network:
     """S-parameters of an N-port over frequency, with real reference impedances per port."""
 
-    def __init__(self, f, s, z0=50.0, name: str = "", comments: str = ""):
+    def __init__(self, f, s, z0=50.0, name: str = "", comments: str = "", data_range=None):
         f = np.asarray(f, dtype=float).ravel()
         s = np.asarray(s, dtype=complex)
         if s.ndim == 1:
@@ -140,6 +140,27 @@ class Network:
         self.f, self.s = f, s
         self.z0 = _as_z0(z0, s.shape[1])
         self.name, self.comments = name, comments
+        # where the S-parameters are measured or computed data (an extension past it is not)
+        self.data_range = (float(f[0]), float(f[-1])) if data_range is None else (
+            float(data_range[0]), float(data_range[1]))
+
+    def in_data(self, f) -> np.ndarray:
+        """True where ``f`` lies inside :attr:`data_range`."""
+        f = np.asarray(f, dtype=float)
+        lo, hi = self.data_range
+        tol = 1e-9 * max(abs(hi), 1.0)
+        return (f >= lo - tol) & (f <= hi + tol)
+
+    def extended(self, f_lo: float | None = None, f_hi: float | None = None) -> Network:
+        """The same network defined down to ``f_lo`` and up to ``f_hi`` by holding the edge
+        points. :attr:`data_range` stays the measured range, so analyses can flag results
+        that depend on the held part (``Circuit.sparams(..., unknown_tol_db=...)``)."""
+        f, s = self.f, self.s
+        if f_lo is not None and f_lo < f[0]:
+            f, s = np.concatenate([[f_lo], f]), np.concatenate([s[:1], s], axis=0)
+        if f_hi is not None and f_hi > f[-1]:
+            f, s = np.concatenate([f, [f_hi]]), np.concatenate([s, s[-1:]], axis=0)
+        return Network(f, s, self.z0, self.name, self.comments, data_range=self.data_range)
 
     # construction ---------------------------------------------------------------------------
     @classmethod
@@ -182,7 +203,7 @@ class Network:
     def renormalized(self, z0) -> Network:
         z_new = _as_z0(z0, self.n_ports)
         return Network(self.f, renormalize_s(self.s, self.z0, z_new), z_new, self.name,
-                       self.comments)
+                       self.comments, data_range=self.data_range)
 
     def interp(self, f, kind: str = "linear") -> Network:
         """Resample by interpolating real and imaginary parts (no extrapolation)."""
@@ -200,7 +221,8 @@ class Network:
         for k in range(n * n):
             out[:, k] = (np.interp(fc, self.f, flat[:, k].real)
                          + 1j * np.interp(fc, self.f, flat[:, k].imag))
-        return Network(fc, out.reshape(fc.size, n, n), self.z0, self.name, self.comments)
+        return Network(fc, out.reshape(fc.size, n, n), self.z0, self.name, self.comments,
+                       data_range=self.data_range)
 
     def cascade(self, other: Network) -> Network:
         """Port 2 of self to port 1 of other (two-ports on the same frequencies)."""
@@ -212,7 +234,9 @@ class Network:
             other = other.renormalized([self.z0[1], other.z0[1]])
         t = self.abcd @ other.abcd
         z0 = [self.z0[0], other.z0[1]]
-        return Network(self.f, abcd2s(t, z0), z0, f"{self.name}*{other.name}")
+        rng = (max(self.data_range[0], other.data_range[0]),
+               min(self.data_range[1], other.data_range[1]))
+        return Network(self.f, abcd2s(t, z0), z0, f"{self.name}*{other.name}", data_range=rng)
 
     __matmul__ = cascade
 
