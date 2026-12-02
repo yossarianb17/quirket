@@ -17,6 +17,14 @@ H3 plane drop    At the middle of that run, the plane view's cell voltages lie b
                  lowest and highest held pin voltages (overshoot <= 1e-9 V: a resistive sheet
                  has no interior extremes), and cells inside a held pin's pad sit at that pin's
                  voltage (|dV| <= 1e-6 V).
+H2b, H3b         Added after the first run (20261202-m7h-checks) failed H2 and H3 as written; the
+                 rows above are kept and still reported. H2b: a join between consecutive segments
+                 that is not end to end lies inside one via or pad of the net (both ends within
+                 its copper): such joins outside = 0 (the layout step treats overlapping copper as
+                 one node, so a track may end anywhere on a via). H3b: as H3, but only cells whose
+                 centre is inside the pad's copper (the plane solver's own `_in_pad` test) on a
+                 layer the pad is on: |dV| <= 1e-6 V. H3's square around each pad also took cells
+                 under SMD pads on the inner plane and cells past a round pad's edge.
 H4 copper effect The app's per-pin differences (largest |dV| between ideal wires and board
                  copper) equal a direct recomputation from the two saved result files:
                  max |d| <= 1e-12 V, pins compared = pins in the summary.
@@ -115,7 +123,20 @@ def h2_h3(run_dir, checks):
     lay = data.routes()
     res = data.res
     cols = set(res._col)
-    missing, gap, dlen, dv, nsec = 0, 0.0, 0.0, 0.0, 0
+    from quirket.layout.graph import _in_pad
+
+    pads = {f"{p.ref}.{p.number}": p for f in data.pcb.footprints.values() for p in f.pads}
+
+    def in_copper(x, y, net):  # one via or pad of the net holding the point, or None
+        for v in data.pcb.vias:
+            if v.net.lstrip("/") == net and math.hypot(x - v.x, y - v.y) <= v.size / 2 + 1e-6:
+                return ("via", v.x, v.y)
+        for k, p in pads.items():
+            if p.net.lstrip("/") == net and _in_pad(p, x, y):
+                return ("pad", k)
+        return None
+
+    missing, gap, dlen, dv, nsec, joins_out, joins = 0, 0.0, 0.0, 0.0, 0, 0, 0
     t_mid = 0.5 * (float(res.t[0]) + float(res.t[-1]))
     vals = data.values(t_mid)["v"]
     for q, m in lay["nets"].items():
@@ -126,7 +147,12 @@ def h2_h3(run_dir, checks):
             missing += sum(x not in cols for x in s["nodes"])
             segs = s["segments"]
             for a, b in itertools.pairwise(segs):
-                gap = max(gap, math.hypot(a["x2"] - b["x1"], a["y2"] - b["y1"]))
+                g = math.hypot(a["x2"] - b["x1"], a["y2"] - b["y1"])
+                gap = max(gap, g)
+                if g > 1e-3:
+                    joins += 1
+                    ca, cb = in_copper(a["x2"], a["y2"], q), in_copper(b["x1"], b["y1"], q)
+                    joins_out += ca is None or ca != cb
             dlen = max(dlen, abs(sum(g["length_mm"] for g in segs) - s["length_mm"]))
             if all(x in vals for x in s["nodes"]):
                 n = len(s["nodes"]) - 1
@@ -136,6 +162,8 @@ def h2_h3(run_dir, checks):
                    "worst": float(missing), "tol": 0.0, "pass": missing == 0})
     checks.append({"check": "H2 largest gap between joined segments (mm)", "worst": gap, "tol": 1e-3,
                    "pass": gap <= 1e-3})
+    checks.append({"check": f"H2b {joins} joins not end to end; those not inside one via or pad of the net",
+                   "worst": float(joins_out), "tol": 0.0, "pass": joins_out == 0})
     checks.append({"check": "H2 max |sum of segment lengths - section length| (mm)", "worst": dlen, "tol": 1e-6,
                    "pass": dlen <= 1e-6})
     checks.append({"check": "H2 view's value at each node vs the node's voltage (V)", "worst": dv, "tol": 0.0,
@@ -143,7 +171,7 @@ def h2_h3(run_dir, checks):
 
     pl = data.plane(t_mid)
     over, at_pin, checked, ncell = 0.0, 0.0, 0, 0
-    pads = {f"{p.ref}.{p.number}": p for f in data.pcb.footprints.values() for p in f.pads}
+    at_pin_b, checked_b = 0.0, 0
     for q, n in pl.get("nets", {}).items():
         p = lay["power"][q]
         held = {x: vals[x] for x in set(p["pin_nodes"].values()) | {q} if isinstance(vals.get(x), float)}
@@ -160,11 +188,20 @@ def h2_h3(run_dir, checks):
             if inside.any():
                 checked += 1
                 at_pin = max(at_pin, float(np.max(np.abs(cells[inside, 4] - held[node]))))
+            on = [i for i, ly in enumerate(n["layers"]) if ly in pad.layers or "*.Cu" in pad.layers]
+            near = np.flatnonzero(np.isin(np.array([c[5] for c in n["cells"]]), on)
+                                  & (np.abs(cells[:, 0] - pad.cx) < 10) & (np.abs(cells[:, 1] - pad.cy) < 10))
+            idx = [i for i in near if _in_pad(pad, cells[i, 0], cells[i, 1])]
+            if idx:
+                checked_b += 1
+                at_pin_b = max(at_pin_b, float(np.max(np.abs(cells[idx, 4] - held[node]))))
     checks.append({"check": f"H3 plane: {ncell} cells of {', '.join(pl.get('nets', {})) or 'no net'}; "
                             "overshoot past the held pin voltages (V)",
                    "worst": max(over, 0.0), "tol": 1e-9, "pass": ncell > 0 and over <= 1e-9})
     checks.append({"check": f"H3 cells inside {checked} held pins' pads vs the pin voltage (V)",
                    "worst": at_pin, "tol": 1e-6, "pass": checked > 0 and at_pin <= 1e-6})
+    checks.append({"check": f"H3b cells inside the copper of {checked_b} held pins' pads, on the pad's layers (V)",
+                   "worst": at_pin_b, "tol": 1e-6, "pass": checked_b > 0 and at_pin_b <= 1e-6})
     drops = {q: n["max_drop"] for q, n in pl.get("nets", {}).items()}
     checks.append({"check": "H3 largest drop at mid-run (info)", "worst": 0.0, "tol": None, "pass": True,
                    "note": ", ".join(f"{q} {d * 1e3:.3f} mV" for q, d in drops.items())})
@@ -214,7 +251,8 @@ def main(argv=None):
         h2_h3(Path(man["dir"]), checks)
         h4(man, checks)
     passed = all(c["pass"] for c in checks)
-    resj = {"commit": commit(), "checks": checks, "pass": passed}
+    as_b = all(c["pass"] for c in checks if not c["check"].startswith(("H2 largest gap", "H3 cells inside")))
+    resj = {"commit": commit(), "checks": checks, "pass": passed, "b_pass": as_b}
     (out / "result.json").write_text(json.dumps(resj, indent=1, default=str))
     write_note(out, a.run_id, resj)
     return 0 if passed else 1
@@ -244,7 +282,10 @@ def write_note(out, run_id, r):
         "| check | worst difference | tolerance | verdict |", "|---|---|---|---|", *rows, "",
         "## Verdict and next step", "",
         ("All checks pass: the layout views draw the validated layout numbers and the run's "
-         "own values." if r["pass"] else "Not passed; see FAIL rows."),
+         "own values." if r["pass"] else
+         "H2 and H3 fail as written (stated too tightly: see H2b and H3b in the script); every other "
+         "check passes. H2b and H3b replace them only if Sam accepts that." if r.get("b_pass")
+         else "Not passed; see FAIL rows."),
     ]) + "\n"
     (out / "run.md").write_text(text)
     if not run_id.startswith("scratch"):
