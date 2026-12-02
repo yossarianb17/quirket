@@ -136,6 +136,28 @@ Private board numbers stay in the project's private notes, not in this public va
 - **Who decided:** Claude, confirmed: no (gaps reported by the demo thread).
 - **Supersedes:** none
 
+## 2026-12-02: Results say when the board copper is incomplete; unfilled zones are found on import
+
+- **What:**
+  - Import reads zones that have an outline but no fill in the file (`Pcb.unfilled`; not
+    keepouts, not zones KiCad filled to nothing). The board panel lists them, and a net left
+    in pieces names them as the reason ("fill zones in KiCad and save").
+  - Every run on board copper (transient, copper effect, frequency-domain tests, systems by
+    board) carries `copper_warnings`: unfilled zones, nets joined ideally where the file does
+    not join them, and power nets left as one node. The report shows them ahead of the result.
+  - Filling zones with KiCad from the app (headless, after an approval popup that names the
+    program) is planned, not built.
+- **Why:** a result on incomplete copper should say so, not pass silently. Correction to the
+  entry below: the two private boards' zones are all filled; their nets were "in pieces"
+  because the graph missed tracks that run across pads and vias (fixed in
+  [[Layout - net graph]]). With that fix every net on both boards is one piece.
+- **Validation:** `test_zones_the_file_has_not_filled_are_listed` (file contents, exact),
+  `test_unfilled_zones_are_shown_and_qualify_copper_results` (app model, run summary, report).
+- **Who decided:** Sam approved detecting unfilled zones and filling them with KiCad behind an
+  approval popup ("yes let's do that"; "it definitely needs an approval popup"); the details:
+  Claude, confirmed: no.
+- **Supersedes:** none
+
 ## 2026-12-02: Power copper in pieces is left as one node; BER holds data over its band
 
 - **What:**

@@ -91,6 +91,16 @@ class Zone:
 
 
 @dataclass
+class UnfilledZone:
+    """A copper zone with an outline but no fill in the file (KiCad saves fills only after a
+    zone fill): the copper it stands for is missing from the board as read."""
+
+    net: str
+    layers: list[str]
+    name: str = ""
+
+
+@dataclass
 class Pcb:
     source: str
     version: str
@@ -103,6 +113,7 @@ class Pcb:
     vias: list[Via]
     zones: list[Zone]
     outline: list[Track]  # Edge.Cuts lines and arcs (net "")
+    unfilled: list[UnfilledZone] = field(default_factory=list)  # zones the file has not filled
 
     def net_items(self, net: str) -> dict[str, list]:
         """Every pad, track, via and zone of one net (the highlight set)."""
@@ -311,7 +322,7 @@ def read_pcb(path) -> Pcb:
         x, y = _xy(v, "at")
         vias.append(Via(_net_of(v, nets), x, y, _num(v, "size"), _num(v, "drill"),
                         _strings(v, "layers")))
-    zones = []
+    zones, unfilled = [], []
     for z in _find(tree, "zone"):
         net = _net_of(z, nets) or str(_first(z, "net_name", ""))
         by_layer: dict[str, list] = {}
@@ -319,9 +330,12 @@ def read_pcb(path) -> Pcb:
             by_layer.setdefault(_first(fpoly, "layer", ""), []).append(_poly(fpoly))
         for ly, polys in by_layer.items():
             zones.append(Zone(net, ly, polys))
+        if not by_layer and not next(_find(z, "keepout"), None) and _first(z, "fill") != "yes":
+            layers = _strings(z, "layers") or [str(_first(z, "layer", ""))]
+            unfilled.append(UnfilledZone(net, layers, str(_first(z, "name", "") or "")))
     version = str(_first(tree, "version", ""))
     return Pcb(str(path), version, layers, copper, stackup, nets, fps, tracks, vias, zones,
-               outline)
+               outline, unfilled)
 
 
 def _isnum(s):

@@ -98,6 +98,16 @@ def _state_head(s: dict) -> str:
     return out
 
 
+def _copper(m: dict) -> str:
+    """Warnings about the board copper a result was computed on (zones the PCB file has not
+    filled, nets it leaves in pieces), ahead of the result they qualify."""
+    w = (m.get("summary") or {}).get("copper_warnings") or []
+    if not w:
+        return ""
+    return ("<p class='bad'>The board copper this result used is incomplete:</p><ul>"
+            + "".join(f"<li>{esc(x)}</li>" for x in w) + "</ul>")
+
+
 def _summary(m: dict) -> str:
     s, t = m.get("summary") or {}, m.get("test")
     if m.get("status") != "done":
@@ -226,7 +236,7 @@ def make_report(m: dict) -> str:
     made = dt.datetime.now().astimezone().isoformat(timespec="seconds")
     return (f"<!doctype html><html lang='en'><head><meta charset='utf-8'><title>{esc(m.get('title'))} · "
             f"{esc(m.get('id'))}</title><style>{CSS}</style></head><body>"
-            f"<h1>{esc(m.get('title'))}</h1>{meta}<h2>Parameters</h2>{ptab}<h2>Result</h2>{_summary(m)}"
+            f"<h1>{esc(m.get('title'))}</h1>{meta}<h2>Parameters</h2>{ptab}<h2>Result</h2>{_copper(m)}{_summary(m)}"
             f"<footer>Made by Quirket from runs/{esc(m.get('id'))}/manifest.json on {esc(made)}. "
             f"Files: {esc(', '.join(m.get('files') or []))}.</footer></body></html>")
 

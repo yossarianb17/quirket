@@ -4,6 +4,13 @@ Stage A: `build_graphs` turns the copper of each net into a graph of pads, vias,
 zone islands joined by track segments, with routed lengths and pad-to-pad paths.
 """
 
-from quirket.layout.graph import NetGraph, Node, Segment, build_graph, build_graphs
+from quirket.layout.graph import (
+    NetGraph,
+    Node,
+    Segment,
+    build_graph,
+    build_graphs,
+    check_connectivity,
+)
 
-__all__ = ["NetGraph", "Node", "Segment", "build_graph", "build_graphs"]
+__all__ = ["NetGraph", "Node", "Segment", "build_graph", "build_graphs", "check_connectivity"]
