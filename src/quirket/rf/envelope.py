@@ -161,6 +161,31 @@ class Envelope:
             unk[a, order] = net.unknown[:, out_port, in_port]
         return Leakage(states, names, mdb, unk)
 
+    def dynamic(self, dt: float, stop: float | None = None, fit_bw: float | None = None,
+                tol: float = 1e-4) -> Envelope:
+        """The same RF network with envelope dynamics (stage B3): integrated in time at step
+        ``dt`` instead of re-solved at each sample, so filters ring and lines delay. Returns
+        an envelope with the same methods, sampled every ``dt``; ``fits`` lists each
+        element's rational model and its fit error per carrier. See :mod:`quirket.rf.dynamic`."""
+        from quirket.rf.dynamic import integrate
+
+        out = object.__new__(type(self))
+        out.__dict__.update(self.__dict__)
+        out.t, out.xc, out.amps, out.keys, out.fits = integrate(self, dt, stop, fit_bw, tol)
+        out.x = out.xc[0] if len(out.carriers) else np.zeros((out.t.size, self.engine.n_nodes))
+        out.dt = float(dt)
+        return out
+
+    def fit_report(self) -> list[dict]:
+        """Per carrier and element: poles used and the worst fit error (dynamic envelopes)."""
+        rows = []
+        for fc, f in zip(self.carriers, getattr(self, "fits", []), strict=False):
+            for m in f["models"]:
+                rows.append({"carrier_hz": fc, "element": m.element.name,
+                             "poles": int(m.poles.size), "fit_error": m.err,
+                             "fit_bw_hz": f["fit_bw_hz"]})
+        return rows
+
     # results ---------------------------------------------------------------------------------
     def phasor(self, net: str, f=None):
         """Complex envelope (peak phasor, volts) of ``net`` at the sample times, at carrier
