@@ -1,0 +1,118 @@
+{
+ "commit": "f48c1440b1",
+ "checks": [
+  {
+   "check": "C1a two-tone fundamental / IM3 / IM5 vs ngspice-42 (dB)",
+   "worst": 0.000216031168100983,
+   "tol": 0.05,
+   "pass": true
+  },
+  {
+   "check": "C1b weak-tone gain beside a strong tone vs ngspice-42 (dB)",
+   "worst": 0.00021603111920853735,
+   "tol": 0.05,
+   "pass": true
+  },
+  {
+   "check": "C2 PMA3-83LN+ fit: P1dB and OIP3 at 5 frequencies vs datasheet (dB)",
+   "worst": 0.00763233115256412,
+   "tol": 0.1,
+   "pass": true
+  },
+  {
+   "check": "C3a RLM-63-2W+ limiter: output above 11.55 dBm, 12-32 dBm in (dB)",
+   "worst": 0.0,
+   "tol": 0.0,
+   "pass": true
+  },
+  {
+   "check": "C3b RLM-63-2W+ limiter: |output - 11.5 dBm|, 12-32 dBm in (dB)",
+   "worst": 0.8433921675893767,
+   "tol": 1.0,
+   "pass": true
+  },
+  {
+   "check": "C4 linear chain with noise sources vs Link + Friis: |BER ratio - 1|",
+   "worst": 0.0003817284924370057,
+   "tol": 0.001,
+   "pass": true
+  },
+  {
+   "check": "C5 chain desensitisation vs |a1 + 3/2 a3 V^2 + 15/8 a5 V^4| (dB)",
+   "worst": 0.00040970835367915015,
+   "tol": 0.02,
+   "pass": true
+  },
+  {
+   "check": "C6a semi-analytic vs Monte Carlo, modulated interferer -5 dBm at 60 MHz (|z|)",
+   "worst": 1.5073947952624924,
+   "tol": 4.0,
+   "pass": true,
+   "ber_sa": [
+    0.022494375959534883,
+    0.005878191881582498
+   ],
+   "ber_mc": [
+    0.022575431034482757,
+    0.005455280172413793
+   ],
+   "errors": [
+    419,
+    405
+   ],
+   "evm_db": [
+    -16.612409399736407,
+    -18.421169630241575
+   ],
+   "gain_db": [
+    20.555553206533467,
+    20.554733280802914
+   ]
+  },
+  {
+   "check": "C6b semi-analytic vs Monte Carlo, two CW interferers -30 dBm at 23, 46 MHz (|z|)",
+   "worst": 0.5543219338335112,
+   "tol": 4.0,
+   "pass": true,
+   "ber_sa": [
+    0.05152960330454998,
+    0.009844133934152111
+   ],
+   "ber_mc": [
+    0.052801724137931036,
+    0.009791979010494752
+   ],
+   "errors": [
+    490,
+    418
+   ],
+   "evm_db": [
+    -10.201703088293359,
+    -13.197649890363088
+   ],
+   "gain_db": [
+    21.408481949659233,
+    21.404496652675505
+   ]
+  },
+  {
+   "check": "C6c deep compression (+20 dBm interferer through the limiter): Monte Carlo vs semi-analytic (|z|)",
+   "worst": 5.141506992854568,
+   "tol": null,
+   "pass": true,
+   "ber_sa": [
+    0.0001286146394705298,
+    2.0368636593085596e-06
+   ],
+   "ber_mc": [
+    0.00017287479255024895,
+    3.748560552747745e-06
+   ],
+   "gain_db": [
+    -2.4260806451239443,
+    -2.4260188126168085
+   ]
+  }
+ ],
+ "pass": true
+}

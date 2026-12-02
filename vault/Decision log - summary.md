@@ -19,7 +19,7 @@
 | M3-kicad-import | 6 | [[M3-kicad-import]]: PCB reader, roadmap after M2 |
 | M4-viewer | 8 | [[M4-viewer]]: board view from the PCB file (Sam) |
 | M5-layout | 11 | [[M5-layout]]: rev C first (Sam), net graph, openEMS reference (Sam), traces as lumped cells and planes as reduced resistance, off by default |
-| M6-rf | 16 | [[M6-rf]]: stage plan, network core, envelope, comms (E1), data ranges |
+| M6-rf | 19 | [[M6-rf]]: stage plan, network core, envelope, comms (E1), data ranges, nonlinear blocks (C1) |
 | M7-app | 9 | [[M7-app]]: general app (Sam), systems of boards, stage A gate (A2b, Sam), shell, tests, verification, editing and UX, parts and results |
 | all | 9 | [[Engineering rules]], [[Rules card]], [[Lessons learned]] |
 
