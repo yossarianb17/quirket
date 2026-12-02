@@ -35,6 +35,8 @@ length. Example (rev C, abridged)::
     [layout]                                 # optional, off without it (M5 stage C)
     nets = ["TX*", "RX*"]                    # routed traces as RLC cells; "all" = every signal net
     power = ["+5V"]                          # plane + tracks as DC resistance between pins
+    coupling = true                          # side-by-side traces as coupled cells (stage D)
+    vias = true                              # vias as barrel R, L and pad capacitance (stage D)
 
 ``load(path)`` returns a :class:`Project`; ``Project.build()`` the circuit, ``Project.run()`` the
 result (and saves it with ``quirket.results.save`` when given a path).
