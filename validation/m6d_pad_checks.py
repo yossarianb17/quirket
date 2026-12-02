@@ -137,7 +137,10 @@ def main(argv=None):
     pad_q = q21_pad / b21_pad  # Quirket's pad change: with its excess C against without
     gam_o, gam_q = o["shunt"][0] / o["pad"][1], q11_sh / q21_pad
     t_o, t_q = o["shunt"][1] / o["pad"][1], q21_sh / q21_pad
-    mesh = worst(o["shunt"][0] / o["pad"][1], o["shunt_coarse"][0] / o["pad"][1])
+    # mesh change on magnitudes only: the coarse mesh's phase velocity differs (no coarse pad
+    # run to cancel it), so its phases are not comparable one to one
+    mesh = (worst(np.abs(o["shunt"][0]), np.abs(o["shunt_coarse"][0]))[0],
+            worst(np.abs(o["shunt"][1]), np.abs(o["shunt_coarse"][1]))[0])
     pad_o = o["pad"][1] / o["line"][1]
     bare = worst(np.ones_like(pad_o), pad_o)
     res = [check("P1 bare pad: S21 with the pad / without, Quirket (pad C) vs openEMS",
@@ -183,7 +186,8 @@ def write_note(out, run_id, r):
         "- **Tolerance (stated before the run):** in the script's docstring.",
         f"- **Commit:** {r['commit']}", "", "## Result", "",
         "| check | worst | tolerance | verdict |", "|---|---|---|---|", *rows, "",
-        f"Reference mesh change on the shunt's reflection: {m[0]:.3f} dB, {m[1]:.2f} deg.",
+        (f"Reference mesh change (shunt, 50 to 30 um cells): |S11| {m[0]:.3f} dB, |S21| "
+         f"{m[1]:.3f} dB (magnitudes; the coarse mesh's phase velocity differs)."),
         (f"P1 with a bare junction instead (no pad C): {b['db']:.3f} dB, {b['deg']:.2f} deg, "
          f"{'pass' if b['pass'] else 'FAIL'}. Pad shunt: {r['pad_shunt_f']}."),
         f"Pins joined at: {r['pad_join']}.", "",
