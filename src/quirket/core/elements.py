@@ -229,14 +229,17 @@ class CoupledInductors(Element):
                     C.add(k, kj, -self.L[i, j])
 
     def spice(self, nm):
+        import re
+
         n = len(self.br) if self.br else self.L.shape[0]
-        out = [f"L{self.name}_{i} {nm(self.nodes[2 * i])} {nm(self.nodes[2 * i + 1])} "
+        name = re.sub(r"[^A-Za-z0-9_]", "_", self.name)  # K lines refer to the L names
+        out = [f"L{name}_{i} {nm(self.nodes[2 * i])} {nm(self.nodes[2 * i + 1])} "
                f"{self.L[i, i]:.15g}" for i in range(n)]
         for i in range(n):
             for j in range(i + 1, n):
                 k = self.L[i, j] / math.sqrt(self.L[i, i] * self.L[j, j])
                 if k != 0.0:
-                    out.append(f"K{self.name}_{i}_{j} L{self.name}_{i} L{self.name}_{j} "
+                    out.append(f"K{name}_{i}_{j} L{name}_{i} L{name}_{j} "
                                f"{k:.15g}")
         return out
 

@@ -1,0 +1,62 @@
+{
+ "g7": {
+  "commit": "a67d8c2224",
+  "python": "3.13.16",
+  "platform": "win32",
+  "cpus": 28,
+  "layout": {
+   "nets": "all",
+   "coupling": true,
+   "vias": true
+  },
+  "utc": "2026-12-02T17:42:28+00:00"
+ },
+ "report": {
+  "commit": "a67d8c2224",
+  "python": "3.13.16",
+  "platform": "win32",
+  "cpus": 28,
+  "layout": {
+   "nets": "all",
+   "coupling": true,
+   "vias": true
+  },
+  "utc": "2026-12-02T17:42:37+00:00"
+ },
+ "g4a": {
+  "commit": "577082b09e",
+  "python": "3.13.18",
+  "platform": "linux",
+  "cpus": 4,
+  "layout": {
+   "nets": "all",
+   "coupling": true,
+   "vias": true
+  },
+  "utc": "2026-12-02T17:49:45+00:00"
+ },
+ "g4b": {
+  "commit": "577082b09e",
+  "python": "3.13.18",
+  "platform": "linux",
+  "cpus": 4,
+  "layout": {
+   "nets": "all",
+   "coupling": true,
+   "vias": true
+  },
+  "utc": "2026-12-02T17:49:48+00:00"
+ },
+ "g4c": {
+  "commit": "577082b09e",
+  "python": "3.13.18",
+  "platform": "linux",
+  "cpus": 4,
+  "layout": {
+   "nets": "all",
+   "coupling": true,
+   "vias": true
+  },
+  "utc": "2026-12-02T17:49:52+00:00"
+ }
+}

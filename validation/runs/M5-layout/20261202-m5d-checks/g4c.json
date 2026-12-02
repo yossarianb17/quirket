@@ -1,0 +1,22 @@
+{
+ "rows": [
+  {
+   "model": "closed form (Johnson and Graham)",
+   "c_f": 5.350783464566929e-13,
+   "err": 0.3925917268003436,
+   "pass": false
+  },
+  {
+   "model": "field solve, bench box",
+   "c_f": 3.7786469442020537e-13,
+   "err": -0.016571590339794495,
+   "pass": true
+  }
+ ],
+ "c_openems_f": 3.8423203022044613e-13,
+ "openems_mesh_change": 0.003961885353646943,
+ "openems_lid_change": 0.01705829936017489,
+ "c_field_open_f": 3.7766156381168623e-13,
+ "pass_closed": false,
+ "pass": true
+}
