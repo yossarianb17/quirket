@@ -309,15 +309,20 @@ function placeBoard(b){
     const span = Math.max(x1 - x0, y1 - y0, 1), S = Math.min(40, Math.max(3, 1400 / span));
     const ox = 80, oy = 90;
     if (mode === "pcb") xf = {S, sx: mir ? -S : S, tx: ox - x0 * S, ty: oy - y0 * S, mir};
+    // a footprint covering a third of the area the parts' boxes take up is a plugged-on module
+    const bx = pts.flatMap(n => { const [cx, , sx = 0] = xy(n); return [cx - sx / 2, cx + sx / 2]; });
+    const by = pts.flatMap(n => { const [, cy, , sy = 0] = xy(n); return [cy - sy / 2, cy + sy / 2]; });
+    const area = (Math.max(...bx) - Math.min(...bx)) * (Math.max(...by) - Math.min(...by));
+    const big = (sx, sy) => sx * sy > area / 3;
     for (const n of pts){
       const [cx, cy, sx = 0, sy = 0] = xy(n);
-      if (mode === "pcb" && n.p && n.p.origin !== "code" && (sx > 0.5 * (x1 - x0) || sy > 0.5 * (y1 - y0)) && pts.length > 3){
+      if (mode === "pcb" && n.p && n.p.origin !== "code" && big(sx, sy) && pts.length > 3){
         const u = {n, x: ox + (cx - sx / 2 - x0) * S - 14, y: oy + (cy - sy / 2 - y0) * S - 14, w: sx * S + 28, h: sy * S + 28};
         under.push(u); pos[n.id] = {x: u.x, y: u.y + u.h / 2, w: 0, h: 0}; continue;
       }
       // a component on a footprint is drawn the size of the footprint's copper (a minimum so it stays clickable)
       // (a footprint spanning much of the board, a plugged-on module, keeps the usual box)
-      const fp = mode === "pcb" && n.p && sx > 0 && sx <= 0.5 * (x1 - x0) && sy <= 0.5 * (y1 - y0);
+      const fp = mode === "pcb" && n.p && sx > 0 && !big(sx, sy);
       const [w, h] = fp ? [Math.max(sx * S + 4, 18), Math.max(sy * S + 4, 12)] : n.size;
       pos[n.id] = {x: ox + (cx - x0) * S, y: oy + (cy - y0) * S, w, h, fp};
     }
