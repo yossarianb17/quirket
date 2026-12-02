@@ -285,6 +285,16 @@ class SPnT(Block):
         self._tl_t = [t for t, _, _ in tl]
         return tl
 
+    def rf_anchors(self, state):
+        """State (old, new, x) as a weighted sum of settled states (S is linear in x)."""
+        a, c, k = state
+        if k >= 1.0:
+            return [(1.0, (c, c, 1.0))]
+        return [(1.0 - k, (a, a, 1.0)), (k, (c, c, 1.0))]
+
+    def rf_set(self, state):
+        self._mix = state
+
     def rf_times(self, probe):
         out = []
         for t, _a, _c in self._timeline(probe):
@@ -350,6 +360,13 @@ class RFAmp(Block):
 
         self._el = b._add(E.StateSParam(self.name, [self.inp.net, "GND", self.out.net, "GND"],
                                         self.network, s_func))
+
+    def rf_anchors(self, k):
+        """S21 is linear in the supply level k: a weighted sum of off (0) and on (1)."""
+        return [(1.0 - k, 0.0), (k, 1.0)] if 0.0 < k < 1.0 else [(1.0, float(k))]
+
+    def rf_set(self, k):
+        self._k = k
 
     def _level(self, v):
         if self.v_on <= self.v_off:
