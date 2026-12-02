@@ -3,6 +3,7 @@
     quirket import BOARD     map a KiCad project (.kicad_pro/.kicad_sch/.net) and print the report
     quirket check BOARD      schematic vs .kicad_pcb cross-check (exit 1 on differences)
     quirket run SETUP        run a quirket.toml (or its folder), save the result file
+                             (--layout [NETS]: routed traces from the .kicad_pcb, off by default)
     quirket view [RESULT]    open the waveform viewer, linked to the board when a PCB is known;
                              RESULT is a .qres or a project (run first); the page can open others
                              (--html OUT writes it as one file to open or share instead)
@@ -74,6 +75,9 @@ def cmd_run(a) -> int:
     from quirket.project import load
 
     pr = load(a.setup)
+    if a.layout is not None:
+        nets = [n for n in a.layout.split(",") if n]
+        pr.layout_override = {**pr.config.get("layout", {}), "nets": nets} if nets else {}
     out = Path(a.out) if a.out else pr.root / "runs" / (pr.root.name + ".qres")
     out.parent.mkdir(parents=True, exist_ok=True)
     circuit, r = pr.run(save_to=out)
@@ -82,6 +86,10 @@ def cmd_run(a) -> int:
         print(f"  board {name} ({b['kind']}): {len(b['blocks'])} blocks, ports {', '.join(b['ports'])}")
     for s in pr.config.get("supply", []):
         print(f"  {s['name']} ({s['net']}): average {r.supply_current(s['name']) * 1e3:.2f} mA")
+    if pr.layout is not None:
+        print(f"layout: {len(pr.layout.models)} net(s) with routed traces, "
+              f"{len(pr.layout.skipped)} left as single nodes")
+        print(pr.layout.table())
     rows = [x[1] if isinstance(x, tuple) else x for x in pr.rows]
     unmapped = [x.ref for x in rows if not x.blocks and not x.flag]
     return 1 if unmapped else 0
@@ -137,6 +145,9 @@ def main(argv=None) -> int:
     p = sub.add_parser("run", help="run a quirket.toml and save the result")
     p.add_argument("setup")
     p.add_argument("-o", "--out")
+    p.add_argument("--layout", metavar="NETS", nargs="?", const="all",
+                   help="insert routed traces from the .kicad_pcb for these nets (comma list or "
+                        "patterns; bare --layout = all signal nets; --layout= turns it off)")
     p.set_defaults(fn=cmd_run)
     p = sub.add_parser("view", help="open the viewer on a result or project (or empty)")
     p.add_argument("result", nargs="?", default="",
