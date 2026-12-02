@@ -1,0 +1,31 @@
+{
+ "commit": "5727516c30",
+ "checks": [
+  {
+   "check": "D1 time axis, 18964 points, max abs dt (s)",
+   "worst": 0.0,
+   "tol": 0.0,
+   "pass": true
+  },
+  {
+   "check": "D2 signals, 119 columns, max abs difference (worst: -); columns in one run only: 0",
+   "worst": 0.0,
+   "tol": 0.0,
+   "pass": true
+  },
+  {
+   "check": "D3 manifest complete and run listed in the library",
+   "worst": 0.0,
+   "tol": 0.0,
+   "pass": true
+  },
+  {
+   "check": "app run time (s)",
+   "worst": 11.69,
+   "tol": null,
+   "pass": true,
+   "note": "11.69 s, run 20261202-021942-transient"
+  }
+ ],
+ "pass": true
+}
