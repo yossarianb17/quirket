@@ -21,11 +21,12 @@ that drive new tools and grow the block library.
 - 2026-12-01: "we should have built in code editor to look at the blocks"
 - 2026-12-01: "the blocks are organized roughly how the are on the board" with an option "organized by block type"
 - 2026-12-01: "get working through all these" (stages A to E)
+- 2026-12-02: "the tolerance is ok" (stage A voltage check A2b, 1e-5 V)
 
 ## Stages and gates (proposed, confirmed: no)
 | Stage | Scope | Gate (reference, tolerance) | Status |
 |---|---|---|---|
-| A | Boards inside a system: `[[board]]` / `[[link]]` in quirket.toml, hierarchy saved with runs | rev C + 8 far-end boards as a system vs the fixture run: same bytes, node voltages within 1e-9 V. Not met: voltages 1.15e-6 V (equivalent, not identical circuits); A2b 1e-5 V proposed, see [[App - stage A gate]] | code done; gate waits on Sam |
+| A | Boards inside a system: `[[board]]` / `[[link]]` in quirket.toml, hierarchy saved with runs | rev C + 8 far-end boards as a system vs the fixture run: same bytes, node voltages within 1e-9 V. A2 not met (1.15e-6 V, equivalent not identical circuits); Sam accepted A2b 1e-5 V, see [[App - stage A gate]] | done: [[Run 20261202-m7a-checks]] |
 | B | App shell: Import, Parts, built-in code editor | each rev C part shows the mapping report's rule; fresh import flags the same parts | done: `tests/test_app.py` |
 | C | System view: zoomable blocks, layout by board / type / schematic, connect boards by hand | each net drawn between exactly its parts; each link drawn once | done (drawn by construction; model checked in `tests/test_app.py`) |
 | D | Tests and Results: test picker, run library, viewer tabs | app-started run equals the CLI run | done: [[Run 20261202-m7d-checks]] |
@@ -34,13 +35,13 @@ that drive new tools and grow the block library.
 ## Design today
 - Workflow, answers, technology: [[App - plan]]
 - Systems of boards, links, hierarchy in runs: [[App - system]]
-- Stage A gate (A2 failed as written, A2b proposed): [[App - stage A gate]]
+- Stage A gate (A2 failed as written; A2b accepted by Sam): [[App - stage A gate]]
 - App page, actions, files it writes: [[App - shell]]
 - Tests, run folders and manifests, results: [[App - tests and results]]
 - Verify (ngspice, CSV, Touchstone) and Compare: [[App - verification]]
 
 ## Open items
-- [ ] Sam: accept A2b (1e-5 V) as the stage A voltage check? [[App - stage A gate]]
+- [x] Sam accepted A2b (1e-5 V) as the stage A voltage check (2026-12-02)
 - [ ] Library validation stays in the development workflow, not the app (Sam)
 
 ## Links

@@ -1,11 +1,11 @@
 ---
 milestone: M7-app
 topic: stage A gate
-confirmed: no
+confirmed: yes
 ---
 # App - stage A gate
 
-## 2026-12-02: stage A gate as written is not met; A2b (1e-5 V) proposed in its place
+## 2026-12-02: stage A voltage check is A2b (1e-5 V); A2 (1e-9 V) failed and stays in the report
 
 - **What:** The stage A gate said the rev C system (shield + 8 far-end boards + 8 cable
   links) matches the single-board fixture run "same bytes, node voltages within 1e-9 V". The
@@ -25,8 +25,8 @@ confirmed: no
   giving up a real board's own supply, which the app's users need.
 - **Evidence:** `validation/m7a_checks.py`; `validation/runs/M7-app/20261202-m7a-checks/`;
   tight-tolerance probe run by hand on 2026-12-02 (not saved; numbers above).
-- **Who decided:** Claude proposes, confirmed: no. A2b's 1e-5 V was set after the scratch
-  run showed 1.15e-6 V; it is marked "late" in the run note. Sam decides whether it replaces A2.
+- **Who decided:** Sam ("the tolerance is ok", 2026-12-02), on Claude's proposal. A2b's
+  1e-5 V was set after the scratch run showed 1.15e-6 V; it stays marked "late" in the run note.
 - **Supersedes:** none (stage A gate row in [[M7-app]] now points here)
 
 ## History
