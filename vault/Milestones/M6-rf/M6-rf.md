@@ -1,7 +1,7 @@
 ---
 milestone: M6-rf
 phase: RF bridge (old phase 3)
-status: in progress (stage A, B1-B3, C1, E1 gates passed)
+status: in progress (stage A, B1-B3, C1, E1, E2 gates passed)
 release_of_record: none yet
 ---
 # M6-rf
@@ -29,7 +29,7 @@ analysis, RF as a complex envelope on the shared timeline, comms figures of meri
 | C1 | Memoryless nonlinear blocks (compression, limiter), BER chain with interferers | ngspice two-tone, datasheet points, Monte Carlo; [[Run 20261202-m6c1-checks-2]] | pass |
 | D | Microstrip from `.kicad_pcb` geometry (with M5) | field-solver or measured line | not started |
 | E1 | BER vs Eb/N0 through linear paths (S21), noise from NF, BPSK / QPSK | theory curves and Monte Carlo, [[Run 20261201-m6e1-checks]] | pass |
-| E2 | Phase noise, real sync loops | after C1 | not started |
+| E2 | LO phase noise, Gardner and carrier loops | closed forms, [[Run 20261202-m6e2-sync]] | pass |
 
 Plan and order: [[RF - stage plan]].
 
@@ -39,6 +39,7 @@ Plan and order: [[RF - stage plan]].
 - RF pins and domain, envelope solve after the transient, switch and amp blocks, several carriers: [[RF - envelope]]
 - BER through a path, noise from NF, baseband rows: [[RF - comms]]
 - Compression, limiter, chain with interferers: [[RF - nonlinear]]
+- Phase noise mask, tracking loops, slips: [[RF - sync]]
 - Viewer: RF power rows, snapshot pane at the cursor, board lit by RF power: [[RF - viewer mode]]
 - Line formulas and the choices between published variants: [[RF - line models]]
 - Found on the way: [[Newton must not converge while a junction is limited]]
@@ -51,5 +52,5 @@ Plan and order: [[RF - stage plan]].
 - [ ] Mixers; amplifier memory (bias, thermal); limiter recovery time
 
 ## Links
-- Runs: [[Run 20261201-m6a-checks]], [[Run 20261201-m6b1-checks-2]], [[Run 20261201-m6b2-checks]], [[Run 20261201-m6b3-checks]], [[Run 20261202-m6c1-checks-2]], [[Run 20261202-m6b3-dynamics-2]]
+- Runs: linked from the stage table.
 - Lessons applied: [[ngspice T line needs a small max step]] (AC has no step; noted for B)
