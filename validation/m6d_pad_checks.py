@@ -36,7 +36,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from m6d_checks import RUNS, VAULT_RUNS, commit  # noqa: E402
+from m6d_checks import RUNS, VAULT_RUNS, commit
 
 REF = RUNS / "ref" / "openems_crossed_pad.json"
 F_MIN = 3e9
@@ -124,7 +124,7 @@ def main(argv=None):
     sel = f >= F_MIN
     f = f[sel]
     o = {k: (cx(k, "s11")[sel], cx(k, "s21")[sel]) for k in runs}
-    q11_pad, q21_pad, _ = quirket_s(1e10, f)
+    _q11_pad, q21_pad, _ = quirket_s(1e10, f)
     q11_sh, q21_sh, model = quirket_s(100.0, f)
     gam_o, gam_q = o["shunt"][0] / o["pad"][1], q11_sh / q21_pad
     t_o, t_q = o["shunt"][1] / o["pad"][1], q21_sh / q21_pad
