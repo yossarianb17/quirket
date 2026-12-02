@@ -265,6 +265,11 @@ def build_graph(pcb: Pcb, net: str) -> NetGraph:
             near = math.hypot(j.x - v.x, j.y - v.y) <= v.size / 2 + 1e-6
             if near and j.layers[0] in g.nodes[f"via{i}"].layers:
                 g.links.append((j.id, f"via{i}"))
+    for i, v in enumerate(vias):  # a via in a pad (no track between them) joins that pad
+        vl = set(g.nodes[f"via{i}"].layers)
+        for p in pads:
+            if vl & set(g.nodes[pad_of[id(p)]].layers) and _in_pad(p, v.x, v.y):
+                g.links.append((f"via{i}", pad_of[id(p)]))
     zi = 0
     for z in (z for z in pcb.zones if z.net == net):
         for poly in z.polygons:

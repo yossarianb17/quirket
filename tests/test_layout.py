@@ -86,3 +86,27 @@ def test_viewer_layout_summary():
     assert sig["routed"] == pytest.approx(4.2 + 2.5 * math.pi, abs=1e-3)
     assert sig["pins"] == [["R1.2", "R2.1", pytest.approx(4.2 + 2.5 * math.pi, abs=1e-3)]]
     assert s["pairs"] == []
+
+
+VIA_IN_PAD = """(kicad_pcb (version 20240108) (generator pcbnew)
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+  (net 0 "") (net 1 "/A")
+  (footprint "x:pad" (layer "F.Cu") (at 0 0) (property "Reference" "U1")
+    (pad "1" smd rect (at 0 0) (size 2 2) (layers "F.Cu") (net 1 "/A")))
+  (footprint "x:pad" (layer "F.Cu") (at 6 0) (property "Reference" "U2")
+    (pad "1" smd rect (at 0 0) (size 1 1) (layers "B.Cu") (net 1 "/A")))
+  (via (at 0.3 0) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1))
+  (segment (start 0.3 0) (end 6 0) (width 0.2) (layer "B.Cu") (net 1))
+)
+"""
+
+
+def test_via_in_pad_joins_the_pad(tmp_path):
+    """A via inside a pad on a shared layer, with no track between them, joins the pad (the
+    file has nothing else to join U1 to the rest of the net). Reference: geometry; the path is
+    the B.Cu track from the via to its end at U2's centre, 6 - 0.3 = 5.7 mm, exact."""
+    p = tmp_path / "vip.kicad_pcb"
+    p.write_text(VIA_IN_PAD)
+    g = build_graph(read_pcb(p), "/A")
+    assert len(g.components()) == 1
+    assert g.path_length("U1.1", "U2.1") == pytest.approx(5.7)

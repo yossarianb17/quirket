@@ -31,7 +31,7 @@ Plan: [[Layout - plan and first target]], plan doc
 https://claude.ai/artifact/EeiYoCmdPocSQP5zq2AH12.
 
 ## Design today
-Per-net copper graph: [[Layout - net graph]], shown in the viewer's Layout tab
+Per-net copper graph (vias in pads join their pads): [[Layout - net graph]], shown in the viewer's Layout tab
 ([[Viewer - layout tab]]); cross-sections [[Layout - cross-sections]]. In the circuit when asked (`[layout]` or
 `quirket run --layout`): signal traces as lumped cells ([[Layout - traces in the netlist]]),
 power nets as resistance between pins ([[Layout - power nets]]); with `coupling = true`, side-by-side traces as coupled cells, and with `vias = true`, vias as barrel R and L plus field-solved pad capacitance ([[Layout - via capacitance]]); return-path findings in the report. Expected effect on rev C is small (longest signal route 48.6 mm, about 0.3 ns,
