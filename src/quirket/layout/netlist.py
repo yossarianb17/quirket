@@ -49,7 +49,9 @@ class LayoutOptions:
     default 50 ps keeps cells short for edges down to about 0.5 ns. ``z_tol``: relative impedance
     change that starts a new section. ``power``: supply or plane nets (names, patterns or
     ``"all"``) modelled as their DC resistance between pins (`quirket.layout.plane`), with plane
-    cells of at most ``plane_cell`` mm.
+    cells of at most ``plane_cell`` mm. ``coupling``: neighbouring traces of modelled nets get
+    mutual C and L (`quirket.layout.coupling`) when their edge gap is at most ``couple_gap`` mm
+    (default three times the trace's height over its nearest plane).
     """
 
     nets: list[str] | str = field(default_factory=list)
@@ -58,18 +60,23 @@ class LayoutOptions:
     enabled: bool = True
     power: list[str] | str = field(default_factory=list)
     plane_cell: float = 0.1
+    coupling: bool = False
+    couple_gap: float | None = None  # mm; default 3 times the trace's height over its plane
 
     @classmethod
     def from_config(cls, cfg: dict | None) -> LayoutOptions | None:
         if not cfg:
             return None
-        known = {"nets", "cell_delay", "z_tol", "enabled", "power", "plane_cell"}
+        known = {"nets", "cell_delay", "z_tol", "enabled", "power", "plane_cell",
+                 "coupling", "couple_gap"}
         bad = set(cfg) - known
         if bad:
             raise ValueError(f"[layout]: unknown keys {sorted(bad)}; known: {sorted(known)}")
         out = cls(nets=cfg.get("nets", []), cell_delay=float(cfg.get("cell_delay", 50e-12)),
                   z_tol=float(cfg.get("z_tol", 0.05)), enabled=bool(cfg.get("enabled", True)),
-                  power=cfg.get("power", []), plane_cell=float(cfg.get("plane_cell", 0.1)))
+                  power=cfg.get("power", []), plane_cell=float(cfg.get("plane_cell", 0.1)),
+                  coupling=bool(cfg.get("coupling", False)),
+                  couple_gap=None if cfg.get("couple_gap") is None else float(cfg["couple_gap"]))
         if not out.enabled or not (out.nets or out.power):
             return None
         return out
@@ -102,6 +109,8 @@ class Section:
     segments: int
     layers: tuple[str, ...]
     path: list[dict] = field(default_factory=list)  # the segments in order from a to b
+    cluster: tuple[int, int] | None = None  # (cluster id, position) when coupled (stage D)
+    n_cells: int | None = None  # set by the coupling step so a cluster's cells line up
 
     @property
     def td(self) -> float:
@@ -133,7 +142,7 @@ class TraceModel:
     def cell_nodes(self, k: int, cell_delay: float) -> list[str]:
         """Circuit nodes along section ``k`` in order a to b, as `TraceNetwork` makes them."""
         s = self.sections[k]
-        n = max(1, math.ceil(s.td / cell_delay)) if s.c > 0 else 1
+        n = s.n_cells or (max(1, math.ceil(s.td / cell_delay)) if s.c > 0 else 1)
         return [s.a, *(f"{self.net}~s{k}.{i}" for i in range(1, n)), s.b]
 
     def to_dict(self, cell_delay: float = 50e-12) -> dict:
@@ -173,13 +182,16 @@ def pin_node(net: str, ref: str, pin: str) -> str:
 
 
 def extract(graph, net: str, pins: list[tuple[str, str]], home: tuple[str, str], params,
-            z_tol: float = 0.05) -> TraceModel:
+            z_tol: float = 0.05, coupled: dict | None = None) -> TraceModel:
     """Reduce ``graph`` (a `NetGraph`) to sections.
 
     ``net``: the Quirket net name. ``pins``: the netlist's (ref, pin) pairs on the net.
     ``home``: the pin whose node keeps the bare name. ``params(segment)``: `LineParams` per
-    metre, or None when the segment has no reference plane.
+    metre, or None when the segment has no reference plane. ``coupled``: id(segment) ->
+    (cluster id, position) for pieces that run beside another net's (stage D); each stays a
+    section of its own.
     """
+    coupled = coupled or {}
     notes: list[str] = []
     uf = _UF()
     for nid in graph.nodes:
@@ -222,11 +234,12 @@ def extract(graph, net: str, pins: list[tuple[str, str]], home: tuple[str, str],
         if lp is None:
             no_plane += 1
             seg.update(z0_ohm=None, delay_s_per_m=None, r_ohm_per_m=_r_dc(s))
-            edges.append([ga, gb, s.length, m * _r_dc(s), 0.0, 0.0, 1, (s.layer,), None, [seg]])
+            edges.append([ga, gb, s.length, m * _r_dc(s), 0.0, 0.0, 1, (s.layer,), None, [seg],
+                          coupled.get(id(s))])
         else:
             seg.update(z0_ohm=lp.z0, delay_s_per_m=lp.delay, r_ohm_per_m=lp.r_dc)
             edges.append([ga, gb, s.length, m * lp.r_dc, m * lp.l, m * lp.c, 1, (s.layer,),
-                          lp.z0, [seg]])
+                          lp.z0, [seg], coupled.get(id(s))])
     if no_plane:
         notes.append(f"{no_plane} segment(s) without a reference plane: R only")
 
@@ -313,18 +326,20 @@ def _collapse(edges, fixed, name, z_tol) -> list[Section]:
         ei, ej = alive[i], alive[j]
         oi = ei[1] if ei[0] == g else ei[0]
         oj = ej[1] if ej[0] == g else ej[0]
+        if ei[10] is not None or ej[10] is not None:
+            continue  # coupled pieces stay sections of their own
         if oi == oj or oi == g or oj == g or not close(ei[8], ej[8]):
             continue  # loops stay as they are; an impedance step keeps its node
         pi = ei[9] if ei[1] == g else _reverse(ei[9])  # oi -> g
         pj = ej[9] if ej[0] == g else _reverse(ej[9])  # g -> oj
         alive[i] = [oi, oj, ei[2] + ej[2], ei[3] + ej[3], ei[4] + ej[4], ei[5] + ej[5],
-                    ei[6] + ej[6], tuple(dict.fromkeys(ei[7] + ej[7])), ei[8], pi + pj]
+                    ei[6] + ej[6], tuple(dict.fromkeys(ei[7] + ej[7])), ei[8], pi + pj, None]
         del alive[j]
         at[oj].discard(j)
         at[oj].add(i)
         at[g] = set()
-    return [Section(name[a], name[b], length, r, ind, c, nseg, layers, path)
-            for a, b, length, r, ind, c, nseg, layers, _z, path in alive.values()]
+    return [Section(name[a], name[b], length, r, ind, c, nseg, layers, path, cluster=cl)
+            for a, b, length, r, ind, c, nseg, layers, _z, path, cl in alive.values()]
 
 
 def _reverse(path: list[dict]) -> list[dict]:
@@ -362,6 +377,8 @@ class TraceNetwork(Block):
         for a, c in m.ties:
             b.resistor(a, c, TIE_R)
         for k, s in enumerate(m.sections):
+            if s.cluster is not None:
+                continue  # built by its CouplingNetwork
             nodes = m.cell_nodes(k, self.cell_delay)
             n = len(nodes) - 1
             for i in range(n):
@@ -377,6 +394,54 @@ class TraceNetwork(Block):
                     b.capacitor(y, "GND", s.c / n / 2)
 
 
+def _plane_height(st, layer: str) -> float:
+    """mm from a copper layer to its nearest neighbouring copper layer."""
+    cu = [x for x in st.layers if x.kind == "copper"]
+    lay = st.copper(layer)
+    i = cu.index(lay)
+    d = [abs(lay.z_top - cu[j].z_bot) for j in (i - 1,) if j >= 0]
+    d += [abs(cu[j].z_top - lay.z_bot) for j in (i + 1,) if j < len(cu)]
+    return min(d) if d else 0.2
+
+
+def _same_way(a, b) -> bool:
+    return (a.x2 - a.x1) * (b.x2 - b.x1) + (a.y2 - a.y1) * (b.y2 - b.y1) > 0
+
+
+class CouplingNetwork(Block):
+    """Coupled RLC cells of one cluster: each member's section, with mutual C between the
+    members' nodes and mutual L (`CoupledInductors`) between their cells' inductors."""
+
+    def __init__(self, name, cluster, members, cell_delay=50e-12):
+        super().__init__(name)
+        self.cluster, self.members, self.cell_delay = cluster, members, cell_delay
+
+    def build(self, b):
+        cl = self.cluster
+        n = self.members[0][0].sections[self.members[0][1]].n_cells
+        length = cl.length * 1e-3
+        Lc = cl.params.l * length / n
+        C = cl.params.c * length / n
+        nodes = []
+        for m, k, forward in self.members:
+            ns = m.cell_nodes(k, self.cell_delay)
+            nodes.append(ns if forward else ns[::-1])
+        rows = C.sum(axis=1)
+        for i in range(n):
+            pairs = []
+            for p, (m, k, _f) in enumerate(self.members):
+                x, y = nodes[p][i], nodes[p][i + 1]
+                mid = f"{m.net}~s{k}.{i}r"
+                b.resistor(x, mid, max(cl.r[p] * length / n, TIE_R))
+                pairs.append((mid, y))
+            b.coupled_inductors(pairs, Lc)
+            for end in (i, i + 1):
+                for p in range(len(self.members)):
+                    b.capacitor(nodes[p][end], "GND", rows[p] / 2)
+                    for q in range(p + 1, len(self.members)):
+                        b.capacitor(nodes[p][end], nodes[q][end], -C[p, q] / 2)
+
+
 @dataclass
 class LayoutReport:
     """What the layout step did, per net (for the CLI, the viewer and validation notes)."""
@@ -385,6 +450,7 @@ class LayoutReport:
     power: dict = field(default_factory=dict)  # net -> PowerModel
     skipped: dict[str, str] = field(default_factory=dict)  # net -> reason
     cell_delay: float = 50e-12
+    clusters: list = field(default_factory=list)  # coupled stretches (stage D)
 
     def to_dict(self) -> dict:
         """Plain JSON for viewers: signal sections with ordered geometry and circuit nodes,
@@ -400,7 +466,12 @@ class LayoutReport:
                               "pin_nodes": {f"{r}.{p}": x for (r, p), x in m.pin_nodes.items()},
                               "resistors": [list(r) for r in m.resistors], "cells": m.cells,
                               "notes": list(m.notes)} for n, m in self.power.items()},
-                "skipped": dict(self.skipped)}
+                "skipped": dict(self.skipped),
+                "coupling": [{"id": c.id, "nets": c.nets, "layer": c.layer,
+                              "length_mm": c.length, "offsets_mm": c.offsets,
+                              "widths_mm": c.widths, "k_l": c.k_l(), "k_c": c.k_c(),
+                              "pieces": [[p.x1, p.y1, p.x2, p.y2] for _n, p in c.members]}
+                             for c in self.clusters]}
 
     @property
     def power_nodes(self) -> set[str]:
@@ -492,6 +563,7 @@ def apply_layout(circuit, rows, nl: Netlist, pcb, chosen: list[str],
         circuit.add(ResistorNetwork(f"plane:{q}", pm))
         report.power[q] = pm
 
+    ready = {}
     for q in chosen:
         on = users.get(q, [])
         doms = {d for _b, _p, d in on}
@@ -519,13 +591,56 @@ def apply_layout(circuit, rows, nl: Netlist, pcb, chosen: list[str],
             for blk, pname, _d in on:
                 blk._nets[pname] = q
             continue
-        model = extract(g, q, pins, home, params, opts.z_tol)
+        ready[q] = (g, pins, home, on)
+
+    clusters, tags = [], {}
+    if opts.coupling and st.layers and len(ready) > 1:
+        from quirket.layout.coupling import cluster_params, find_couplings
+
+        clusters = find_couplings({q: r[0] for q, r in ready.items()},
+                                  lambda layer: opts.couple_gap or 3 * _plane_height(st, layer))
+        for cl in clusters:
+            cluster_params(pcb, st, cl, cache)
+            for pos, (_n, piece) in enumerate(cl.members):
+                tags[id(piece)] = (cl.id, pos)
+
+    for q, (g, pins, home, on) in ready.items():
+        model = extract(g, q, pins, home, params, opts.z_tol, coupled=tags)
         for blk, pname, _d in on:
             base, pp = blk._nets[pname].split(SEP, 1)
             ref, pin = pp.split(".", 1)
             blk._nets[pname] = model.pin_nodes.get((ref, pin), q)
-        circuit.add(TraceNetwork(f"trace:{q}", model, opts.cell_delay))
         report.models[q] = model
+
+    for cl in clusters:
+        found = []
+        for pos, (net, piece) in enumerate(cl.members):
+            m = report.models.get(net)
+            k = next((i for i, s_ in enumerate(m.sections) if s_.cluster == (cl.id, pos)), None)
+            found.append((m, k, piece))
+        if any(k is None for _m, k, _p in found):  # a piece fell inside a pad: no coupling
+            for m, k, _p in found:
+                if k is not None:
+                    m.sections[k].cluster = None
+            continue
+        L = cl.params.l
+        n = max(1, max(math.ceil(math.sqrt(L[i, i] * cl.params.c[i, i]) * cl.length * 1e-3
+                                 / opts.cell_delay) for i in range(len(found))))
+        ref = cl.members[0][1]
+        members = []
+        for m, k, piece in found:
+            m.sections[k].n_cells = n
+            forward = _same_way(piece, ref)
+            a_end = (piece.x1, piece.y1)
+            # the section may run either way along its piece
+            first = m.sections[k].path[0] if m.sections[k].path else None
+            if first is not None and (first["x1"], first["y1"]) != a_end:
+                forward = not forward
+            members.append((m, k, forward))
+        circuit.add(CouplingNetwork(f"couple:{cl.id}", cl, members, opts.cell_delay))
+        report.clusters.append(cl)
+    for q, m in report.models.items():
+        circuit.add(TraceNetwork(f"trace:{q}", m, opts.cell_delay))
     # nets split in the netlist but not chosen in the end (should not happen) go back
     for base, lst in users.items():
         if base not in chosen and base not in power:

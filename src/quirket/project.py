@@ -348,13 +348,15 @@ class Project:
         import dataclasses
         import json
 
+        from quirket.layout.stackup import LineParams
+
         path = self._line_cache_path()
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps({
                 "version": self.LINE_CACHE_VERSION, "stackup": self._stackup_key,
                 "lines": [{"key": list(k), "params": dataclasses.asdict(v)}
-                          for k, v in cache.items()]}))
+                          for k, v in cache.items() if isinstance(v, LineParams)]}))
         except OSError:
             pass  # a read-only checkout still runs, only slower
 
