@@ -146,6 +146,7 @@ def run_case_f(st: Stackup, xs: CrossSection, hmin_um: float, dx_mm: float,
 
 
 def main(out: str) -> None:
+    out = str(Path(out).resolve())  # openEMS changes the working folder while it runs
     st = Stackup.from_pcb(read_pcb(PCB))
     res = {"openems": "openEMS with Python bindings", "cases": {}}
     if Path(out).exists():  # resume: keep cases already done

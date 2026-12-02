@@ -125,9 +125,15 @@ class SolvedLine:
 def line_for(pcb, st, seg, cache: dict | None = None) -> SolvedLine | None:
     """The :class:`SolvedLine` of a routed segment (a `quirket.layout.graph.Segment`), or None
     when it has no reference plane."""
-    from quirket.layout.stackup import cross_section, line_params
+    from quirket.layout.stackup import cross_section
 
-    xs = cross_section(pcb, st, seg)
+    return line_from_xs(st, cross_section(pcb, st, seg), cache)
+
+
+def line_from_xs(st, xs, cache: dict | None = None) -> SolvedLine | None:
+    """The :class:`SolvedLine` of a `quirket.layout.stackup.CrossSection` (None: no plane)."""
+    from quirket.layout.stackup import line_params
+
     lp = line_params(st, xs, cache)
     if lp is None:
         return None
