@@ -19,6 +19,7 @@ python -m venv .venv
 pip install -e .
 
 quirket run boards/rs422_uart_revC          # simulate, save runs/rs422_uart_revC.qres
+quirket run boards/rs422_uart_revC --layout  # same, with the routed traces from the .kicad_pcb
 quirket view                                 # open the viewer; type a project or .qres
 quirket view boards/rs422_uart_revC          # or run a project and open it directly
 quirket view run.qres --html run.html        # one self-contained page to share

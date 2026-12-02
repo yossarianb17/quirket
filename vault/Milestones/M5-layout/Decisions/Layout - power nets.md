@@ -23,7 +23,7 @@
   cut faces the 30 and 45 degree strips were off by up to 5 % and did not converge steadily.
   G3b: rev C +5V, each pin's resistance to the supply entry changes at most 1 % from 0.1 mm to
   0.05 mm cells.
-- **Evidence:** `tests/test_plane.py`; `validation/m5c_checks.py g3` (run note to come).
+- **Evidence:** `tests/test_plane.py`; [[Run 20261202-m5c-checks]]: strips within 0.45 %, rev C +5V pins change at most 0.34 % from 0.1 to 0.05 mm cells; worst VCC pin (U2.16) 15.3 mohm from the header, 5.3 mV lowest during traffic.
 - **Who decided:** Claude, confirmed: no
 - **Supersedes:** none
 

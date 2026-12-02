@@ -89,9 +89,20 @@ nets = ["SIG"]
     assert set(m.pin_nodes.values()) == {"SIG", "SIG@R2.1"}
     assert m.length == pytest.approx(4.2 + 2.5 * 3.141592653589793, rel=1e-9)
     assert 40 < m.sections[0].z0 < 200  # microstrip over the B.Cu ground pour
+    # solved cross-sections are kept for the next run of this board
+    assert (tmp_path / "runs" / "layout_lines.json").exists()
+    assert len(p._line_cache(read_pcb(MINI / "mini.kicad_pcb"))) >= 1
     r = c.run(20e-9, record="all")
     assert r.v("SIG@R2.1").y[-1] == pytest.approx(5.0 * 2 / 3, rel=1e-3)
     assert r.v("SIG").y[-1] == pytest.approx(5.0 * 2 / 3, rel=1e-3)
+    # power nets: +5V has one pad on this board (R1.1); the others join the supply node
+    p.layout_override = {"nets": ["SIG"], "power": ["+5V"]}
+    c3 = p.build()
+    pm = p.layout.power["+5V"]
+    assert "plane:+5V" in c3.blocks and pm.resistors == []
+    assert set(pm.pin_nodes.values()) == {"+5V"}
+    r3 = c3.run(20e-9, record="all")
+    assert r3.v("SIG@R2.1").y[-1] == pytest.approx(5.0 * 2 / 3, rel=1e-3)
     # off by default: the same project without [layout] keeps one SIG node
     p.layout_override = {}
     c2 = p.build()

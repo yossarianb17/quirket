@@ -32,6 +32,10 @@ length. Example (rev C, abridged)::
     stop = "auto"                            # or seconds
     record = "all"
 
+    [layout]                                 # optional, off without it (M5 stage C)
+    nets = ["TX*", "RX*"]                    # routed traces as RLC cells; "all" = every signal net
+    power = ["+5V"]                          # plane + tracks as DC resistance between pins
+
 ``load(path)`` returns a :class:`Project`; ``Project.build()`` the circuit, ``Project.run()`` the
 result (and saves it with ``quirket.results.save`` when given a path).
 """
@@ -283,8 +287,12 @@ class Project:
         if lay_nets or lay_power:
             from quirket.layout.netlist import apply_layout
 
+            cache = self._line_cache(pcb)
+            n0 = len(cache)
             self.layout = apply_layout(circuit, self.rows, self.netlist, pcb, lay_nets,
-                                       lay_opts, power=lay_power)
+                                       lay_opts, power=lay_power, cache=cache)
+            if len(cache) > n0:
+                self._save_line_cache(cache)
         for s in cfg.get("supply", []):
             circuit.add(VSource(s["name"], p=s["net"], n=s.get("ref", "GND"),
                                 dc=float(s["volts"])))
@@ -314,6 +322,41 @@ class Project:
         self.stop_auto = start_end + 20e-6
         circuit.data = self.data
         return circuit
+
+    LINE_CACHE_VERSION = 1  # bump when the cross-section solver or its settings change
+
+    def _line_cache_path(self):
+        return self.root / "runs" / "layout_lines.json"
+
+    def _line_cache(self, pcb) -> dict:
+        """Solved cross-sections from earlier runs of this board (same stackup), if any."""
+        import json
+
+        from quirket.layout.stackup import LineParams, Stackup
+
+        self._stackup_key = repr([(x.name, x.kind, x.t, x.er, x.tan_d)
+                                  for x in Stackup.from_pcb(pcb).layers])
+        try:
+            d = json.loads(self._line_cache_path().read_text())
+        except (OSError, ValueError):
+            return {}
+        if d.get("version") != self.LINE_CACHE_VERSION or d.get("stackup") != self._stackup_key:
+            return {}
+        return {tuple(e["key"]): LineParams(**e["params"]) for e in d.get("lines", [])}
+
+    def _save_line_cache(self, cache: dict):
+        import dataclasses
+        import json
+
+        path = self._line_cache_path()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({
+                "version": self.LINE_CACHE_VERSION, "stackup": self._stackup_key,
+                "lines": [{"key": list(k), "params": dataclasses.asdict(v)}
+                          for k, v in cache.items()]}))
+        except OSError:
+            pass  # a read-only checkout still runs, only slower
 
     def _layout_plan(self):
         """Nets to model: ([signal nets], [power nets], options, pcb), or Nones when off.

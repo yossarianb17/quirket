@@ -15,7 +15,7 @@
   report: nets with digital pins (levels, no voltage), nets with no analog pin, ground and
   supply nets (the power-net mesh, next). Track lying inside a pad counts as pad copper; copper
   pieces without a pad are left out; pieces the routing leaves apart are joined ideally and
-  noted; a pin with no pad joins the home node and is noted.
+  noted; a pin with no pad joins the home node and is noted. Cost on rev C: about 3.5 min of line solves on the first run (cached after), and 2.6 times the steps.
 - **Why:** the engine limits its step to a `TLine`'s delay, and board sections are 1 to 100 ps,
   so `TLine` sections would force picosecond steps over millisecond UART runs. Lumped cells let
   the step follow the edges; with cells of 50 ps the model holds for edges of about 0.5 ns and
@@ -28,7 +28,7 @@
   G5b: Quirket's cells vs ngspice with each section as a distributed lossless T line plus its
   DC R: 2 % of p-p, 50 ps. Report: rev C with every signal net on decodes all 8 channels with
   0 errors; the change at each receiver pin is reported.
-- **Evidence:** `tests/test_layout_netlist.py`; `validation/m5c_checks.py` (run note to come).
+- **Evidence:** `tests/test_layout_netlist.py`; [[Run 20261202-m5c-checks]] (G5a 0.46 %, G5b 0.59 %, worst crossing 11 ps; 33 rev C nets). G5b's reference changed before the run from ngspice T lines, which stop with "timestep too small" on 1 ps sections, to the exact frequency-domain solution. Solved cross-sections are cached per board in `runs/layout_lines.json` (keyed by stackup and a solver version).
 - **Who decided:** Claude, confirmed: no (Sam asked for it to be toggleable: "do these added
   complexities integrate themselves into every sim or are these toggleable")
 - **Supersedes:** none (the plan's "pi sections and `TLine`" becomes lumped cells, above)
