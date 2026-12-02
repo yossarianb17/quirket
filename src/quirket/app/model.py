@@ -29,6 +29,54 @@ def part_kind(row) -> str:
     return "needs"
 
 
+# What a component is, the same way for every board (KiCad or Python): from the class of the
+# block that models it when that says (an SPnT is a switch whatever its designator), else from its
+# reference designator. A component neither gives is "unknown" and needs a block.
+TYPES = [  # (id, label, class pattern, designator pattern)
+    ("switch", "Switches", r"SP\d*T|Switch|Relay|Mux", r"SW|K"),
+    ("amplifier", "Amplifiers", r"Amp|LNA|Mixer|Limiter", None),
+    ("filter", "Filters and S-parameter blocks", r"SParam|Touchstone|Filter|Network", r"FL"),
+    ("line", "Line sections", r"Line|Trace|Section|Stripline|Microstrip|Coax|Cable", r"TL|W"),
+    ("source", "Sources", r"Source|Generator|Clock|Stim", r"V|BT"),
+    ("load", "Loads and ends", r"Load|Term|Sink", None),
+    ("ic", "ICs and logic", r"Schmitt|Inverter|Gate|Buffer|Logic|Sequencer|Latch|Flop|Counter|MCU|Mega|Uart|Transceiver|Driver|Receiver|Regulator|LDO|OpAmp",
+     r"U|IC"),
+    ("connector", "Connectors", r"Connector|Header|Port", r"J|P|CN"),
+    ("resistor", "Resistors", r"^Resistor$|Pull", r"R|RN"),
+    ("capacitor", "Capacitors", r"^Capacitor$", r"C"),
+    ("inductor", "Inductors and ferrites", r"^Inductor$|Ferrite", r"L|FB"),
+    ("diode", "Diodes and LEDs", r"Diode|LED|TVS", r"D|LED|CR"),
+    ("transistor", "Transistors", r"MOSFET|BJT|Transistor", r"Q"),
+    ("crystal", "Crystals and oscillators", r"Crystal|Oscillator", r"Y|X"),
+    ("module", "Modules and assemblies", r"Module|Board|Assembly", r"A|M|MOD"),
+    ("mechanical", "Mechanical", None, r"H|MH|MK|FID|TP"),
+]
+PART_NUMBER = r"^[A-Z]{2,}[A-Za-z]*\d{2,}"  # a class named after a part number (AM26C31, QPC6044): an IC
+TYPE_LABELS = {t[0]: t[1] for t in TYPES} | {"other": "Other blocks", "unknown": "Not defined"}
+
+
+def component_type(ref: str, classes=(), categories=()) -> str:
+    """What a component is: a block class's own ``category``, else see TYPES (class name, then
+    designator). ``classes``: the class names of its blocks; ``categories``: their ``category``."""
+    import re
+
+    for cat in categories:
+        if cat in TYPE_LABELS:
+            return cat
+    for cls in classes:
+        for tid, _, pat, _ in TYPES:
+            if pat and re.search(pat, cls, re.IGNORECASE):
+                return tid
+    if any(re.match(PART_NUMBER, c) for c in classes):
+        return "ic"
+    prefix = re.match(r"^([A-Za-z]+)\d", ref or "")
+    if prefix:
+        for tid, _, _, pat in TYPES:
+            if pat and re.fullmatch(f"(?:{pat})", prefix.group(1)):
+                return tid
+    return "other" if classes else "unknown"
+
+
 def _cls_name(blk) -> str:
     return type(blk).__name__
 
@@ -108,6 +156,58 @@ def pcb_positions(pcb: Path) -> dict[str, list[float]]:
     return out
 
 
+def python_board_pcb(spec: dict, root: Path) -> Path | None:
+    """The PCB behind a Python board: its ``pcb`` key, else a parameter that names a
+    .kicad_pcb file or a folder holding exactly one."""
+    cands = [spec["pcb"]] if spec.get("pcb") else []
+    cands += [v for v in spec.get("params", {}).values() if isinstance(v, str) and v]
+    for v in cands:
+        q = Path(v) if Path(v).is_absolute() else root / v
+        try:
+            if q.is_file() and q.suffix == ".kicad_pcb":
+                return q
+            if q.is_dir():
+                found = sorted(q.glob("*.kicad_pcb"))
+                if len(found) == 1:
+                    return found[0]
+        except OSError:
+            continue
+    return None
+
+
+def ref_of(name: str, refs) -> str | None:
+    """The footprint a block stands for: its own name (``FL1``), or the name less a unit letter
+    or a suffix after ``_``, ``~`` or ``.`` (``U201A``, ``U1_sw``)."""
+    import re
+
+    if name in refs:
+        return name
+    m = re.match(r"^([A-Za-z]+\d+)(?:[A-Za-z]|[_~.].*)$", name)
+    return m.group(1) if m and m.group(1) in refs else None
+
+
+PASSIVE_CLASSES = {"Resistor", "Capacitor", "Inductor"}
+
+
+def block_component(name: str, blk, prefix: str, kind: str, pos_pcb: dict, classes: dict,
+                    ref: str | None = None) -> dict:
+    """A component from a block a board's own code adds (a Python board's blocks, a project's
+    fixtures): the same record as a schematic part. It takes the PCB position of the footprint
+    it is named after, if there is one."""
+    cls = _cls_name(blk)
+    classes.setdefault(cls, type(blk))
+    nets = _strip(blk._nets, prefix)
+    if kind == "project" and cls in PASSIVE_CLASSES:
+        kind = "passive"
+    ref = ref if ref in pos_pcb else ref_of(name, pos_pcb)
+    return {"ref": name, "value": cls, "footprint": "", "mpn": "", "datasheet": "",
+            "pins": dict(nets), "rule": "board code" if kind != "fixture" else "fixture", "flag": "",
+            "kind": kind, "type": component_type(name, [cls], [type(blk).category]), "origin": "code",
+            "blocks": [{"name": name, "cls": cls, "nets": nets,
+                        "params": {k: _jsonable(v) for k, v in blk._params.items()}}],
+            "pcb": pos_pcb.get(ref) if ref else None, "footprint_ref": ref or "", "sch": None}
+
+
 def _find_sch(pr) -> Path | None:
     for key in ("kicad",):
         f = pr.file(key)
@@ -142,21 +242,20 @@ def _board_from_project(name, pr, circuit, classes, prefix=""):
                       "mpn": comp.fields.get("MPN", ""), "datasheet": comp.fields.get("Datasheet", ""),
                       "pins": {k: net_name(v) or "" for k, v in comp.pins.items()},
                       "rule": row.rule, "flag": row.flag, "kind": part_kind(row), "blocks": subs,
-                      "pcb": pos_pcb.get(row.ref), "sch": pos_sch.get(row.ref)})
-    attached = []  # blocks added by fixtures (the Mega, far ends): not parts of the schematic
+                      "type": component_type(row.ref, [x["cls"] for x in subs],
+                                             [getattr(classes.get(x["cls"]), "category", "") for x in subs]),
+                      "origin": "schematic",
+                      "pcb": pos_pcb.get(row.ref), "footprint_ref": row.ref if row.ref in pos_pcb else "",
+                      "sch": pos_sch.get(row.ref)})
     in_parts = {s["name"] for p in parts for s in p["blocks"]}
-    for bname, blk in circuit.blocks.items():
-        if not bname.startswith(prefix):
-            continue
+    on_part = {f["name"]: f["part"] for f in pr.config.get("fixture", []) if "name" in f and "part" in f}
+    for bname, blk in circuit.blocks.items():  # blocks the project's fixtures add (the Mega, far ends)
         local = bname[len(prefix):]
-        if local in in_parts:
-            continue
-        classes.setdefault(_cls_name(blk), type(blk))
-        attached.append({"name": local, "cls": _cls_name(blk), "nets": _strip(blk._nets, prefix),
-                         "params": {k: _jsonable(v) for k, v in blk._params.items()}})
+        if bname.startswith(prefix) and local not in in_parts:
+            parts.append(block_component(local, blk, prefix, "fixture", pos_pcb, classes, on_part.get(local)))
     fixtures = [dict(f) for f in pr.config.get("fixture", [])]
     return {"name": name, "kind": "project", "source": str(pr.path), "pcb": str(pcb or ""),
-            "sch": str(sch or ""), "parts": parts, "attached": attached, "fixtures": fixtures,
+            "sch": str(sch or ""), "parts": parts, "fixtures": fixtures,
             "supplies": pr.config.get("supply", []), "overrides": pr.config.get("params", {}),
             "models": dict(pr.config.get("blocks", {})),
             "stimulus": pr.config.get("stimulus", {}), "stop_auto": pr.stop_auto}
@@ -197,17 +296,16 @@ def project_model(path) -> dict:
                     b = _board_from_project(name, sub, c, classes, prefix)
                     b["kind"] = info["kind"]
                 else:
-                    b = {"name": name, "kind": "kicad", "parts": [], "attached": []}
+                    b = {"name": name, "kind": "kicad", "parts": []}
             else:
-                blocks = []
-                for bname in info["blocks"]:
-                    blk = c.blocks[bname]
-                    classes.setdefault(_cls_name(blk), type(blk))
-                    blocks.append({"name": bname[len(prefix):], "cls": _cls_name(blk),
-                                   "nets": _strip(blk._nets, prefix),
-                                   "params": {k: _jsonable(v) for k, v in blk._params.items()}})
-                b = {"name": name, "kind": info["kind"], "source": info["source"], "parts": [],
-                     "attached": blocks, "params": info.get("params", {})}
+                spec = next(s for s in pr.config["board"] if s["name"] == name)
+                pcb = python_board_pcb(spec, root) if info["kind"] == "python" else None
+                pos = pcb_positions(pcb) if pcb else {}
+                kind = "project" if info["kind"] == "python" else "library"
+                parts = [block_component(bname[len(prefix):], c.blocks[bname], prefix, kind, pos, classes)
+                         for bname in info["blocks"]]
+                b = {"name": name, "kind": info["kind"], "source": info["source"], "parts": parts,
+                     "pcb": str(pcb or ""), "params": info.get("params", {})}
                 if info["kind"] == "touchstone":
                     b["touchstone"] = touchstone_summary(c.blocks[info["blocks"][0]].network)
             b["ports"] = {p: _strip(pins, prefix) for p, pins in info["ports"].items()}
@@ -224,4 +322,5 @@ def project_model(path) -> dict:
         boards, links, kind = [b], [], "project"
     return {"kind": kind, "name": getattr(pr, "name", root.name), "path": str(pr.path),
             "root": str(root), "boards": boards, "links": links, "run": dict(pr.config.get("run", {})),
-            "classes": {k: class_info(v, root) for k, v in classes.items()}}
+            "classes": {k: class_info(v, root) for k, v in classes.items()},
+            "types": [{"id": k, "label": v} for k, v in TYPE_LABELS.items()]}

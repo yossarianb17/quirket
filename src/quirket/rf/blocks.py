@@ -29,6 +29,8 @@ class SParams(Block):
     ``ref`` (GND by default); pass ``ref1=...`` etc. for a port with its own return net.
     """
 
+    category = "filter"
+
     def __init__(self, name, data, ref="GND", **ports):
         net = data if isinstance(data, Network) else touchstone.read(Path(data))
         self.network = net
@@ -54,6 +56,8 @@ class SParams(Block):
 
 
 class _Line(Block):
+
+    category = "line"
     p1 = RF(number="1")
     n1 = RF(number="2")
     p2 = RF(number="3")
@@ -127,6 +131,8 @@ class RFSource(Block):
     S-parameter analysis the source is its ``z0`` termination.
     """
 
+    category = "source"
+
     out = RF(number="1")
     ref = RF(number="2")
     f = Param(1e9, "Hz", "carrier frequency, or a list of carriers")
@@ -145,6 +151,8 @@ class RFSource(Block):
 
 class RFLoad(Block):
     """Matched load (``z0``) on an RF net: a power meter in the envelope, a port in snapshots."""
+
+    category = "load"
 
     inp = RF(number="1")
     ref = RF(number="2")
@@ -217,6 +225,8 @@ class SPnT(Block):
     (datasheet 10-90 % RF switching time); a change that arrives mid-transition starts from
     the old target.
     """
+
+    category = "switch"
 
     t_switch = Param(100e-9, "s", "RF switching time")
     il_db = Param(0.5, "dB", "insertion loss of the on path")
@@ -323,6 +333,8 @@ class RFAmp(Block):
     S21 moves linearly (complex) from ``s21_off_db`` (with the on phase) at ``v_off`` and below
     to the data at ``v_on`` and above. Linear (no compression) until stage C.
     """
+
+    category = "amplifier"
 
     inp = RF(number="1")
     out = RF(number="2")

@@ -89,72 +89,148 @@ async function reload(){
 }
 
 /* ================================================================ layout helpers */
+/* Every board, KiCad or Python, is a list of components of one shape (model.py): each has a
+   type (what it is: switch, filter, line, IC...), a kind (how it is modelled) and maybe a PCB or
+   schematic position. Type sets the size, the tint and the "By type" groups; kind sets the outline. */
+const TSIZE = {switch: [100, 64], amplifier: [76, 48], filter: [78, 42], line: [46, 20], source: [60, 32],
+  load: [60, 32], module: [120, 80], mechanical: [30, 20], resistor: [38, 22], capacitor: [34, 22],
+  inductor: [38, 22], diode: [38, 22], transistor: [44, 34], crystal: [44, 28], other: [80, 36], unknown: [60, 32]};
 function partSize(p){
   const n = Object.keys(p.pins || {}).length;
-  if (n <= 2) return [38, 24];
-  const r = p.ref.replace(/\d.*/, "");
-  if (r === "J" || r === "P" || r === "CN") return [56, Math.min(200, Math.max(34, n * 6))];
-  return [Math.min(130, 64 + n), Math.min(170, Math.max(44, n * 5))];
+  if (p.type === "ic") return [Math.min(130, 64 + n), Math.min(170, Math.max(44, n * 5))];
+  if (p.type === "connector") return [56, Math.min(200, Math.max(34, n * 6))];
+  return TSIZE[p.type] || TSIZE.other;
 }
-const TYPES = [["ICs", /^U|^IC/], ["Connectors", /^J|^P\d|^CN/], ["Resistors", /^R/], ["Capacitors", /^C\d/],
-  ["Inductors", /^L|^FB/], ["Diodes and LEDs", /^D|^LED/], ["Transistors", /^Q/], ["Other", /./]];
-
-/* node = something drawn at board level: a part, or a block the board adds (fixture, Python board) */
+const tcol = t => `var(--t-${t}, var(--t-other))`;
+const typeLabel = t => (M.types || []).find(x => x.id === t)?.label || t;
+let foldLines = true;
+const openFolds = new Set();
 function boardNodes(b){
-  const nodes = [];
-  for (const p of b.parts) nodes.push({id: "p:" + p.ref, ref: p.ref, kind: p.kind, label: [p.ref, (p.value || "").slice(0, 16)],
-    nets: Object.values(p.pins), size: partSize(p), p, drill: p.blocks.length > 1 || p.kind === "library" || p.kind === "project"});
-  for (const a of b.attached) nodes.push({id: "a:" + a.name, ref: a.name, kind: "fixture", label: [a.name, a.cls],
-    nets: Object.values(a.nets), size: [Math.max(90, a.cls.length * 7 + 20), 40], a});
+  const nodes = [], lines = [];
+  for (const p of b.parts){
+    const n = {id: "p:" + p.ref, ref: p.ref, kind: p.kind, type: p.type, p, nets: Object.values(p.pins), size: partSize(p),
+      label: [p.ref, (p.value || "").slice(0, 16)], drill: p.blocks.length > 1 || (p.origin !== "code" && (p.kind === "library" || p.kind === "project"))};
+    (p.type === "line" && foldLines ? lines : nodes).push(n);
+  }
+  // runs of line sections joined end to end (sharing a signal net) fold into one node
+  const parent = new Map(lines.map(n => [n.id, n.id])), find = x => parent.get(x) === x ? x : find(parent.get(x));
+  const byNet = {};
+  for (const n of lines) for (const net of n.nets) if (!isRail(net)) (byNet[net] ??= []).push(n.id);
+  for (const ids of Object.values(byNet)) for (const id of ids.slice(1)) parent.set(find(id), find(ids[0]));
+  const groups = {};
+  for (const n of lines) (groups[find(n.id)] ??= []).push(n);
+  for (const g of Object.values(groups)){
+    g.sort((x, y) => nat(x.ref, y.ref));
+    const key = g[0].ref;
+    if (g.length < 2 || openFolds.has(key)){ nodes.push(...g); continue; }
+    const len = g.reduce((t, n) => t + (+(n.p.blocks[0]?.params || {}).length || 0), 0);
+    nodes.push({id: "f:" + key, ref: key, kind: g[0].kind, type: "line", fold: g, nets: [...new Set(g.flatMap(n => n.nets))], size: [108, 36],
+      label: [`${g.length} line sections`, len ? `${+(len * 1e3).toPrecision(3)} mm` : g[0].p.value]});
+  }
   return nodes;
+}
+/* components with no position of their own sit between the placed ones they connect to: relaxed
+   along their nets, so a run of line sections spreads evenly between its two ends */
+function relax(nodes, pos){
+  const byNet = {};
+  for (const n of nodes) for (const net of new Set(n.nets)) if (!isRail(net)) (byNet[net] ??= []).push(n);
+  const nbOf = n => [...new Set(n.nets.filter(x => !isRail(x)).flatMap(x => byNet[x] || []))].filter(m => m !== n);
+  // only groups of unplaced components that join two or more placed ones lie between them; a
+  // group hanging off one placed component (a cable's far end) is set beside the board instead
+  const free = [], seen = new Set();
+  // fixtures (a cable's far end, a board plugged on) are not on this board: they stay beside it
+  for (const n0 of nodes){ if (pos[n0.id] || seen.has(n0.id) || n0.kind === "fixture") continue;
+    const grp = [], anchors = new Set(), q = [n0]; seen.add(n0.id);
+    while (q.length){ const n = q.pop(); grp.push(n);
+      for (const m of nbOf(n)){ if (pos[m.id]){ anchors.add(m.id); continue; } if (m.kind !== "fixture" && !seen.has(m.id)){ seen.add(m.id); q.push(m); } } }
+    if (anchors.size >= 2) free.push(...grp);
+  }
+  const nb = new Map(free.map(n => [n.id, nbOf(n)]));
+  const tmp = {};
+  for (let it = 0; it < 300; it++){
+    let moved = false;
+    for (const n of free){
+      const ps = nb.get(n.id).map(m => pos[m.id] || tmp[m.id]).filter(Boolean);
+      if (!ps.length) continue;
+      const x = ps.reduce((t, q) => t + q.x, 0) / ps.length, y = ps.reduce((t, q) => t + q.y, 0) / ps.length;
+      const o = tmp[n.id];
+      if (!o || Math.abs(o.x - x) + Math.abs(o.y - y) > 0.05) moved = true;
+      tmp[n.id] = {x, y, w: n.size[0], h: n.size[1]};
+    }
+    if (!moved) break;
+  }
+  Object.assign(pos, tmp);
+  spread(Object.keys(tmp), pos);
+  return nodes.filter(n => !pos[n.id]);
+}
+/* push the relaxed boxes apart where they overlap each other or a placed box (placed ones stay) */
+function spread(ids, pos){
+  const movable = new Set(ids), all = Object.keys(pos).filter(id => pos[id].w), gap = 6;
+  for (let it = 0; it < 80; it++){
+    let moved = false;
+    for (const a of ids){ const p = pos[a];
+      for (const b of all){ if (a === b) continue; const q = pos[b];
+        const ox = (p.w + q.w) / 2 + gap - Math.abs(p.x - q.x), oy = (p.h + q.h) / 2 + gap - Math.abs(p.y - q.y);
+        if (ox <= 0 || oy <= 0) continue;
+        const both = movable.has(b), share = both ? 0.5 : 1;
+        // along the axis that needs the smaller move; ties (same spot) step down
+        if (oy <= ox || p.x === q.x){ const d = (p.y > q.y || (p.y === q.y && a > b) ? 1 : -1) * oy * share; p.y += d; if (both) q.y -= d; }
+        else { const d = (p.x > q.x ? 1 : -1) * ox * share; p.x += d; if (both) q.x -= d; }
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+}
+/* a position for a node in a mode: its own, or (a folded run) the mean of its sections' */
+function nodeXY(n, mode){
+  if (n.p) return n.p[mode];
+  const ps = (n.fold || []).map(m => m.p[mode]).filter(Boolean);
+  return ps.length ? [ps.reduce((t, q) => t + q[0], 0) / ps.length, ps.reduce((t, q) => t + q[1], 0) / ps.length] : null;
+}
+function arrangeModes(b){
+  return {pcb: b.parts.some(p => p.pcb), sch: b.parts.some(p => p.sch), type: true};
 }
 function placeBoard(b){
   const nodes = boardNodes(b), pos = {}, under = [], heads = [];
-  let note = "", W = 900, Hh = 600;
-  const withPcb = nodes.filter(n => n.p && n.p.pcb), withSch = nodes.filter(n => n.p && n.p.sch);
-  let mode = arrange;
-  if (mode === "pcb" && !withPcb.length) mode = withSch.length ? "sch" : "type";
-  if (mode === "sch" && !withSch.length) mode = "type";
-  const extra = nodes.filter(n => !(mode === "pcb" ? n.p?.pcb : mode === "sch" ? n.p?.sch : true));
-  if (mode === "pcb" || mode === "sch"){
-    const pts = mode === "pcb" ? withPcb : withSch;
-    const xy = n => mode === "pcb" ? n.p.pcb : n.p.sch;
-    const xs = pts.map(n => xy(n)[0]), ys = pts.map(n => xy(n)[1]);
+  let W = 900, Hh = 600;
+  const avail = arrangeModes(b);
+  const mode = avail[arrange] ? arrange : avail.pcb ? "pcb" : avail.sch ? "sch" : "type";
+  let rest = nodes;
+  if (mode !== "type"){
+    const pts = nodes.filter(n => nodeXY(n, mode));
+    const xs = pts.map(n => nodeXY(n, mode)[0]), ys = pts.map(n => nodeXY(n, mode)[1]);
     const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-    const span = Math.max(x1 - x0, y1 - y0, 1), S = Math.min(40, Math.max(3, 1200 / span));
-    const ox = (extra.length ? 260 : 80), oy = 90;
+    const span = Math.max(x1 - x0, y1 - y0, 1), S = Math.min(40, Math.max(3, 1400 / span));
+    const ox = 80, oy = 90;
     for (const n of pts){
-      const [cx, cy, sx = 0, sy = 0] = xy(n);
-      if (mode === "pcb" && (sx > 0.5 * (x1 - x0) || sy > 0.5 * (y1 - y0)) && pts.length > 3){
+      const [cx, cy, sx = 0, sy = 0] = nodeXY(n, mode);
+      if (mode === "pcb" && n.p && n.p.origin !== "code" && (sx > 0.5 * (x1 - x0) || sy > 0.5 * (y1 - y0)) && pts.length > 3){
         const u = {n, x: ox + (cx - sx / 2 - x0) * S - 14, y: oy + (cy - sy / 2 - y0) * S - 14, w: sx * S + 28, h: sy * S + 28};
         under.push(u); pos[n.id] = {x: u.x, y: u.y + u.h / 2, w: 0, h: 0}; continue;
       }
       pos[n.id] = {x: ox + (cx - x0) * S, y: oy + (cy - y0) * S, w: n.size[0], h: n.size[1]};
     }
+    rest = relax(nodes, pos);
     W = ox + (x1 - x0) * S + 160; Hh = oy + (y1 - y0) * S + 140;
-    note = mode === "pcb" ? "Placed as on the PCB (pad centres, top view)." : "Placed as on the schematic.";
-    if (mode !== arrange) note += " (No " + (arrange === "pcb" ? "PCB" : "schematic") + " positions for this board.)";
   }
-  const rest = mode === "type" ? nodes : extra;
-  if (rest.length){
-    let x = 40;
-    const groups = mode === "type" ? TYPES.map(([name, re]) => [name, re]) : [["Added by the project", /./]];
-    const used = new Set();
-    let Hc = 0;
-    for (const [name, re] of groups){
-      const items = rest.filter(n => !used.has(n.id) && (n.a ? name === "Added by the project" || (mode === "type" && name === "Other") : re.test(n.ref)));
-      if (mode === "type" && name !== "Other") items.splice(0, items.length, ...items.filter(n => !n.a));
+  if (rest.length){  // by type: every node in "By type"; otherwise the ones off the board, in a band below it
+    const y0 = mode === "type" ? 90 : Hh + 40;
+    let x = 40, Hc = 0;
+    const order = (M.types || []).map(t => t.id), used = new Set();
+    for (const t of [...order, ...new Set(rest.map(n => n.type))]){
+      const items = rest.filter(n => !used.has(n.id) && n.type === t);
       if (!items.length) continue;
       items.sort((a, c) => nat(a.ref, c.ref)); items.forEach(n => used.add(n.id));
       const w = Math.max(110, ...items.map(n => n.size[0])), hmax = Math.max(...items.map(n => n.size[1]));
       const per = Math.max(1, Math.floor(700 / (hmax + 16))), ncol = Math.ceil(items.length / per);
-      items.forEach((n, k) => { pos[n.id] = {x: x + Math.floor(k / per) * (w + 16) + w / 2, y: 90 + (k % per) * (hmax + 16) + hmax / 2, w: n.size[0], h: n.size[1]}; });
-      heads.push({name, x}); x += ncol * (w + 16) + 40; Hc = Math.max(Hc, 90 + Math.min(items.length, per) * (hmax + 16));
+      items.forEach((n, k) => { pos[n.id] = {x: x + Math.floor(k / per) * (w + 16) + w / 2, y: y0 + (k % per) * (hmax + 16) + hmax / 2, w: n.size[0], h: n.size[1]}; });
+      heads.push({name: typeLabel(t), x, y: y0 - 28, type: t}); x += Math.max(ncol * (w + 16), typeLabel(t).length * 7.5 + 16) + 40;
+      Hc = Math.max(Hc, y0 + Math.min(items.length, per) * (hmax + 16));
     }
-    if (mode === "type"){ W = x; Hh = Hc + 60; note = "Grouped by block type; lines are still the real nets."; }
-    else Hh = Math.max(Hh, Hc + 60);
+    W = Math.max(W, x); Hh = Math.max(Hh, Hc + 60);
   }
-  return {nodes, pos, under, heads, note, W: Math.max(W, 400), H: Math.max(Hh, 300)};
+  return {nodes, pos, under, heads, mode, avail, W: Math.max(W, 400), H: Math.max(Hh, 300)};
 }
 /* each signal net drawn as a chain through exactly the nodes on it (left to right) */
 function netEdges(nodes, pos){
@@ -174,7 +250,7 @@ function netEdges(nodes, pos){
 function box(id, x, y, w, h, k, lines, opt = {}){
   const on = selId() === id;
   const dash = opt.dash ? ' stroke-dasharray="5 4"' : "";
-  let s = `<g data-id="${esc(id)}" data-drill="${esc(opt.drill || "")}" style="cursor:pointer"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${opt.rx ?? 6}" fill="${opt.fill || "var(--panel2)"}" stroke="${on ? "var(--acc)" : col(k)}" stroke-width="${on ? 2.5 : 1.3}"${dash}/>`;
+  let s = `<g data-id="${esc(id)}" data-drill="${esc(opt.drill || "")}" style="cursor:pointer">${opt.title ? `<title>${esc(opt.title)}</title>` : ""}<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${opt.rx ?? 6}" fill="${opt.fill || "var(--panel2)"}" stroke="${on ? "var(--acc)" : col(k)}" stroke-width="${on ? 2.5 : 1.3}"${dash}/>`;
   lines.forEach((t, i) => {
     const ty = y + (opt.ty ?? h / 2 - (lines.length - 1) * 7) + i * (opt.lh ?? 14) + 4;
     s += `<text x="${x + w / 2}" y="${ty}" text-anchor="middle" fill="${i ? "var(--quiet)" : "var(--ink)"}" font-size="${i ? (opt.fs2 ?? 10) : (opt.fs ?? 12)}" font-weight="${i ? 400 : 600}">${esc(t)}</text>`;
@@ -187,7 +263,7 @@ function wire(a, b, title, hi, dim){
 }
 function selId(){
   if (!sel) return null;
-  return {board: "board:" + sel.b, part: "p:" + sel.ref, block: "a:" + sel.name, sub: "s:" + sel.name,
+  return {board: "board:" + sel.b, part: "p:" + sel.ref, sub: "s:" + sel.name,
     port: "port:" + sel.b + "." + sel.port, link: "link:" + sel.i}[sel.t];
 }
 
@@ -262,12 +338,11 @@ function drawSystem(){
       for (const p of pts){ const n = Object.keys(p.pins).length, z = n > 4 ? 9 : 5;
         mini += `<rect x="${B.x + 40 + (p.pcb[0] - x0) * S - z / 2}" y="${B.y + 46 + (p.pcb[1] - y0) * S - z / 2}" width="${z}" height="${z}" rx="1.5" fill="${col(p.kind)}" opacity=".75"><title>${esc(p.ref)}</title></rect>`; }
     } else {
-      const items = b.parts.length ? b.parts : b.attached;
-      items.slice(0, 48).forEach((it, i) => { const k = it.kind || "library";
-        mini += `<rect x="${B.x + 30 + (i % 12) * 19}" y="${B.y + 50 + Math.floor(i / 12) * 19}" width="13" height="13" rx="2" fill="${col(k)}" opacity=".7"><title>${esc(it.ref || it.name)} ${esc(it.cls || "")}</title></rect>`; });
+      b.parts.slice(0, 48).forEach((it, i) => {
+        mini += `<rect x="${B.x + 30 + (i % 12) * 19}" y="${B.y + 50 + Math.floor(i / 12) * 19}" width="13" height="13" rx="2" fill="${tcol(it.type)}" opacity=".8"><title>${esc(it.ref)}: ${esc(typeLabel(it.type))}</title></rect>`; });
     }
     const n = b.touchstone ? `${b.touchstone.ports}-port, ${fmt(b.touchstone.fmin)}Hz to ${fmt(b.touchstone.fmax)}Hz`
-      : b.parts.length ? plural(b.parts.length, "part") : plural(b.attached.length, "block");
+      : plural(b.parts.length, "component");
     const needs = b.parts.filter(p => p.kind === "needs").length;
     s += box("board:" + b.name, B.x, B.y, B.w, B.h, needs ? "needs" : "board",
       [b.name, `${b.kind === "touchstone" ? "S-parameters" : b.kind} · ${n}${needs ? ` · ${needs} need a block` : ""}`],
@@ -300,16 +375,17 @@ function drawBoard(bname){
   const sid = selId();
   for (const u of Lb.under){ const on = sid === u.n.id;
     s += `<g data-id="${esc(u.n.id)}" style="cursor:pointer"><rect x="${u.x}" y="${u.y}" width="${u.w}" height="${u.h}" rx="14" fill="none" stroke="${on ? "var(--acc)" : col(u.n.kind)}" stroke-width="${on ? 2.5 : 1.5}" stroke-dasharray="7 5"/><text x="${u.x + 12}" y="${u.y - 8}" fill="${col(u.n.kind)}" font-size="12" font-weight="600">${esc(u.n.ref)} ${esc(u.n.p?.value || "")} (spans the board; drawn behind)</text></g>`; }
-  Lb.heads.forEach(c => { s += `<text x="${c.x}" y="62" fill="var(--quiet)" font-size="13" font-weight="600">${esc(c.name)}</text>`; });
+  Lb.heads.forEach(c => { s += `<text x="${c.x}" y="${c.y}" fill="${tcol(c.type)}" font-size="13" font-weight="600">${esc(c.name)}</text>`; });
   const selNode = Lb.nodes.find(n => n.id === sid);
   const selNets = new Set(selNode ? selNode.nets : []);
   for (const e of netEdges(Lb.nodes, pos)) s += wire(pos[e.a], pos[e.b], e.net, selNets.has(e.net), !!selNode);
   for (const n of Lb.nodes){ const q = pos[n.id]; if (!q || !q.w) continue;
     const small = q.w < 50;
     s += box(n.id, q.x - q.w / 2, q.y - q.h / 2, q.w, q.h, n.kind, small ? [n.ref] : n.label,
-      {drill: n.p && n.p.blocks.length ? "part:" + n.ref : "", fs: small ? 10 : 12, dash: n.kind === "needs" || n.kind === "skipped", lh: 16}); }
-  s += `<text x="20" y="28" fill="var(--faint)" font-size="12">${esc(Lb.note)} Lines join parts on the same signal net (supply and ground nets left out).</text>`;
-  return {svg: s, w: Lb.W, h: Lb.H};
+      {drill: n.drill ? "part:" + n.ref : "", fs: small ? 10 : 12, dash: n.kind === "needs" || n.kind === "skipped", lh: 16,
+       fill: `color-mix(in srgb, ${tcol(n.type)} 22%, var(--panel2))`, rx: n.fold ? 13 : undefined,
+       title: n.fold ? `${n.fold.length} line sections in a row: click to show each one` : `${n.ref}: ${typeLabel(n.type)}`}); }
+  return {svg: s, w: Lb.W, h: Lb.H, mode: Lb.mode, avail: Lb.avail, types: [...new Set(Lb.nodes.map(n => n.type))]};
 }
 
 /* ---------------------------------------------------------------- part level */
@@ -357,15 +433,19 @@ function systemPage(){
   if (level.b) crumbs.push([level.b, {k: "board", b: level.b}]);
   if (level.k === "part") crumbs.push([`${level.ref} (${part(level.b, level.ref)?.value || ""})`, level]);
   const r = level.k === "system" ? drawSystem() : level.k === "board" ? drawBoard(level.b) : drawPart(level.b, level.ref);
-  const key = JSON.stringify(level) + arrange;
+  const key = JSON.stringify(level) + (r.mode || "");
   if (!vb || vb.key !== key) vb = {key, x: 0, y: 0, w: r.w, h: r.h};
   const kinds = level.k === "system" ? ["board", "needs", "port", "link"] : ["library", "passive", "project", "fixture", "port", "needs", "skipped"];
-  const legend = kinds.map(k => `<span><span class="dot" style="background:${col(k)}"></span>${esc({board: "Board", link: "Link"}[k] || KIND[k])}</span>`).join("");
+  const legend = level.k === "board"
+    ? (r.types || []).map(t => `<span><span class="dot" style="background:${tcol(t)}"></span>${esc(typeLabel(t))}</span>`).join("")
+      + `<span class="sub" title="${esc(kinds.map(k => KIND[k]).join(", "))}">Outline: how it is modelled</span>`
+    : kinds.map(k => `<span><span class="dot" style="background:${col(k)}"></span>${esc({board: "Board", link: "Link"}[k] || KIND[k])}</span>`).join("");
   const nx = level.k === "system" ? nextStep() : null;
   v.innerHTML = (M.error ? `<div class="bar err">Could not build the project: ${esc(M.error)}</div>` : "")
     + (nx && nx.tab !== "Results" ? `<div style="padding:0 14px">${nextBar()}</div>` : "") + `<div class="bar">${crumbs.map((c, i) => `<span class="crumb${i === crumbs.length - 1 ? " last" : ""}" data-i="${i}">${esc(c[0])}</span>`).join(' <span class="sub">›</span> ')}
     <button class="btn" id="fit" title="Show everything at this level">Fit</button>
-    ${level.k === "board" ? `<span class="sub" style="margin-left:8px">Arrange:</span>${[["pcb", "Board position"], ["sch", "Schematic"], ["type", "By block type"]].map(([m, l]) => `<button class="btn${arrange === m ? " pri" : ""}" data-lm="${m}">${l}</button>`).join("")}` : ""}
+    ${level.k === "board" ? `<span class="sub" style="margin-left:8px">Arrange:</span>${[["pcb", "Board position"], ["sch", "Schematic"], ["type", "By type"]].map(([m, l]) => `<button class="btn${r.mode === m ? " pri" : ""}" data-lm="${m}"${r.avail[m] ? "" : ` disabled title="No component of this board has a ${m === "pcb" ? "PCB" : "schematic"} position"`}>${l}</button>`).join("")}
+      <button class="btn" id="folds" title="Runs of line sections joined end to end: one box each, or every section">${foldLines ? "Show each line section" : "Fold line sections"}</button>` : ""}
     ${crumbs.length > 1 ? '<button class="btn" id="out">Zoom out a level</button>' : ""}<div class="legend">${legend}</div></div>
     <div class="canvaswrap"><svg id="canvas" viewBox="${vb.x} ${vb.y} ${vb.w} ${vb.h}">${r.svg}</svg>
     <div class="hint">Wheel to zoom, drag to pan, click to inspect, double-click a board or part to go inside.${level.k === "system" && M.kind === "system" && M.boards.length > 1 ? " Drag from a port to a port to link two boards." : ""}</div></div>`;
@@ -373,6 +453,7 @@ function systemPage(){
   v.querySelectorAll(".crumb").forEach(e => e.onclick = () => { level = crumbs[+e.dataset.i][1]; sel = null; render(); });
   $("fit").onclick = () => { vb = null; render(); };
   v.querySelectorAll("[data-lm]").forEach(e => e.onclick = () => { arrange = e.dataset.lm; vb = null; render(); });
+  if ($("folds")) $("folds").onclick = () => { foldLines = !foldLines; openFolds.clear(); render(); };
   if ($("out")) $("out").onclick = () => { level = crumbs[crumbs.length - 2][1]; sel = null; render(); };
   const svg = $("canvas");
   svg.addEventListener("wheel", e => { e.preventDefault(); const r0 = svg.getBoundingClientRect(); const f = e.deltaY > 0 ? 1.15 : 1 / 1.15;
@@ -426,7 +507,7 @@ function fromId(id){
   const [t, rest] = [id.slice(0, id.indexOf(":")), id.slice(id.indexOf(":") + 1)];
   if (t === "board") return {t: "board", b: rest};
   if (t === "p") return {t: "part", b: level.b, ref: rest};
-  if (t === "a") return {t: "block", b: level.b, name: rest};
+  if (t === "f"){ openFolds.add(rest); return null; }
   if (t === "s") return {t: "sub", b: level.b, ref: level.ref, name: rest};
   if (t === "link") return {t: "link", i: +rest};
   if (t === "port"){ const k = rest.indexOf("."); return {t: "port", b: rest.slice(0, k), port: rest.slice(k + 1)}; }
@@ -488,18 +569,20 @@ function inspector(){
     h = boardSummary(b) + boardSettings(b) + `<div class="row"><button class="btn pri" id="goin">Open this board</button></div>`; mounts.push(() => mountBoardSettings(b)); }
   else if (sel.t === "part"){
     const p = part(sel.b, sel.ref); if (!p){ sel = null; return inspector(); }
+    const code = p.origin === "code";
     h = `<h2>${esc(p.ref)} <span class="sub" style="font-weight:400">${esc(p.value)}</span></h2>${chip(p.kind)}
-      <p class="note">${esc(KDESC[p.kind] || "")}</p>
-      <table><tr><td class="sub">Board</td><td>${esc(sel.b)}</td></tr><tr><td class="sub">Footprint</td><td>${esc(p.footprint)}</td></tr>
+      <p class="note">${esc(code && p.kind !== "fixture" ? "Defined by the board's Python code." : KDESC[p.kind] || "")}</p>
+      <table><tr><td class="sub">Board</td><td>${esc(sel.b)}</td></tr><tr><td class="sub">Type</td><td style="color:${tcol(p.type)}">${esc(typeLabel(p.type))}</td></tr>
+      ${p.footprint || p.footprint_ref ? `<tr><td class="sub">Footprint</td><td>${esc(p.footprint || p.footprint_ref)}</td></tr>` : ""}
       ${p.mpn ? `<tr><td class="sub">MPN</td><td>${esc(p.mpn)}</td></tr>` : ""}
       ${p.datasheet && p.datasheet !== "~" ? `<tr><td class="sub">Datasheet</td><td class="mono" style="word-break:break-all">${esc(p.datasheet)}</td></tr>` : ""}
-      <tr><td class="sub">Mapping rule</td><td>${esc(p.rule || "none")}</td></tr>
+      ${code ? "" : `<tr><td class="sub">Mapping rule</td><td>${esc(p.rule || "none")}</td></tr>`}
       ${p.flag ? `<tr><td class="sub">Note</td><td>${esc(p.flag)}</td></tr>` : ""}
       ${p.blocks.length ? `<tr><td class="sub">Blocks</td><td>${p.blocks.map(b => esc(b.name) + " (" + esc(b.cls) + ")").join(", ")}</td></tr>` : ""}</table>
-      ${board(sel.b)?.pcb && p.pcb ? `<div class="row"><button class="btn" data-layout="${esc(sel.b)}" data-ref="${esc(p.ref)}">Show ${esc(p.ref)} on the board</button></div>` : ""}`;
+      ${board(sel.b)?.pcb && p.pcb ? `<div class="row"><button class="btn" data-layout="${esc(sel.b)}" data-ref="${esc(p.footprint_ref || p.ref)}">Show ${esc(p.footprint_ref || p.ref)} on the board</button></div>` : ""}`;
     const mapped = (board(sel.b)?.models || {})[p.ref] !== undefined;
     if (p.kind === "needs" || p.kind === "fixture" || mapped || modelOpen === sel.b + "." + p.ref){ h += needsPanel(p); mounts.push(() => mountNeeds(p)); }
-    else if (p.kind !== "port") h += `<p class="note"><button class="btn" id="chmodel">Give ${esc(p.ref)} a different model</button></p>`;
+    else if (p.kind !== "port" && !code) h += `<p class="note"><button class="btn" id="chmodel">Give ${esc(p.ref)} a different model</button></p>`;
     if (p.kind === "port"){ h += connectPanel(sel.b, p.ref); mounts.push(() => mountConnect(sel.b, p.ref)); }
     const pinsHtml = `<h3>Pins</h3>${pinTable(p.pins)}`;
     const one = p.blocks.length && new Set(p.blocks.map(x => x.cls)).size === 1;  // a part's params reach each of its blocks
@@ -508,12 +591,11 @@ function inspector(){
     h += pinsHtml;
     if (p.blocks.length === 1){ h += classSection(p.blocks[0].cls, p.blocks[0], !!(c1 && c1.params.length)); mounts.push(() => mountClass(p.blocks[0].cls)); }
     else if (p.blocks.length > 1) h += `<p class="note">${p.blocks.length} blocks${one ? ` of ${esc(p.blocks[0].cls)}` : ""}: double-click the part to see each one and its code.</p>`;
-  } else if (sel.t === "block" || sel.t === "sub"){
-    const b = board(sel.b);
-    const blk = sel.t === "block" ? b.attached.find(a => a.name === sel.name) : part(sel.b, sel.ref)?.blocks.find(x => x.name === sel.name);
+  } else if (sel.t === "sub"){
+    const blk = part(sel.b, sel.ref)?.blocks.find(x => x.name === sel.name);
     if (!blk){ sel = null; return inspector(); }
-    h = `<h2>${esc(blk.name)}</h2>${chip(sel.t === "block" ? "fixture" : "library")}
-      <p class="note">${sel.t === "block" ? "A block the project adds to this board (a fixture, or a block of a Python board)." : `One of the blocks of ${esc(sel.ref)}.`}</p>
+    h = `<h2>${esc(blk.name)}</h2>${chip("library")}
+      <p class="note">One of the blocks of ${esc(sel.ref)}.</p>
       <h3>Pins</h3>${pinTable(blk.nets)}` + classSection(blk.cls, blk);
     mounts.push(() => mountClass(blk.cls));
   } else if (sel.t === "port"){
@@ -595,8 +677,8 @@ function boardSummary(b){
   const cnt = {}; b.parts.forEach(p => cnt[p.kind] = (cnt[p.kind] || 0) + 1);
   return `<h2>${esc(b.name)}</h2><p class="sub">${esc(b.kind === "touchstone" ? "S-parameter" : b.kind)} board${b.source ? ` · <span class="mono" title="${esc(b.source)}">${esc(shortPath(b.source))}</span>` : ""}</p>
     ${b.touchstone ? `<p class="note">${b.touchstone.ports} ports, ${b.touchstone.points} points from ${fmt(b.touchstone.fmin)}Hz to ${fmt(b.touchstone.fmax)}Hz. Each port is one pin ("1") against ground.</p>` : ""}
-    ${b.parts.length ? `<h3>Parts by how they were filled</h3><table>${Object.entries(cnt).map(([k, v]) => `<tr><td>${chip(k)}</td><td class="num">${v}</td></tr>`).join("")}</table>` : ""}
-    ${b.attached.length ? `<details${b.attached.length <= 8 ? " open" : ""}><summary><h3 style="display:inline">Blocks the project adds (${b.attached.length})</h3></summary><table>${b.attached.map(a => `<tr><td>${esc(a.name)}</td><td class="sub">${esc(a.cls)}</td></tr>`).join("")}</table></details>` : ""}
+    ${b.parts.length ? `<h3>Components by how they are modelled</h3><table>${Object.entries(cnt).map(([k, v]) => `<tr><td>${chip(k)}</td><td class="num">${v}</td></tr>`).join("")}</table>` : ""}
+    ${b.parts.length ? `<h3>Components by type</h3><table>${Object.entries(b.parts.reduce((m, p) => (m[p.type] = (m[p.type] || 0) + 1, m), {})).sort((a, c) => c[1] - a[1]).map(([t, v]) => `<tr><td style="color:${tcol(t)}">${esc(typeLabel(t))}</td><td class="num">${v}</td></tr>`).join("")}</table>` : ""}
     <h3>Ports</h3>${Object.keys(b.ports || {}).length ? `<table>${Object.entries(b.ports).sort((a, c) => nat(a[0], c[0])).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="sub">${plural(Object.keys(v).length, "pin")}</td></tr>`).join("")}</table>` : '<p class="note">None.</p>'}
     ${b.pcb ? `<h3>Files</h3><p class="mono">${esc(shortPath(b.pcb))}</p>${b.sch ? `<p class="mono">${esc(shortPath(b.sch))}</p>` : ""}
       <div class="row"><button class="btn" data-layout="${esc(b.name)}">Open the board layout</button><span class="note">The copper from the PCB file: hover a track for its impedance, delay and resistance.</span></div>` : ""}`;
@@ -822,7 +904,7 @@ function importPage(){
     ${M.boards.length ? `<div class="cards">${M.boards.map(b => {
       const needs = b.parts.filter(p => p.kind === "needs").length;
       return `<div class="card"><b>${esc(b.name)}</b> <span class="sub">${esc(b.kind)}</span><p class="note mono" style="word-break:break-all" title="${esc(b.source || "")}">${esc(shortPath(b.source))}</p>
-        <p class="note">${b.parts.length ? plural(b.parts.length, "part") : plural(b.attached.length, "block")} · ${plural(Object.keys(b.ports || {}).length, "port")}${needs ? ` · <span style="color:var(--k-needs)">${needs} need a block</span>` : ""}</p>
+        <p class="note">${plural(b.parts.length, "component")} · ${plural(Object.keys(b.ports || {}).length, "port")}${needs ? ` · <span style="color:var(--k-needs)">${needs} need a block</span>` : ""}</p>
         <div class="row"><button class="btn" data-goto="${esc(b.name)}">Show</button>${M.kind === "system" ? `<button class="btn bad" data-rm="${esc(b.name)}">Remove</button>` : ""}</div></div>`; }).join("")}</div>` : '<p class="note">None yet.</p>'}
     ${M.kind === "system" ? `<h3>Links</h3>${M.links.length ? `<table>${M.links.map((l, i) => `<tr><td>${esc(l.from)}</td><td class="sub">→</td><td>${esc(l.to)}</td><td class="sub">${l.via ? esc(l.via.block || "S-parameters") : "direct"}</td><td><button class="btn bad" data-unlink="${i}">Remove</button></td></tr>`).join("")}</table>` : '<p class="note">None yet. Link ports on the System step: click a port, pick the other board and port.</p>'}` : ""}` : ""}
     </div>`;
@@ -1011,7 +1093,6 @@ function allNets(){
   for (const b of M.boards){
     const pre = M.kind === "system" ? b.name + "/" : "";
     b.parts.forEach(p => Object.values(p.pins).forEach(n => n && !n.startsWith("unconnected") && s.add(n === "GND" ? n : pre + n)));
-    b.attached.forEach(a => Object.values(a.nets).forEach(n => s.add(n === "GND" || n.includes("/") ? n : pre + n)));
   }
   return [...s].sort(nat);
 }

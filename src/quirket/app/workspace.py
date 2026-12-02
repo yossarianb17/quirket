@@ -82,7 +82,7 @@ class Workspace:
         except Exception as e:  # noqa: BLE001 - shown in the app; the files stay editable
             cfg = self.config()
             specs = cfg.get("board", []) if k == "system" else [cfg.get("board", {})]
-            boards = [{"name": b.get("name", self.root.name), "kind": "error", "parts": [], "attached": [],
+            boards = [{"name": b.get("name", self.root.name), "kind": "error", "parts": [],
                        "ports": {}, "source": next((str(b[x]) for x in ("project", "kicad", "netlist", "block",
                                                                      "touchstone") if x in b), "")}
                       for b in specs]

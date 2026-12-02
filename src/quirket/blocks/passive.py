@@ -21,6 +21,8 @@ class _TwoTerminal(Block):
 
 
 class Resistor(_TwoTerminal):
+
+    category = "resistor"
     a = Analog(number="1")
     b = Analog(number="2")
     r = Param(1e3, "ohm", "resistance")
@@ -31,6 +33,8 @@ class Resistor(_TwoTerminal):
 
 
 class Capacitor(_TwoTerminal):
+
+    category = "capacitor"
     a = Analog(number="1")
     b = Analog(number="2")
     c = Param(1e-9, "F", "capacitance")
@@ -41,6 +45,8 @@ class Capacitor(_TwoTerminal):
 
 
 class Inductor(_TwoTerminal):
+
+    category = "inductor"
     a = Analog(number="1")
     b = Analog(number="2")
     l = Param(1e-6, "H", "inductance")
@@ -51,6 +57,8 @@ class Inductor(_TwoTerminal):
 
 
 class Diode(_TwoTerminal):
+
+    category = "diode"
     a = Analog(number="1")
     k = Analog(number="2")
     i_s = Param(1e-14, "A", "saturation current")
@@ -64,6 +72,8 @@ class Diode(_TwoTerminal):
 
 class VSource(Block):
     """Voltage source. ``dc`` volts, or ``pwl=[(t, v), ...]``."""
+
+    category = "source"
 
     p = Analog(number="1")
     n = Analog(number="2")
@@ -106,6 +116,8 @@ class VPulse(VSource):
 class ISource(Block):
     """DC current ``dc`` flowing from p through the source to n."""
 
+    category = "source"
+
     p = Analog(number="1")
     n = Analog(number="2")
     dc = Param(0.0, "A", "DC value")
@@ -128,6 +140,8 @@ class Pull(Block):
     current while a driver holds the net against it is not modelled (at most rail / r).
     """
 
+    category = "resistor"
+
     y = Digital(out=True, number="2")
     rail = Analog(number="1")
     level = Param("H", "", "'H' for a pull-up, 'L' for a pull-down")
@@ -142,6 +156,8 @@ class Tie(Block):
     digital net. ``quirket.library.tie_rail_inputs`` inserts these where a schematic wires a
     logic input (an enable, say) straight to +5V or GND. The input draws no modelled current.
     """
+
+    category = "connector"
 
     y = Digital(out=True, number="2")
     rail = Analog(number="1")

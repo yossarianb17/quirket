@@ -124,8 +124,11 @@ def test_app_shows_the_same_rule_as_the_mapping_report():
     pr = project.load(REVC)
     pr.build()
     want = {r.ref: r.rule for r in pr.rows}
-    got = {p["ref"]: p["rule"] for p in project_model(REVC)["boards"][0]["parts"]}
+    parts = project_model(REVC)["boards"][0]["parts"]
+    got = {p["ref"]: p["rule"] for p in parts if p["origin"] == "schematic"}
     assert got == want and len(got) == 53
+    # the blocks the fixtures add are components of the same shape, each with a type
+    assert all(p["type"] not in ("", "unknown") for p in parts if p["origin"] == "code")
 
 
 def test_system_view_data_for_revc_system():
@@ -138,7 +141,8 @@ def test_system_view_data_for_revc_system():
     ports = {f"{b['name']}.{p}" for b in m["boards"] for p in b["ports"]}
     assert all(ln["from"] in ports and ln["to"] in ports for ln in m["links"])
     far = m["boards"][1]
-    assert {a["name"] for a in far["attached"]} >= {"U1", "U2", "RX", "TX"}
+    assert {p["ref"] for p in far["parts"]} >= {"U1", "U2", "RX", "TX"}
+    assert {p["ref"]: p["type"] for p in far["parts"] if p["ref"] in ("U1", "RT")} == {"U1": "ic", "RT": "resistor"}
     assert "TwistedPair" in m["classes"] and m["classes"]["AM26C31"]["source"].startswith("class")
 
 
@@ -536,3 +540,33 @@ def test_board_view_before_a_run_and_trace_map(app):
             assert row["td"] == pytest.approx(lp.delay * 1e9, abs=6e-4)
             assert row["r"] == pytest.approx(lp.r_dc, abs=6e-4)
     assert m["range"]["z0"] is not None
+
+
+def test_python_board_blocks_take_their_footprint_positions(tmp_path, monkeypatch):
+    """A Python board whose parameter names a PCB folder: blocks named after a footprint (or a
+    unit of one, R2A) take its position; blocks without one (line sections) stay unplaced."""
+    import shutil
+
+    from quirket.app.model import project_model, ref_of
+
+    assert ref_of("U201A", {"U201": 0}) == "U201" and ref_of("U1_sw", {"U1": 0}) == "U1"
+    assert ref_of("T1_net_0", {"T1": 0}) == "T1" and ref_of("TL_A", {"T1": 0}) is None
+    shutil.copytree(Path(__file__).parent / "fixtures" / "kicad_mini", tmp_path / "pcb")
+    (tmp_path / "pyboard_mod.py").write_text(
+        "from quirket import Circuit\nfrom quirket.blocks import Resistor\n"
+        "def build(c, board=''):\n"
+        "    c.add(Resistor('R1', 'A', 'B', 1.0))\n"
+        "    c.add(Resistor('TL_x', 'B', 'C', 1.0))\n"
+        "    c.add(Resistor('R2A', 'C', 'GND', 1.0))\n"
+        "    return {'P1': {'1': 'A'}}\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    (tmp_path / "quirket.toml").write_text(
+        '[[board]]\nname = "py"\nblock = "pyboard_mod:build"\nparams = { board = "pcb" }\n')
+    m = project_model(tmp_path)
+    b = m["boards"][0]
+    assert b["pcb"].endswith("mini.kicad_pcb")
+    at = {a["ref"]: a for a in b["parts"]}
+    assert at["R1"]["footprint_ref"] == "R1" and at["R1"]["pcb"][:2] == [10.0, 20.0]
+    assert at["R2A"]["footprint_ref"] == "R2" and at["TL_x"]["pcb"] is None
+    # a Python board's blocks are components like a schematic's parts, each with a type
+    assert {a["type"] for a in b["parts"]} == {"resistor"} and at["R1"]["kind"] == "passive"
