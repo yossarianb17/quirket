@@ -68,9 +68,15 @@ state at cursor A. An `RFSource` can carry several tones (`f=[1.485e9, 2.297e9]`
 band of a band-select board); each carrier is solved on its own, the rows become
 `rf:NET@1.485GHz`, and `res.rf.dbm("RX", f=1.485e9)` picks one. The board mode "RF power at
 cursor A" colours the layout's RF tracks by power, so the active path lights up as the switches
-change. Quasi-static for now: the RF network settles instantly, so envelope changes faster than its
-group delay are not resolved. Example: `python examples/rf_front_end_envelope.py plot.png run.qres`;
-checks against demodulated ngspice transients: `python validation/m6b_checks.py`.
+change. This envelope is quasi-static: the RF network settles instantly. Example:
+`python examples/rf_front_end_envelope.py plot.png run.qres`; checks against demodulated ngspice
+transients: `python validation/m6b_checks.py`.
+
+`res.rf.dynamic(dt)` (stage B3) integrates the envelope equations instead, so filters ring,
+lines delay and paths settle after a switch change. Lumped parts are exact; S-parameter blocks,
+switches and lines get rational models fitted over the band (`fit_report()` lists poles and
+fit errors). It has the same methods (`dbm`, `phasor`, `demodulate`...) at steps of `dt`.
+Checks against ngspice transients: `python validation/m6b3_checks.py`.
 
 ### Bit error rate through a board (M6 stage E1)
 
