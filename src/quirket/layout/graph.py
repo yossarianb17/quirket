@@ -189,8 +189,9 @@ def _touches(poly, n: Node, pads, vias, pad_of) -> bool:
     return False
 
 
-def _split_point(t: Track, x: float, y: float) -> float | None:
-    """Fraction along a straight track where (x, y) lands on its interior, else None."""
+def _split_point(t: Track, x: float, y: float, tol: float = T_TOL) -> float | None:
+    """Fraction along a straight track where (x, y) lands on its interior (within ``tol`` of
+    its centre line), else None."""
     if t.mid is not None:
         return None  # arcs are only joined at their ends
     dx, dy = t.x2 - t.x1, t.y2 - t.y1
@@ -201,7 +202,20 @@ def _split_point(t: Track, x: float, y: float) -> float | None:
     if u * math.sqrt(l2) <= SNAP or (1 - u) * math.sqrt(l2) <= SNAP:
         return None
     px, py = t.x1 + u * dx, t.y1 + u * dy
-    return u if math.hypot(x - px, y - py) <= T_TOL else None
+    return u if math.hypot(x - px, y - py) <= tol else None
+
+
+def _crossing(t: Track, layers, p=None, via=None) -> float | None:
+    """Fraction along a straight track where it runs across a pad or via of its net on its
+    layer (the copper joins there, as in KiCad's connectivity), else None."""
+    if t.layer not in layers:
+        return None
+    if via is not None:
+        return _split_point(t, via.x, via.y, via.size / 2)
+    u = _split_point(t, p.cx, p.cy, math.inf)
+    if u is None:
+        return None
+    return u if _in_pad(p, t.x1 + u * (t.x2 - t.x1), t.y1 + u * (t.y2 - t.y1)) else None
 
 
 def build_graph(pcb: Pcb, net: str) -> NetGraph:
@@ -223,12 +237,16 @@ def build_graph(pcb: Pcb, net: str) -> NetGraph:
         g.nodes[f"via{i}"] = Node(f"via{i}", "via", v.x, v.y, _via_layers(v, copper))
 
     tracks = [t for t in pcb.tracks if t.net == net and t.layer in copper]
-    # Split straight tracks where another track's end lands on their interior (T junctions).
+    # Split straight tracks where another track's end lands on their interior (T junctions),
+    # and where they run across a pad or via of the net (the copper joins there).
     ends = [(t.layer, x, y) for t in tracks for x, y in ((t.x1, t.y1), (t.x2, t.y2))]
     pieces: list[Track] = []
     for t in tracks:
+        cross = [_crossing(t, g.nodes[pad_of[id(p)]].layers, p=p) for p in pads]
+        cross += [_crossing(t, g.nodes[f"via{i}"].layers, via=v) for i, v in enumerate(vias)]
         cuts = sorted({u for ly, x, y in ends if ly == t.layer
-                       for u in [_split_point(t, x, y)] if u is not None})
+                       for u in [_split_point(t, x, y)] if u is not None}
+                      | {u for u in cross if u is not None})
         if not cuts:
             pieces.append(t)
             continue

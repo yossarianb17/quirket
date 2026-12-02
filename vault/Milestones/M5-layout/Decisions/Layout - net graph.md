@@ -1,5 +1,20 @@
 # Decisions: Layout / net graph
 
+## 2026-12-02: a track joins the pads and vias it runs across
+
+- **What:** `build_graph` splits a straight track where it runs across a pad of its net on
+  its layer (the point on the track nearest the pad centre lies in the pad) or over a via of
+  its net (centre line within the via radius), and joins the pad or via there, as KiCad's
+  connectivity does. Arcs still join only at their ends.
+- **Why:** a supply track drawn straight over a row of decoupling pads had no end in them,
+  so the pads were separate pieces and power nets on two private boards fell apart (wrongly
+  blamed on unfilled zones first). With the split every net on both boards is one piece;
+  rev C's 83 nets are unchanged (pieces, routed lengths and pad-to-pad paths, exact).
+- **Evidence:** `tests/test_layout.py::test_a_track_joins_the_pads_and_vias_it_runs_across`
+  (3 pieces without the split).
+- **Who decided:** Claude, confirmed: no
+- **Supersedes:** none (extends the entries below)
+
 ## 2026-12-02: a via inside a pad joins that pad
 
 - **What:** `build_graph` also links a via to a pad of its net when they share a copper layer

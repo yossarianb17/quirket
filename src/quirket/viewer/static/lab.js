@@ -820,6 +820,7 @@ function boardSummary(b){
   if (!b) return "";
   const cnt = {}; b.parts.forEach(p => cnt[p.kind] = (cnt[p.kind] || 0) + 1);
   return `<h2>${esc(b.name)}</h2><p class="sub">${esc(b.kind === "touchstone" ? "S-parameter" : b.kind)} board${b.source ? ` · <span class="mono" title="${esc(b.source)}">${esc(shortPath(b.source))}</span>` : ""}</p>
+    ${(b.unfilled_zones || []).length ? `<p class="note warn">${plural(b.unfilled_zones.length, "zone")} in the PCB file ${b.unfilled_zones.length > 1 ? "are" : "is"} not filled, so that copper is missing from board-copper runs: ${b.unfilled_zones.map(z => esc(`${z.net} on ${z.layers.join(", ")}`)).join("; ")}. Fill zones in KiCad (B) and save the file.</p>` : ""}
     ${b.touchstone ? `<p class="note">${b.touchstone.ports} ports, ${b.touchstone.points} points from ${fmt(b.touchstone.fmin)}Hz to ${fmt(b.touchstone.fmax)}Hz. Each port is one pin ("1") against ground.</p>` : ""}
     ${b.parts.length ? `<h3>Components by how they are modelled</h3><table>${Object.entries(cnt).map(([k, v]) => `<tr><td>${chip(k)}</td><td class="num">${v}</td></tr>`).join("")}</table>` : ""}
     ${b.parts.length ? `<h3>Components by type</h3><table>${Object.entries(b.parts.reduce((m, p) => (m[p.type] = (m[p.type] || 0) + 1, m), {})).sort((a, c) => c[1] - a[1]).map(([t, v]) => `<tr><td style="color:${tcol(t)}">${esc(typeLabel(t))}</td><td class="num">${v}</td></tr>`).join("")}</table>` : ""}

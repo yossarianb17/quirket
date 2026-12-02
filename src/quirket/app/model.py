@@ -141,6 +141,20 @@ def sch_positions(sch: Path) -> dict[str, list[float]]:
     return out
 
 
+def unfilled_zones(pcb: Path | None) -> list[dict]:
+    """Zones the PCB file has outlines for but no fill (copper missing until KiCad fills them
+    and the file is saved): what the board view warns about on import."""
+    from quirket.io.kicad_pcb import read_pcb
+
+    if not pcb:
+        return []
+    try:
+        board = read_pcb(pcb)
+    except (OSError, ValueError):
+        return []
+    return [{"net": z.net, "layers": list(z.layers), "name": z.name} for z in board.unfilled]
+
+
 def pcb_positions(pcb: Path) -> dict[str, list[float]]:
     """Part reference -> [x, y, width, height, side, angle]: the box round the part's body
     (its courtyard, else its fab outline, else its pads' copper; mm, board coordinates,
@@ -325,7 +339,7 @@ def _board_from_project(name, pr, circuit, classes, prefix=""):
             "supplies": pr.config.get("supply", []), "overrides": pr.config.get("params", {}),
             "models": dict(pr.config.get("blocks", {})),
             "stimulus": pr.stimulus, "stop_auto": pr.stop_auto,
-            "bench": pr.bench.name if pr.bench else None}
+            "bench": pr.bench.name if pr.bench else None, "unfilled_zones": unfilled_zones(pcb)}
 
 
 def touchstone_summary(net, n: int = 48) -> dict:
@@ -387,7 +401,8 @@ def project_model(path) -> dict:
                 if pcb:
                     parts += pcb_only_parts(pcb, parts, pos)
                 b = {"name": name, "kind": info["kind"], "source": info["source"], "parts": parts,
-                     "pcb": str(pcb or ""), "params": info.get("params", {})}
+                     "pcb": str(pcb or ""), "params": info.get("params", {}),
+                     "unfilled_zones": unfilled_zones(pcb)}
                 if info["kind"] == "touchstone":
                     b["touchstone"] = touchstone_summary(c.blocks[info["blocks"][0]].network)
             b["ports"] = {p: _strip(pins, prefix) for p, pins in info["ports"].items()}

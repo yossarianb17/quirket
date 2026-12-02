@@ -191,6 +191,14 @@ def layout_json(pr) -> dict | None:
     return {"nets": nets, "power": power, "skipped": dict(rep.skipped)}
 
 
+def copper_warnings(pr) -> list[str]:
+    """The board copper's warnings for a run summary (a system: each board's, by name)."""
+    subs = getattr(pr, "projects", None)
+    reps = [(f"{n}: ", p.layout) for n, p in subs.items()] if subs else [("", getattr(pr, "layout", None))]
+    return [pre + w for pre, rep in reps if rep is not None and hasattr(rep, "warnings")
+            for w in rep.warnings()]
+
+
 def _layout_counts(lay):
     if not lay:
         return None
@@ -234,7 +242,7 @@ def run_transient(project_path: Path, out: Path, params: dict) -> dict:
         "bench": pr.bench.name if getattr(pr, "bench", None) else None,
         "stop_s": r.stop, "steps": int(r.stats["steps"]), "nets": len(r._col),
         "sources": sources, "uart_sent": sent, "uart_received": got,
-        "layout": _layout_counts(lay)}}
+        "layout": _layout_counts(lay), "copper_warnings": copper_warnings(pr)}}
 
 
 def run_layout_effect(project_path: Path, out: Path, params: dict) -> dict:
@@ -295,7 +303,7 @@ def run_layout_effect(project_path: Path, out: Path, params: dict) -> dict:
     return {"files": ["result.qres", "layout_off.qres", "layout.json"], "summary": {
         "layout": choice, "modelled": sorted(lay["nets"]), "power_nets": sorted(lay["power"]),
         "skipped": lay["skipped"], "pins": pins, "power": power, "chart": chart,
-        "seconds_off": s_off, "seconds_on": s_on,
+        "seconds_off": s_off, "seconds_on": s_on, "copper_warnings": copper_warnings(pr_on),
         "steps_off": int(r_off.stats["steps"]), "steps_on": int(r_on.stats["steps"])}}
 
 
@@ -323,6 +331,7 @@ def _bench_states(project_path: Path, params: dict):
     c.project_root = Path(project_path).parent if Path(project_path).suffix else Path(project_path)
     c.port_nodes = lambda nets: [pr.port_node(n) for n in nets]
     c.copper_nets = pr.copper_nets()
+    c.copper_warnings = copper_warnings(pr)
     bench = getattr(pr, "bench", None)
     at = [_num(x, "at") for x in str(params.get("at") or "").replace(",", " ").split()]
     if bench is None:
@@ -359,11 +368,12 @@ def _over_states(core):
                     b.rf_initial = raw[b.name]  # the next build keeps it
             tag = f"_t{k + 1}" if len(states) > 1 else ""
             results.append(core(c, st, out, params, tag))
+        warn = getattr(c, "copper_warnings", [])
         if len(results) == 1:
-            return results[0]
+            return {**results[0], "summary": {**results[0]["summary"], "copper_warnings": warn}}
         return {"files": [f for r in results for f in r["files"]],
                 "summary": {**results[0]["summary"], "at": [st["t_s"] for st in states],
-                            "states": [r["summary"] for r in results]}}
+                            "states": [r["summary"] for r in results], "copper_warnings": warn}}
 
     run.__doc__ = core.__doc__
     return run

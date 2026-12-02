@@ -505,6 +505,17 @@ class CouplingNetwork(Block):
                         b.capacitor(nodes[p][end], nodes[q][end], -C[p, q] / 2)
 
 
+def _why_pieces(pcb, net: str) -> str:
+    """Why a net's copper in the file does not join all its pins: zones the file has not filled
+    on the net, else routing the file leaves out."""
+    zs = [z for z in getattr(pcb, "unfilled", []) if z.net == net]
+    if zs:
+        where = ", ".join(sorted({ly for z in zs for ly in z.layers}))
+        return (f"{len(zs)} zone(s) of this net on {where} are not filled in the file; fill zones "
+                "in KiCad and save")
+    return "the file does not route it fully; every zone on it is filled"
+
+
 @dataclass
 class LayoutReport:
     """What the layout step did, per net (for the CLI, the viewer and validation notes)."""
@@ -515,6 +526,18 @@ class LayoutReport:
     cell_delay: float = 50e-12
     clusters: list = field(default_factory=list)  # coupled stretches (stage D)
     findings: list = field(default_factory=list)  # return-path findings (stage D)
+    unfilled: list = field(default_factory=list)  # zones the PCB file has not filled
+
+    def warnings(self) -> list[str]:
+        """What a result on this copper should say: zones missing from the file, nets the
+        file leaves in pieces (joined ideally, or left as one node)."""
+        out = [f"zone {z.name + ' ' if z.name else ''}of {z.net} on {', '.join(z.layers)} is not "
+               "filled in the PCB file: its copper is missing (fill zones in KiCad and save)"
+               for z in self.unfilled]
+        out += [f"{q}: {n}" for q, m in self.models.items() for n in m.notes
+                if n.startswith("not fully routed")]
+        out += [f"{q}: left as one node: {why}" for q, why in self.skipped.items() if "pieces" in why]
+        return out
 
     def to_dict(self) -> dict:
         """Plain JSON for viewers: signal sections with ordered geometry and circuit nodes,
@@ -536,7 +559,10 @@ class LayoutReport:
                               "widths_mm": c.widths, "k_l": c.k_l(), "k_c": c.k_c(),
                               "pieces": [[p.x1, p.y1, p.x2, p.y2] for _n, p in c.members]}
                              for c in self.clusters],
-                "findings": [f.to_dict() for f in self.findings]}
+                "findings": [f.to_dict() for f in self.findings],
+                "unfilled_zones": [{"net": z.net, "layers": list(z.layers), "name": z.name}
+                                   for z in self.unfilled],
+                "warnings": self.warnings()}
 
     @property
     def power_nodes(self) -> set[str]:
@@ -586,7 +612,7 @@ def apply_layout(circuit, rows, nl: Netlist, pcb, chosen: list[str],
 
     st = stackup or Stackup.from_pcb(pcb)
     cache = {} if cache is None else cache
-    report = LayoutReport(cell_delay=opts.cell_delay)
+    report = LayoutReport(cell_delay=opts.cell_delay, unfilled=list(getattr(pcb, "unfilled", [])))
     blockless = {r.ref for r in rows if not r.blocks}
     raw = {net_name(n): n for n in nl.nets}
 
@@ -623,7 +649,8 @@ def apply_layout(circuit, rows, nl: Netlist, pcb, chosen: list[str],
         pm = extract_power(pcb, st, g, q, pins, home, h=opts.plane_cell)
         if pm.pieces() > 1:  # the netlist says one net; the copper in the file does not join it
             report.skipped[q] = (f"its copper in the PCB file comes in {pm.pieces()} pieces that "
-                                 "the netlist joins (zones not filled?); left as one node")
+                                 f"the netlist joins ({_why_pieces(pcb, raw.get(q, q))}); "
+                                 "left as one node")
             for blk, pname, _d in on:
                 blk._nets[pname] = q
             continue
@@ -687,6 +714,8 @@ def apply_layout(circuit, rows, nl: Netlist, pcb, chosen: list[str],
 
             vm = ViaModel(pcb, st, raw.get(q, q))
         model = extract(g, q, pins, home, params, opts.z_tol, coupled=tags, vias=vm)
+        model.notes = [f"{n} ({_why_pieces(pcb, raw.get(q, q))})" if n.startswith("not fully routed")
+                       else n for n in model.notes]
         for blk, pname, _d in on:
             base, pp = blk._nets[pname].split(SEP, 1)
             ref, pin = pp.split(".", 1)

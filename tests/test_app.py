@@ -489,6 +489,7 @@ def test_board_copper_in_a_run_and_its_effect(app):
     assert sec and all(s["nodes"][0] == s["a"] and s["nodes"][-1] == s["b"] for s in sec)
     assert lay["nets"]["SIG"]["pin_nodes"]["R2.1"] == "SIG@R2.1"
     assert all(g["x1"] is not None for x in sec for g in x["segments"]) and sec[0]["segments"]
+    assert m["summary"]["copper_warnings"] == []  # fully routed, every zone filled
     off = _wait(call, call("/api/app/run", {"test": "transient", "params": {"layout": "off"}})["id"])
     assert off["summary"]["layout"] is None
     e = _wait(call, call("/api/app/run", {"test": "layout_effect", "params": {"layout": "traces+power"}})["id"])
@@ -686,6 +687,27 @@ def test_sparams_in_the_state_a_test_bench_sets(tmp_path):
     with pytest.raises(ValueError, match="test benches"):
         run_sparams(tmp_path / "quirket.toml", tmp_path, {"ports": "RFC, A1",
                                                           "conditions": "BAND0=3.3"})
+
+
+def test_unfilled_zones_are_shown_and_qualify_copper_results(app):
+    """A zone the PCB file has not filled: the board lists it, and a run on board copper says
+    its copper is missing, in the summary and the report. Reference: the zone added; exact."""
+    call, tmp, _ = app
+    ws = _mini_ws(tmp)
+    pcb = ws / "kicad" / "mini.kicad_pcb"
+    text = pcb.read_text().rstrip()
+    assert text.endswith(")")
+    pcb.write_text(text[:-1] + '  (zone (net 3) (net_name "+5V") (layer "F.Cu") (name "rail")\n'
+                   '    (fill (thermal_gap 0.5)) (polygon (pts (xy 0 0) (xy 5 0) (xy 5 5) (xy 0 5))))\n)\n')
+    call("/api/app/open", {"path": str(ws)})
+    b = call("/api/app/model")["boards"][0]
+    assert b["unfilled_zones"] == [{"net": "+5V", "layers": ["F.Cu"], "name": "rail"}]
+    m = _wait(call, call("/api/app/run", {"test": "transient", "params": {"layout": "traces"}})["id"])
+    assert m["status"] == "done", m.get("error")
+    assert any(w.startswith("zone rail of +5V on F.Cu") for w in m["summary"]["copper_warnings"])
+    assert "incomplete" in call("/api/app/report", {"id": m["id"]})["html"]
+    off = _wait(call, call("/api/app/run", {"test": "transient", "params": {"layout": "off"}})["id"])
+    assert off["summary"]["copper_warnings"] == []
 
 
 def test_ports_on_modelled_copper_go_on_the_connector_pin():
