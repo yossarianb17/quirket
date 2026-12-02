@@ -39,12 +39,40 @@ class PowerModel:
     notes: list[str] = field(default_factory=list)
     cells: int = 0
 
+    def pieces(self) -> int:
+        """How many pieces of copper the pin nodes fall in (1: the copper joins them all)."""
+        nodes = set(self.pin_nodes.values()) | {x for r in self.resistors for x in r[:2]}
+        seen, n = set(), 0
+        for a in nodes:
+            if a in seen:
+                continue
+            n += 1
+            seen |= {a} | {b for b in nodes if b not in seen and math.isfinite(self.resistance(a, b))}
+        return n
+
     def resistance(self, a: str, b: str) -> float:
-        """Two-point resistance between pin nodes ``a`` and ``b`` of the reduced network."""
-        names = sorted({x for r in self.resistors for x in r[:2]} | {a, b})
+        """Two-point resistance between pin nodes ``a`` and ``b`` of the reduced network;
+        ``inf`` when the copper does not join them (a plane in pieces)."""
+        if a == b:
+            return 0.0
+        nb: dict[str, set[str]] = {}
+        for x, y, _r in self.resistors:
+            nb.setdefault(x, set()).add(y)
+            nb.setdefault(y, set()).add(x)
+        piece, todo = {a}, [a]
+        while todo:
+            for y in nb.get(todo.pop(), ()):
+                if y not in piece:
+                    piece.add(y)
+                    todo.append(y)
+        if b not in piece:
+            return math.inf
+        names = sorted(piece)
         ix = {n: i for i, n in enumerate(names)}
         g = np.zeros((len(names), len(names)))
         for x, y, r in self.resistors:
+            if x not in ix:
+                continue
             i, j = ix[x], ix[y]
             g[i, i] += 1 / r
             g[j, j] += 1 / r

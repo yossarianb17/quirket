@@ -95,6 +95,9 @@ class System:
         self.rows: list = []
         self.boards: dict[str, dict] = {}
         self.bench_name: str | None = None
+        self.copper: str = "project"  # board copper for each board project (Project.set_copper)
+        self.projects: dict = {}  # board name -> its Project, after a build
+        self._find = None
         self.bench = None
 
     @property
@@ -124,6 +127,8 @@ class System:
                 pr.config = dict(pr.config)
                 pr.config["blocks"] = {**pr.config.get("blocks", {}),
                                        **{k: _rel(v, self.root, pr.root) for k, v in spec["blocks"].items()}}
+            if self.copper != "project" and (self.copper == "off" or pr.file("pcb") is not None):
+                pr.set_copper(self.copper)  # a board without a PCB file has no copper to add
             if "fixtures" in spec:  # the board's own and its bench's
                 pr.fixture_types = set(spec["fixtures"])
             if "bench" in spec:
@@ -152,9 +157,11 @@ class System:
                     comp = pr.netlist.components[row.ref]
                     from quirket.io.kicad import net_name
 
-                    ports[row.ref] = {pin: net_name(n) for pin, n in comp.pins.items() if n}
+                    ports[row.ref] = {pin: pr.pin_node(row.ref, pin, net_name(n))
+                                      for pin, n in comp.pins.items() if n}
             info["pcb"] = str(pr.file("pcb") or "")
             info["copper"] = pr.copper_nodes()
+            self.projects[name] = pr
             info["stop"] = pr.stop_auto
             self.rows += [(name, r) for r in pr.rows]
             return c, ports, info
@@ -209,7 +216,10 @@ class System:
             self.boards[name] = info
             hier["boards"][name] = info
 
+        self.projects = {k: v for k, v in self.projects.items() if k in self.boards}
         uf = _Union()
+        self._find = uf.find
+        sysc.node_alias = uf.find  # nodes blocks name themselves follow the links' joins
         for i, ln in enumerate(self.config.get("link", [])):
             hier["links"].append(self._link(i, ln, port_nets, uf, sysc))
         for blk in sysc.blocks.values():
@@ -287,6 +297,28 @@ class System:
         for p, q in direct.items():
             uf.join(a[p], b[q])
         return rec
+
+    def set_copper(self, choice: str):
+        """Board copper for every board of the system that is a project (see
+        :meth:`quirket.project.Project.set_copper`); boards without a PCB file keep none."""
+        choice = str(choice or "project").strip()
+        if choice not in ("project", "off", "traces", "traces+power"):
+            raise ValueError(f"layout: {choice!r}; choose project, off, traces or traces+power")
+        self.copper = choice
+
+    def port_node(self, net: str) -> str:
+        """``board/NET``: the node its board gives the port (the connector pin where the net's
+        copper is modelled), in the system's names."""
+        board, sep, local = net.partition(SEP)
+        if not sep or self._find is None:
+            return net
+        pr = self.projects.get(board)
+        if pr is None:
+            return self._find(net)
+        return self._find(f"{board}{SEP}{pr.port_node(local)}")  # links may have renamed it
+
+    def copper_nets(self) -> set[str]:
+        return {f"{b}{SEP}{n}" for b, pr in self.projects.items() for n in pr.copper_nets()}
 
     def run(self, save_to=None, **kw):
         circuit = self.build()

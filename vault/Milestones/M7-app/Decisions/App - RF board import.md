@@ -136,6 +136,25 @@ Private board numbers stay in the project's private notes, not in this public va
 - **Who decided:** Claude, confirmed: no (gaps reported by the demo thread).
 - **Supersedes:** none
 
+## 2026-12-02: Power copper in pieces is left as one node; BER holds data over its band
+
+- **What:**
+  - A power net whose copper in the PCB file comes in more than one piece that the netlist
+    joins (zones not filled, typically) is not modelled as copper: it stays one node and the
+    layout report gives the reason. `PowerModel.resistance` is infinite between pieces
+    instead of a singular solve; the copper effect table shows "not joined in copper".
+  - BER holds out-of-data parts over its whole channel grid (band plus margin), as the
+    S-parameter tests do, and honours "outside = error".
+- **Why:** the copper effect with power planes failed with a singular solve on two imported
+  boards whose files have mostly unfilled zones; before that failure, the supply drove an
+  isolated test point while the parts sat on unjoined pieces, a wrong answer with no error.
+  BER failed when a band lay wholly past one part's data.
+- **Validation:** `test_power_copper_in_pieces` (2 ohm series, exact; pieces counted),
+  `test_sparams_past_a_parts_data_hold_and_flag` (BER wholly past one file's data runs,
+  flagged; "error" stops).
+- **Who decided:** Claude, confirmed: no. Open: filling zones in the app is not built.
+- **Supersedes:** none
+
 ## History
 | date | decision | replaced because | who |
 |---|---|---|---|

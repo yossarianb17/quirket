@@ -58,10 +58,12 @@ class Builder:
 
     def _n(self, x) -> str:
         net = _net(x)
-        if (not self._pre or isinstance(x, BoundPin) or net in E.GROUND or net in self._own
+        if not (not self._pre or isinstance(x, BoundPin) or net in E.GROUND or net in self._own
                 or net.startswith(self._pre)):
-            return net
-        return self._pre + net
+            net = self._pre + net
+        # nets a system's links joined go by one name; a node a block names itself follows it
+        alias = getattr(self.c, "node_alias", None)
+        return alias(net) if alias is not None and net not in E.GROUND else net
 
     def node(self, name: str) -> str:
         return f"{self.block.name}.{name}"

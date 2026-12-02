@@ -177,7 +177,7 @@ def _summary(m: dict) -> str:
         if s["power"]:
             out += "<h2>Supply at the power pins</h2>" + table(
                 ["Pin", "Net", "Copper resistance", "Lowest", "Average", "Largest drop"], [
-                    [esc(x["pin"]), esc(x["net"]), si(x["R_ohm"], "Ω"), f"{x['min_V']:.5f} V",
+                    [esc(x["pin"]), esc(x["net"]), (si(x["R_ohm"], "Ω") if x["R_ohm"] is not None else "not joined in copper"), f"{x['min_V']:.5f} V",
                      f"{x['mean_V']:.5f} V", "–" if x["drop_max_V"] is None else si(x["drop_max_V"], "V")]
                     for x in s["power"]])
         if s.get("skipped"):

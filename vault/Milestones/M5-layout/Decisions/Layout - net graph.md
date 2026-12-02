@@ -1,5 +1,19 @@
 # Decisions: Layout / net graph
 
+## 2026-12-02: a via inside a pad joins that pad
+
+- **What:** `build_graph` also links a via to a pad of its net when they share a copper layer
+  and the via's centre lies inside the pad (via-in-pad, no track between them). Rest of the
+  2026-12-01 entry below stands.
+- **Why:** only track ends were linked to pads, so a via dropped in a pad with its track on the
+  other layer left the pad in its own group; the copper model then joined the groups ideally
+  and lost the route. Seen on a private RF board as a band loss that the ideal netlist did not
+  have; with the link the copper result matches the ideal one to 0.1 dB.
+- **Evidence:** `tests/test_layout.py::test_via_in_pad_joins_the_pad` (fails without the link:
+  2 groups); app evaluation notes in the private project folder.
+- **Who decided:** Claude (proposed by the RF thread), confirmed: no
+- **Supersedes:** none (extends the entry below)
+
 ## 2026-12-01: one copper graph per net, with zero-length links where copper overlaps
 
 - **What:** `quirket.layout.build_graph(pcb, net)` makes a `NetGraph`: nodes are pads (`U1.2`),
