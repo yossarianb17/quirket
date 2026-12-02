@@ -1,0 +1,45 @@
+{
+ "commit": "110b35e114",
+ "checks": [
+  {
+   "check": "A1 bytes received (64 at 16 receivers), mismatches",
+   "worst": 0.0,
+   "tol": 0.0,
+   "pass": true
+  },
+  {
+   "check": "A2 node voltages, 76 nets, max abs dV (V) (worst: TX3_P)",
+   "worst": 1.1542269136022298e-06,
+   "tol": 1e-09,
+   "pass": false
+  },
+  {
+   "check": "A2b the same, against the solver tolerance (set after the scratch run)",
+   "worst": 1.1542269136022298e-06,
+   "tol": 1e-05,
+   "pass": true,
+   "late": true
+  },
+  {
+   "check": "A3 digital edges, 34 nets, max abs dt (s) (worst: F1_RXD)",
+   "worst": 2.710505431213761e-20,
+   "tol": 1e-15,
+   "pass": true
+  },
+  {
+   "check": "A4 hierarchy saved: 9 boards, 8 links, 2 cables each, no unmatched pins",
+   "worst": 0.0,
+   "tol": 0.0,
+   "pass": true
+  },
+  {
+   "check": "steps: reference / system",
+   "worst": 18963.0,
+   "tol": null,
+   "pass": true,
+   "note": "18963 / 18963"
+  }
+ ],
+ "pass": false,
+ "only_a2": true
+}

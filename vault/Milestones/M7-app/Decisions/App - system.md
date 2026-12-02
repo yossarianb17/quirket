@@ -22,7 +22,7 @@
 - **Why:** Sam: "the user would likely import boards one at a time and then connect
   manually". The front-end BER test chained two boards inside a script, so the viewer never
   saw the first board. Flattening into one circuit keeps the solver and results unchanged.
-- **Evidence:** [[Run 20261201-m7a-checks]]; `tests/test_system.py`; `examples/revc_system`.
+- **Evidence:** [[Run 20261202-m7a-checks]]; `tests/test_system.py`; `examples/revc_system`.
 - **Who decided:** Sam asked for manual board linking; design: Claude, confirmed: no.
 - **Supersedes:** none
 

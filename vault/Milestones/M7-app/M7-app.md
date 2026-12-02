@@ -25,7 +25,7 @@ that drive new tools and grow the block library.
 ## Stages and gates (proposed, confirmed: no)
 | Stage | Scope | Gate (reference, tolerance) | Status |
 |---|---|---|---|
-| A | Boards inside a system: `[[board]]` / `[[link]]` in quirket.toml, hierarchy saved with runs | rev C + 8 far-end boards as a system vs the fixture run: same bytes, node voltages within 1e-9 V | in progress |
+| A | Boards inside a system: `[[board]]` / `[[link]]` in quirket.toml, hierarchy saved with runs | rev C + 8 far-end boards as a system vs the fixture run: same bytes, node voltages within 1e-9 V. Not met: voltages 1.15e-6 V (equivalent, not identical circuits); A2b 1e-5 V proposed, see [[App - stage A gate]] | code done; gate waits on Sam |
 | B | App shell: Import, Parts, built-in code editor | each rev C part shows the mapping report's rule; fresh import flags the same parts | not started |
 | C | System view: zoomable blocks, layout by board / type / schematic, connect boards by hand | each net drawn between exactly its parts; each link drawn once | not started |
 | D | Tests and Results: test picker, run library, viewer tabs | app-started run equals the CLI run | not started |
@@ -34,8 +34,10 @@ that drive new tools and grow the block library.
 ## Design today
 - Workflow, answers, technology: [[App - plan]]
 - Systems of boards, links, hierarchy in runs: [[App - system]]
+- Stage A gate (A2 failed as written, A2b proposed): [[App - stage A gate]]
 
 ## Open items
+- [ ] Sam: accept A2b (1e-5 V) as the stage A voltage check? [[App - stage A gate]]
 - [ ] Library validation stays in the development workflow, not the app (Sam)
 
 ## Links
