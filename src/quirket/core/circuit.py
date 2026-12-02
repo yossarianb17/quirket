@@ -67,6 +67,11 @@ class Builder:
     def inductor(self, a, b, ind, name=None):
         return self._add(E.Inductor(name or self._name("L"), _net(a), _net(b), ind))
 
+    def coupled_inductors(self, pairs, L, name=None):
+        """Inductors ``pairs[i] = (a, b)`` with inductance matrix ``L`` (self and mutual, H)."""
+        return self._add(E.CoupledInductors(name or self._name("K"),
+                                            [(_net(a), _net(b)) for a, b in pairs], L))
+
     def vsource(self, p, n, value, name=None):
         if isinstance(value, (list, tuple)):
             value = E.PWL(value)
@@ -174,7 +179,7 @@ class Circuit:
         rf = set(self.rf_nets)
         # Lumped and distributed passives carry the RF domain onto their other nets (matching
         # networks, filters); sources, drivers and junctions stop it.
-        passive = (E.Resistor, E.Capacitor, E.Inductor, E.TLine)
+        passive = (E.Resistor, E.Capacitor, E.Inductor, E.CoupledInductors, E.TLine)
         grew = True
         while grew:
             grew = False
