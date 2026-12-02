@@ -92,9 +92,27 @@ def vector_fit(s, f, n_poles: int, iters: int = 12) -> RationalFit:
     return RationalFit(poles, res, d, float(np.max(err)))
 
 
+def _representatives(f, tol):
+    """Columns of ``f`` to fit poles on: one per set of responses that are multiples of each
+    other, leaving out constant ones (they need no poles)."""
+    scale = np.maximum(np.max(np.abs(f), axis=0), 1e-300)
+    keep, seen = [], []
+    for i in range(f.shape[1]):
+        col = f[:, i]
+        if np.max(np.abs(col - col[0])) <= tol * scale[i]:
+            continue
+        u = col / col[int(np.argmax(np.abs(col)))]
+        if any(np.max(np.abs(u - v)) <= 1e-9 for v in seen):
+            continue
+        seen.append(u)
+        keep.append(i)
+    return keep or [int(np.argmax(np.max(np.abs(f - f[:1]), axis=0) / scale))]
+
+
 def fit_auto(s, f, tol: float = 1e-4, max_poles: int = 48) -> RationalFit:
-    """Fewest poles (from 2, step 2) whose fit error is below ``tol`` (rms / max per response);
-    a constant response gets no poles."""
+    """Fewest poles (even, found by doubling then bisection) whose fit error is below ``tol``
+    (rms / max per response); a constant response gets no poles. Responses that are multiples
+    of another share its poles, so only one of each set is fitted."""
     f = np.asarray(f, dtype=complex)
     if f.ndim == 1:
         f = f[:, None]
@@ -103,11 +121,26 @@ def fit_auto(s, f, tol: float = 1e-4, max_poles: int = 48) -> RationalFit:
     if spread <= tol:
         return RationalFit(np.zeros(0, complex), np.zeros((f.shape[1], 0), complex),
                            f.mean(axis=0), float(spread))
-    best = None
-    for n in range(2, max_poles + 1, 2):
-        fit = vector_fit(s, f, n)
-        if best is None or fit.rms_rel < best.rms_rel:
-            best = fit
-        if fit.rms_rel <= tol:
-            return fit
-    return best
+    rep = _representatives(f, tol)
+    # fewest even pole count within tol: double until it fits, then bisect
+    tried: dict = {}
+
+    def run(n):
+        if n not in tried:
+            poles = vector_fit(s, f[:, rep], n).poles
+            res, d = residues_for(s, f, poles)
+            tried[n] = RationalFit(poles, res, d, float(np.max(_errors(s, f, poles, res, d))))
+        return tried[n]
+
+    lo, hi = 0, 2
+    while hi < max_poles and run(hi).rms_rel > tol:
+        lo, hi = hi, min(2 * hi, max_poles)
+    if run(hi).rms_rel > tol:
+        return min(tried.values(), key=lambda r: r.rms_rel)
+    while hi - lo > 2:
+        mid = (lo + hi) // 4 * 2
+        if run(mid).rms_rel <= tol:
+            hi = mid
+        else:
+            lo = mid
+    return run(hi)

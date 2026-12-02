@@ -23,6 +23,7 @@ change.
 from __future__ import annotations
 
 import math
+import warnings
 
 import numpy as np
 import scipy.sparse as sp
@@ -52,59 +53,93 @@ def _entries(e, w_list):
 
 
 class ElementModel:
-    """One element's rational model: entries (row, col), shared poles, per-state residues."""
+    """One element's rational model: entries (row, col), shared poles, per-state residues.
+    ``slot`` is the index of the element's block in the state key (None: no state). With
+    ``anchors`` (the block's ``rf_anchors``) only anchor states are fitted and any other
+    state's coefficients are the same weighted sum of theirs (its S is that sum)."""
 
-    def __init__(self, element, entries, poles, by_key, err):
+    def __init__(self, element, entries, poles, by_state, err, slot, anchors=None):
         self.element = element
         self.entries = entries  # list of (r, c)
         self.poles = poles
-        self.by_key = by_key  # key -> (residues (N, K), d (N,))
+        self.by_state = by_state  # block state -> (residues (N, K), d (N,))
         self.err = err  # largest fit error over states (rms / max per entry)
+        self.slot = slot
+        self.anchors = anchors
         self.cols = sorted({c for _, c in entries})
 
+    def coeffs(self, key):
+        state = None if self.slot is None else key[self.slot]
+        got = self.by_state.get(state)
+        if got is None:
+            parts = [(w, self.by_state[a]) for w, a in self.anchors(state)]
+            got = self.by_state[state] = (sum(w * r for w, (r, _) in parts),
+                                          sum(w * d for w, (_, d) in parts))
+        return got
 
-def fit_elements(env, keys_times, wc, omega, tol, n_pole_keys=8):
+
+def fit_elements(env, keys_times, wc, omega, tol, n_pole_states=8):
     """Rational models of every element with a frequency-domain stamp, over ``omega`` (rad/s
-    from the carrier), for each state key in ``keys_times`` ({key: a time in that state})."""
+    from the carrier), for each state key in ``keys_times`` ({key: a time in that state}).
+    An element owned by a stateful block is evaluated once per state of that block."""
     w_list = wc + omega
     s = 1j * omega
-    keys = list(keys_times)
-    stamps = {}  # key -> {element index: entries}
-    for key in keys:
-        got = env.set_state(keys_times[key])
-        assert got == key
-        stamps[key] = {i: _entries(e, w_list) for i, e in enumerate(env.engine.el)}
+    slot_of = {b.name: j for j, b in enumerate(env.blocks)}
     models = []
-    for i, e in enumerate(env.engine.el):
-        ent = sorted({rc for key in keys for rc in stamps[key][i]})
+    for e in env.engine.el:
+        slot = slot_of.get(e.name)
+        anchors = None
+        if slot is None:
+            first = next(iter(keys_times))
+            env.set_state(keys_times[first])
+            states = {None: _entries(e, w_list)}
+        else:
+            block = env.blocks[slot]
+            anchors = getattr(block, "rf_anchors", None)
+            states = {}
+            if anchors is not None:
+                # S affine in the state: fit the anchor states only (weights sum to one, and
+                # the stamp is affine in S, so the entries and the fit follow the same sum)
+                for st in {key[slot] for key in keys_times}:
+                    for _w, a in anchors(st):
+                        if a not in states:
+                            block.rf_set(a)
+                            states[a] = _entries(e, w_list)
+            else:
+                for key, t in keys_times.items():
+                    if key[slot] not in states:
+                        env.set_state(t)
+                        states[key[slot]] = _entries(e, w_list)
+        ent = sorted({rc for st in states.values() for rc in st})
         if not ent:
             continue
         zero = np.zeros(omega.size, dtype=complex)
-        per_key = {key: np.stack([stamps[key][i].get(rc, zero) for rc in ent], axis=1)
-                   for key in keys}
-        pick = keys if len(keys) <= n_pole_keys else [
-            keys[j] for j in np.unique(np.linspace(0, len(keys) - 1, n_pole_keys).astype(int))]
-        fit: RationalFit = fit_auto(s, np.hstack([per_key[k] for k in pick]), tol)
-        by_key, err = {}, fit.rms_rel
-        for key in keys:
-            f = per_key[key]
+        per = {k: np.stack([st.get(rc, zero) for rc in ent], axis=1) for k, st in states.items()}
+        names = list(per)
+        pick = names if len(names) <= n_pole_states else [
+            names[j] for j in np.unique(np.linspace(0, len(names) - 1, n_pole_states).astype(int))]
+        fit: RationalFit = fit_auto(s, np.hstack([per[k] for k in pick]), tol)
+        by_state, err = {}, fit.rms_rel
+        for k, f in per.items():
+            sc = np.maximum(np.max(np.abs(f), axis=0), 1e-300)
             if fit.poles.size:
                 res, d = residues_for(s, f, fit.poles)
                 model = d[None, :] + (1.0 / (s[:, None] - fit.poles[None, :])) @ res.T
-                sc = np.maximum(np.max(np.abs(f), axis=0), 1e-300)
                 err = max(err, float(np.max(np.sqrt(np.mean(np.abs(model - f) ** 2, axis=0))
                                             / sc)))
             else:
                 res, d = np.zeros((len(ent), 0), complex), f.mean(axis=0)
-                sc = np.maximum(np.max(np.abs(f), axis=0), 1e-300)
                 err = max(err, float(np.max(np.max(np.abs(f - d[None, :]), axis=0) / sc)))
-            by_key[key] = (res, d)
-        models.append(ElementModel(e, ent, fit.poles, by_key, err))
+            by_state[k] = (res, d)
+        models.append(ElementModel(e, ent, fit.poles, by_state, err, slot,
+                                   None if slot is None else anchors))
     return models
 
 
 class _System:
     """Augmented envelope system for one carrier: unknowns [x (n), w (sum K_e * cols_e)]."""
+
+    max_cached = 16
 
     def __init__(self, engine, models, wc):
         self.n = engine.n
@@ -141,19 +176,26 @@ class _System:
 
     def lu(self, key, kind, dt):
         """LU of the step matrix: "dc" G, "be" C / dt + G, "bdf2" 3 C / (2 dt) + G."""
-        got = self._lu.get((key, kind))
+        got = self._lu.pop((key, kind), None)
         if got is None:
             g = self.G(key)
             a = {"dc": g, "be": self.C / dt + g, "bdf2": 1.5 * self.C / dt + g}[kind]
-            got = self._lu[(key, kind)] = spla.splu(a.tocsc())
+            got = spla.splu(a.tocsc())
+        # most recently used last; a long switch blend has a new state every step, so keep
+        # only a few factorisations (settled states recur and are found again)
+        self._lu[(key, kind)] = got
+        while len(self._lu) > self.max_cached:
+            self._lu.pop(next(iter(self._lu)))
         return got
 
     def G(self, key):
-        g = self._g.get(key)
-        if g is None:
+        g = self._g.pop(key, None)
+        if g is not None:
+            self._g[key] = g
+        else:
             r, c, v = [], [], []
             for m, off in zip(self.models, self.offsets, strict=True):
-                res, d = m.by_key[key]
+                res, d = m.coeffs(key)
                 nc = len(m.cols)
                 cidx = {col: j for j, col in enumerate(m.cols)}
                 for n_e, (row, col) in enumerate(m.entries):
@@ -167,6 +209,8 @@ class _System:
             g = self.G_fixed + sp.csr_matrix((np.asarray(v, dtype=complex), (r, c)),
                                              shape=(self.size, self.size))
             self._g[key] = g = g.tocsc()
+            while len(self._g) > self.max_cached:
+                self._g.pop(next(iter(self._g)))
         return g
 
 
@@ -209,6 +253,13 @@ def integrate(env, dt: float, stop: float | None = None, fit_bw: float | None = 
         wc = 2 * math.pi * fc
         models = fit_elements(env, first, wc, omega, tol)
         all_models.append({"fit_bw_hz": bw, "models": models})
+        bad = [f"{m.element.name} ({m.err:.1e})" for m in models if m.err > 10 * tol]
+        if bad:
+            warnings.warn(
+                f"carrier {fc:g} Hz: rational fits over +-{bw:g} Hz miss tol {tol:g} by more "
+                f"than 10x for {', '.join(bad)}; envelope content where these fits are poor "
+                "is not trustworthy (a narrower fit_bw, i.e. a slower envelope, helps)",
+                stacklevel=3)
         sysm = _System(env.engine, models, wc)
         b = np.zeros((t.size, sysm.size), dtype=complex)
         for k, s in enumerate(env.sources):

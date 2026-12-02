@@ -83,3 +83,19 @@ def test_sparameter_block_follows_the_lumped_filter():
     qs = lumped.run(40e-9, rf_points=401).rf
     vq = np.interp(a.t, qs.t, np.abs(qs.phasor("OUT")))
     assert np.max(np.abs(vq - np.abs(va))) / np.max(np.abs(va)) > 0.1
+
+
+def test_switch_blend_from_settled_states_matches_quasi_static():
+    # a memoryless switch: mid-blend states are rebuilt from the settled throws (rf_anchors),
+    # and a network with no memory must give the quasi-static envelope at every step
+    from tests.test_rf_envelope import spdt
+
+    r = spdt().run(2e-6, rf_points=201)
+    d = r.rf.dynamic(5e-9)
+    states = {k[0] for k in d.keys}
+    assert any(0.0 < k[2] < 1.0 for k in states)  # the run passes through blend states
+    for node in ("O1", "O2"):
+        dyn = d.v(node).y
+        # each step uses the states at its midpoint
+        qs = np.array([r.rf.v(node).at(float(t) - (2.5e-9 if t > 0 else 0.0)) for t in d.t])
+        assert np.max(np.abs(dyn - qs)) < 1e-9 * np.max(np.abs(qs)) + 1e-12
