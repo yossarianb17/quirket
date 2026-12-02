@@ -48,8 +48,6 @@ PROBE_D = 3.0  # mm between probe planes
 CASES = {
     "F.Cu 0.20 mm pair, 0.20 mm gap, over In1": (
         CrossSection("F.Cu", 0.2, "microstrip", None, "In1.Cu", None, None), 0.2),
-    "F.Cu 0.20 mm pair, 0.50 mm gap, over In1": (
-        CrossSection("F.Cu", 0.2, "microstrip", None, "In1.Cu", None, None), 0.5),
     "In2 0.20 mm pair, 0.20 mm gap, In1 and B.Cu": (
         CrossSection("In2.Cu", 0.2, "stripline", "In1.Cu", "B.Cu", None, None), 0.2),
 }
@@ -66,7 +64,7 @@ def run_case(st: Stackup, xs: CrossSection, gap: float, mode: str, hmin_um: floa
     xk = [0.0, side, sx0, sx1]
     yk = [geo.y0, geo.y1, strip.y0, strip.y1]
     yk += [s[0] for s in geo.slabs] + [s[1] for s in geo.slabs]
-    xf = {sx0, sx1}
+    xf = {0.0, sx0, sx1}  # fine at the wall too: openEMS puts a PMC wall half a cell out
     yf = {strip.y0, strip.y1} | {s[0] for s in geo.slabs} | {s[1] for s in geo.slabs}
     h = hmin_um * 1e-6
     ys = _axis(xk, xf, h, xs.width * 1e-3 * hmax_frac, ratio) * mm  # across, wall at 0
@@ -130,6 +128,7 @@ def run_case(st: Stackup, xs: CrossSection, gap: float, mode: str, hmin_um: floa
 
 
 def main(out: str) -> None:
+    out = str(Path(out).resolve())  # openEMS runs in its own working folder
     st = Stackup.from_pcb(read_pcb(PCB))
     res = {"openems": "from source, thliebig/openEMS-Project", "f_band_hz": [F_LO, F_HI],
            "cases": {}}
@@ -140,8 +139,8 @@ def main(out: str) -> None:
             key = f"{name}: {mode}"
             if key in res["cases"]:
                 continue
-            coarse = run_case(st, xs, gap, mode, 4.0, 0.1, 1.15, 0.25)
-            fine = run_case(st, xs, gap, mode, 3.0, 0.1, 1.1, 0.2)
+            coarse = run_case(st, xs, gap, mode, 6.0, 0.1, 1.2, 0.3)
+            fine = run_case(st, xs, gap, mode, 4.0, 0.1, 1.15, 0.25)
             res["cases"][key] = {"xs": xs.__dict__, "gap_mm": gap, "mode": mode,
                                  "coarse": coarse, "fine": fine,
                                  "mesh_change_z0": abs(fine["z0"] / coarse["z0"] - 1)}

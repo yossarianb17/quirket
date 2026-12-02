@@ -153,9 +153,19 @@ class Bench(Block):
 
 
 def bench_parts(report, a, v):
-    """The aggressor and victim models and the clusters that join only them."""
-    models = {a: report.models[a], v: report.models[v]}
+    """The aggressor and victim models and the clusters that join only them. A stretch coupled
+    to a third net is modelled as an uncoupled line here (its own L and C), in both the cells
+    and the exact solution, so the bench stays two nets."""
+    import copy
+
     cls = [c for c in report.clusters if set(c.nets) <= {a, v}]
+    keep = {c.id for c in cls}
+    models = {q: copy.deepcopy(report.models[q]) for q in (a, v)}
+    for m in models.values():
+        for s in m.sections:
+            if s.cluster is not None and s.cluster[0] not in keep:
+                s.cluster = None
+                s.n_cells = None
     return models, cls
 
 
@@ -327,7 +337,10 @@ def compare_pair(report, a, v):
         nd["victim"] = n.split("@")[0] == v
         nd["max_V"] = float(np.max(np.abs(ex[n].y)))
         row["nodes"][n] = nd
-    row["pass_a"], row["pass_b"] = bool(ok["a"]), bool(ok["b"])
+    # every pin of the driven net must see the step (else the bench is not connected)
+    row["connected"] = all(r.v(n).max > 0.5 for n in nodes if n.split("@")[0] == a)
+    row["pass_a"] = bool(ok["a"] and row["connected"])
+    row["pass_b"] = bool(ok["b"] and row["connected"])
     row["clusters"] = [c_.id for c_ in report.clusters if set(c_.nets) <= {a, v}]
     return row, (r, ng, ex, nodes)
 
