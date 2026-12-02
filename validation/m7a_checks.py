@@ -99,7 +99,7 @@ def main(argv=None):
         n += 1
         if d > worst:
             worst, wnet = d, r
-    checks.append({"check": f"A2 node voltages, {n} nets, max |dV| (V) (worst: {wnet})",
+    checks.append({"check": f"A2 node voltages, {n} nets, max abs dV (V) (worst: {wnet})",
                    "worst": worst, "tol": 1e-9, "pass": worst <= 1e-9 and n > 50})
     checks.append({"check": "A2b the same, against the solver tolerance (set after the scratch run)",
                    "worst": worst, "tol": 1e-5, "pass": worst <= 1e-5 and n > 50, "late": True})
@@ -118,7 +118,7 @@ def main(argv=None):
         d = max((abs(x[0] - y[0]) for x, y in zip(a_, b_)), default=0.0)
         if d > worst:
             worst, wnet = d, r
-    checks.append({"check": f"A3 digital edges, {n} nets, max |dt| (s) (worst: {wnet or '-'})",
+    checks.append({"check": f"A3 digital edges, {n} nets, max abs dt (s) (worst: {wnet or '-'})",
                    "worst": worst, "tol": 1e-15, "pass": worst <= 1e-15 and n > 10})
 
     saved = load(out / "revc_system.qres")

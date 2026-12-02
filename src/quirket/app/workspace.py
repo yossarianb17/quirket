@@ -77,7 +77,17 @@ class Workspace:
         if k == "empty":
             return {"kind": "empty", "name": self.root.name, "path": str(self.path),
                     "root": str(self.root), "boards": [], "links": [], "classes": {}}
-        return project_model(self.path)
+        try:
+            return project_model(self.path)
+        except Exception as e:  # noqa: BLE001 - shown in the app; the files stay editable
+            cfg = self.config()
+            specs = cfg.get("board", []) if k == "system" else [cfg.get("board", {})]
+            boards = [{"name": b.get("name", self.root.name), "kind": "error", "parts": [], "attached": [],
+                       "ports": {}, "source": next((str(b[x]) for x in ("project", "kicad", "netlist", "block",
+                                                                     "touchstone") if x in b), "")}
+                      for b in specs]
+            return {"kind": k, "name": self.root.name, "path": str(self.path), "root": str(self.root),
+                    "boards": boards, "links": [], "classes": {}, "error": f"{type(e).__name__}: {e}"}
 
     # editing -------------------------------------------------------------------------------
     def _text(self) -> str:
@@ -117,7 +127,11 @@ class Workspace:
                 if isinstance(tomllib.load(f).get("board"), list):
                     raise ValueError(f"{src} is itself a system; import its boards one at a time")  # noqa: TRY004
         elif suf == ".kicad_pro":
-            entry = {"kicad": self._rel(src)}
+            from quirket.io.kicad import find_kicad_cli
+
+            nets = [p for d in (src.parent, src.parent / "build") for p in d.glob(src.stem + ".net")]
+            # without kicad-cli the schematic cannot be read; a netlist exported beside it can
+            entry = {"netlist": self._rel(nets[0])} if nets and find_kicad_cli() is None else {"kicad": self._rel(src)}
             pcb = src.with_suffix(".kicad_pcb")
             if pcb.exists():
                 entry["pcb"] = self._rel(pcb)

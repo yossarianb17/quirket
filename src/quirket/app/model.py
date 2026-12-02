@@ -179,6 +179,7 @@ def project_model(path) -> dict:
                 if sub is not None:
                     sub.build()
                     b = _board_from_project(name, sub, c, classes, prefix)
+                    b["kind"] = info["kind"]
                 else:
                     b = {"name": name, "kind": "kicad", "parts": [], "attached": []}
             else:
