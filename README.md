@@ -144,6 +144,12 @@ rx.residual_phase_var()         # linear prediction of the phase error the loop 
 Checks against closed forms (mask integral, the loop's linear error transfer, QPSK with a
 Gaussian phase error): `python validation/m6e2_sync_checks.py`.
 
+With `[layout]` modelling a board's RF nets, `[rf] board_lines = true` turns each RF-only net's
+routed segments into distributed lines (`quirket.rf.board`): the field-solved cross-section's
+Z0 and eps_eff, microstrip dispersion, conductor and dielectric loss, instead of lumped cells.
+Checks against openEMS over 3 to 10 GHz: `python validation/m6d_checks.py` (bench:
+`validation/benches/openems_rf_lines.py`).
+
 ## Direction
 
 - Our own modified-nodal-analysis (MNA) core with implicit, variable-step integration and
