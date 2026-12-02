@@ -10,6 +10,8 @@ from __future__ import annotations
 import inspect
 from pathlib import Path
 
+import numpy as np
+
 from quirket.core.block import Analog, Digital, Param
 
 KINDS = {"part library": "library", "passive": "passive", "pull (digital)": "passive",
@@ -154,7 +156,19 @@ def _board_from_project(name, pr, circuit, classes, prefix=""):
     fixtures = [dict(f) for f in pr.config.get("fixture", [])]
     return {"name": name, "kind": "project", "source": str(pr.path), "pcb": str(pcb or ""),
             "sch": str(sch or ""), "parts": parts, "attached": attached, "fixtures": fixtures,
-            "supplies": pr.config.get("supply", [])}
+            "supplies": pr.config.get("supply", []), "overrides": pr.config.get("params", {}),
+            "stimulus": pr.config.get("stimulus", {}), "stop_auto": pr.stop_auto}
+
+
+def touchstone_summary(net, n: int = 48) -> dict:
+    """Frequency range and a coarse |S21| (or |S11| for one port) in dB, for the board box."""
+    f = np.asarray(net.f, dtype=float)
+    k = np.unique(np.linspace(0, f.size - 1, min(n, f.size)).round().astype(int))
+    s = net.s[k, 1, 0] if net.n_ports > 1 else net.s[k, 0, 0]
+    db = 20 * np.log10(np.maximum(np.abs(s), 1e-10))
+    return {"fmin": float(f[0]), "fmax": float(f[-1]), "points": int(f.size), "ports": int(net.n_ports),
+            "trace": "S21" if net.n_ports > 1 else "S11",
+            "f": [float(x) for x in f[k]], "db": [round(float(x), 3) for x in db]}
 
 
 def _strip(nets, prefix):
@@ -192,6 +206,8 @@ def project_model(path) -> dict:
                                    "params": {k: _jsonable(v) for k, v in blk._params.items()}})
                 b = {"name": name, "kind": info["kind"], "source": info["source"], "parts": [],
                      "attached": blocks, "params": info.get("params", {})}
+                if info["kind"] == "touchstone":
+                    b["touchstone"] = touchstone_summary(c.blocks[info["blocks"][0]].network)
             b["ports"] = {p: _strip(pins, prefix) for p, pins in info["ports"].items()}
             boards.append(b)
         links = c.hierarchy["links"]
@@ -205,5 +221,5 @@ def project_model(path) -> dict:
         b["ports"] = {p["ref"]: p["pins"] for p in b["parts"] if p["kind"] == "port"}
         boards, links, kind = [b], [], "project"
     return {"kind": kind, "name": getattr(pr, "name", root.name), "path": str(pr.path),
-            "root": str(root), "boards": boards, "links": links,
+            "root": str(root), "boards": boards, "links": links, "run": dict(pr.config.get("run", {})),
             "classes": {k: class_info(v, root) for k, v in classes.items()}}

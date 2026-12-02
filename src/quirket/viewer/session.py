@@ -128,7 +128,7 @@ def list_dir(path: str = "") -> dict:
                 kind = "project" if (e / "quirket.toml").exists() else (
                     "kicad" if any(e.glob("*.kicad_pro")) else "dir")
                 items.append({"name": e.name, "path": str(e), "kind": kind})
-            elif e.suffix in (".qres", ".toml", ".kicad_pro", ".net") or re.fullmatch(r"\.s\d+p", e.suffix.lower()):
+            elif e.suffix in (".qres", ".toml", ".kicad_pro", ".net", ".csv") or re.fullmatch(r"\.s\d+p", e.suffix.lower()):
                 items.append({"name": e.name, "path": str(e), "kind": e.suffix[1:].lower()})
         except OSError:
             continue

@@ -37,7 +37,7 @@ def toml_key(k: str) -> str:
 
 def _tables(text: str):
     """(start, end, header) of every table in the text, by line."""
-    heads = [(m.start(), m.group(0).strip()) for m in re.finditer(r"(?m)^\s*\[\[?[^\]\n]+\]\]?[ \t]*(#.*)?$", text)]
+    heads = [(m.start(), m.group(0).strip()) for m in re.finditer(r"(?m)^[ \t]*\[\[?[^\]\n]+\]\]?[ \t]*(#.*)?$", text)]
     out = []
     for i, (s, h) in enumerate(heads):
         e = heads[i + 1][0] if i + 1 < len(heads) else len(text)
@@ -198,6 +198,189 @@ class Workspace:
                 return
         raise ValueError(f"no board {name!r}")
 
+    # settings ------------------------------------------------------------------------------
+    def set_table(self, header: str, values: dict, file: Path | None = None) -> dict:
+        """Set keys of a single table (``[run]``) in a quirket.toml, keeping its other keys
+        and comments; a value of None removes the key. Creates the table if needed."""
+        f = Path(file) if file else self.path
+        text = f.read_text(encoding="utf-8") if f.exists() else ""
+        tabs = [(s, e) for s, e, h in _tables(text) if h == header]
+        if tabs:
+            s, e = tabs[0]
+            seg = text[s:e]
+        else:
+            text = text.rstrip("\n") + "\n" if text else ""
+            seg = f"\n{header}\n" if text else f"{header}\n"
+            s = e = len(text)
+        for k, v in values.items():
+            pat = re.compile(rf"(?m)^{re.escape(toml_key(k))}\s*=.*\n?")
+            line = f"{toml_key(k)} = {toml_value(v)}\n" if v is not None and v != "" else ""
+            if pat.search(seg):
+                seg = pat.sub(lambda _m, line=line: line, seg, count=1)
+            elif line:
+                end = len(seg.rstrip(" \t\n"))  # after the table's last line, before blank lines
+                seg = seg[:end] + "\n" + line.rstrip("\n") + (seg[end:] or "\n")
+        new = text[:s] + seg + text[e:]
+        tomllib.loads(new)
+        f.write_text(new, encoding="utf-8")
+        return {"file": str(f)}
+
+    def _set_board_key(self, board: str, key: str, value) -> str:
+        """The system text with ``key = value`` set (None or empty: removed) in ``board``'s table."""
+        text = self._text()
+        for s, e, h in _tables(text):
+            seg = text[s:e]
+            if h == "[[board]]" and re.search(rf'(?m)^name\s*=\s*"{re.escape(board)}"', seg):
+                seg = re.sub(rf"(?m)^{re.escape(key)}\s*=.*\n", "", seg)
+                if value:
+                    m = re.search(r"(?m)^name\s*=.*\n", seg)
+                    seg = seg[:m.end()] + f"{key} = {toml_value(value)}\n" + seg[m.end():]
+                return text[:s] + seg + text[e:]
+        raise ValueError(f"no board {board!r}")
+
+    def _check_system(self, new: str):
+        from quirket.system import System
+
+        try:
+            System(self.path, tomllib.loads(new)).build()
+        except Exception as e:  # noqa: BLE001 - any build error is shown in the app
+            raise ValueError(f"not saved, the system would not build: {type(e).__name__}: {e}") from None
+
+    def set_board_params(self, board: str, params: dict) -> dict:
+        """``params = {...}`` of a Python board in the system file."""
+        new = self._set_board_key(board, "params", params)
+        self._check_system(new)  # refuse params the board rejects
+        self._write(new)
+        return {"board": board, "params": params}
+
+    def _board_spec(self, board: str | None) -> dict:
+        if self.kind() != "system":
+            return {}
+        spec = next((b for b in self.config().get("board", []) if b.get("name") == board), None)
+        if spec is None:
+            raise ValueError(f"no board {board!r}")
+        return spec
+
+    def set_part_params(self, board: str | None, ref: str, values: dict) -> dict:
+        """Parameter overrides of one part (``[params.REF]``), in the file that describes the
+        board; values of None or "" go back to the block's default. A name the part's blocks do
+        not have is refused (the library would otherwise ignore it without a word)."""
+        spec = self._board_spec(board)
+        keys = [k for k, v in values.items() if v is not None and v != ""]
+        if spec and "project" not in spec:
+            if not any(k in spec for k in ("kicad", "netlist")):
+                raise ValueError(f"board {board!r} has no parts with parameters")
+            allp = dict(spec.get("params", {}))
+            cur = {**allp.get(ref, {}), **values}
+            cur = {k: v for k, v in cur.items() if v is not None and v != ""}
+            if cur:
+                allp[ref] = cur
+            else:
+                allp.pop(ref, None)
+            new = self._set_board_key(board, "params", allp)
+            from quirket.system import System
+
+            sysm = System(self.path, tomllib.loads(new))
+            try:
+                c = sysm.build()
+            except Exception as e:  # noqa: BLE001 - any build error is shown in the app
+                raise ValueError(f"not saved, the system would not build: {type(e).__name__}: {e}") from None
+            row = next((r for b, r in sysm.rows if b == board and r.ref == ref), None)
+            _check_keys(ref, keys, [c.blocks[f"{board}/{x}"] for x in (row.blocks if row else [])])
+            self._write(new)
+            return {"file": str(self.path), "params": cur}
+        f = self.board_toml(board)
+        old = f.read_text(encoding="utf-8")
+        self.set_table(f"[params.{toml_key(ref)}]", values, f)
+        try:
+            from quirket import project as qp
+
+            if self.kind() == "system":
+                from quirket.system import System
+
+                sysm = System(self.path, self.config())
+                c, rows = sysm.build(), [r for b, r in sysm.rows if b == board]
+                pre = f"{board}/"
+            else:
+                pr = qp.load(f)
+                c, rows, pre = pr.build(), pr.rows, ""
+            row = next((r for r in rows if r.ref == ref), None)
+            _check_keys(ref, keys, [c.blocks[pre + x] for x in (row.blocks if row else [])])
+        except Exception as e:  # noqa: BLE001 - any build error is shown in the app
+            f.write_text(old, encoding="utf-8")
+            raise ValueError(f"not saved: {e}") from None
+        return {"file": str(f)}
+
+    def board_toml(self, board: str | None) -> Path:
+        """The quirket.toml that describes ``board``: the board's own project file for a
+        project board in a system, else the open file."""
+        if not board or self.kind() != "system":
+            return self.path
+        spec = next((b for b in self.config().get("board", []) if b.get("name") == board), None)
+        if spec is None:
+            raise ValueError(f"no board {board!r}")
+        if "project" in spec:
+            p = (self.root / spec["project"]).resolve()
+            return p / "quirket.toml" if p.is_dir() else p
+        return self.path
+
+    def set_supplies(self, board: str | None, supplies: list) -> dict:
+        """Replace the ``[[supply]]`` tables of a board's quirket.toml (name, net, volts)."""
+        spec = self._board_spec(board)
+        if spec and "project" not in spec:
+            if not any(k in spec for k in ("kicad", "netlist")):
+                raise ValueError(f"board {board!r} takes no supplies")
+            rows = [{"name": str(sp.get("name", "")).strip(), "net": str(sp.get("net", "")).strip(),
+                     "volts": _volts(sp)} for sp in supplies]
+            if any(not r["name"] or not r["net"] for r in rows):
+                raise ValueError("each supply needs a name and a net")
+            new = self._set_board_key(board, "supply", rows)
+            self._check_system(new)
+            self._write(new)
+            return {"file": str(self.path), "supplies": len(rows)}
+        f = self.board_toml(board)
+        text = f.read_text(encoding="utf-8")
+        tabs = [(s, e) for s, e, h in _tables(text) if h == "[[supply]]"]
+        rows = []
+        for sp in supplies:
+            name, net = str(sp.get("name", "")).strip(), str(sp.get("net", "")).strip()
+            if not _NAME.match(name.replace("-", "_")) or not net:
+                raise ValueError(f"supply {name or '?'}: give a name and a net")
+            rows.append(f"[[supply]]\nname = {toml_value(name)}\nnet = {toml_value(net)}\n"
+                        f"volts = {toml_value(_volts(sp))}\n")
+        block = "\n".join(rows)
+        if tabs:
+            first = tabs[0][0]
+            for s, e in reversed(tabs):
+                text = text[:s] + text[e:]
+            head = text[:first].rstrip("\n")
+            text = (head + "\n\n" if head else "") + block + ("\n" if block else "") + text[first:].lstrip("\n")
+        elif block:
+            text = text.rstrip("\n") + "\n\n" + block
+        tomllib.loads(text)
+        f.write_text(text, encoding="utf-8")
+        return {"file": str(f), "supplies": len(rows)}
+
+    def toml_files(self) -> list[str]:
+        """quirket.toml files the app may show and edit: the open one, and each project board's."""
+        out = [str(self.path)]
+        if self.kind() == "system":
+            for b in self.config().get("board", []):
+                if "project" in b:
+                    out.append(str(self.board_toml(b["name"])))
+        return out
+
+    def save_toml(self, file: str, text: str) -> dict:
+        f = Path(file).resolve()
+        if str(f) not in self.toml_files():
+            raise ValueError(f"{file}: not a quirket.toml of this workspace")
+        try:
+            tomllib.loads(text)
+        except tomllib.TOMLDecodeError as e:
+            raise ValueError(f"TOML: {e}") from None
+        f.write_text(text, encoding="utf-8")
+        return {"file": str(f)}
+
     # blocks --------------------------------------------------------------------------------
     def block_template(self, board: str, ref: str) -> dict:
         part = self._part(board, ref)
@@ -275,6 +458,27 @@ class Workspace:
             raise ValueError(f"{file} does not exist")
         f.write_text(code, encoding="utf-8")
         return {"file": self._rel(f)}
+
+
+def _check_keys(ref, keys, blocks):
+    if not blocks:
+        raise ValueError(f"{ref} has no blocks to give parameters to")
+    bad = [k for k in keys if not any(k in getattr(b, "_params", {}) for b in blocks)]
+    if bad:
+        names = sorted({k for b in blocks for k in getattr(b, "_params", {})})
+        raise ValueError(f"{ref} has no parameter {bad[0]!r}; it has {', '.join(names)}")
+
+
+def _volts(sp) -> float:
+    import math
+
+    try:
+        v = float(sp.get("volts"))
+    except (TypeError, ValueError):
+        v = math.nan
+    if not math.isfinite(v):
+        raise ValueError(f"supply {sp.get('name') or '?'}: volts must be a number")
+    return v
 
 
 def _natural(s):

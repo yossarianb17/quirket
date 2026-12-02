@@ -323,6 +323,23 @@ class Runs:
     def __init__(self):
         self.active: dict[str, dict] = {}
         self._lock = threading.Lock()
+        self._procs: dict[str, subprocess.Popen] = {}
+        self._cancelled: set[str] = set()
+
+    def cancel(self, rid: str) -> dict:
+        """Stop a run in progress; its folder keeps a manifest with status "cancelled"."""
+        man = self.active.get(rid)
+        if man is None or man["status"] != "running":
+            raise ValueError(f"run {rid!r} is not running")
+        self._cancelled.add(rid)
+        p = self._procs.get(rid)
+        if p is not None:
+            p.terminate()
+            try:
+                p.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                p.kill()
+        return {"id": rid, "status": "cancelling"}
 
     def start(self, project_path: Path, test: str, params: dict) -> dict:
         if test not in RUNNERS:
@@ -350,19 +367,27 @@ class Runs:
         # whatever the app has imported, and the app stays responsive while it runs
         t = time.time()
         try:
-            p = subprocess.run([sys.executable, "-m", "quirket.app.runs", str(project_path), str(out),
-                                man["test"], json.dumps(man["params"])],
-                               capture_output=True, text=True, check=False)
+            p = subprocess.Popen([sys.executable, "-m", "quirket.app.runs", str(project_path), str(out),
+                                  man["test"], json.dumps(man["params"])],
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            self._procs[man["id"]] = p
+            if man["id"] in self._cancelled:  # cancelled before the process started
+                p.terminate()
+            _stdout, stderr = p.communicate()
             res = json.loads((out / "_result.json").read_text()) if (out / "_result.json").exists() else None
-            if p.returncode != 0 or res is None or "error" in res:
-                err = (res or {}).get("error") or (p.stderr.strip().splitlines() or ["the run stopped"])[-1]
+            if man["id"] in self._cancelled:
+                man.update(status="cancelled", error="cancelled from the app")
+            elif p.returncode != 0 or res is None or "error" in res:
+                err = (res or {}).get("error") or (stderr.strip().splitlines() or ["the run stopped"])[-1]
                 man.update(status="failed", error=err)
             else:
                 man.update(res, status="done")
         except Exception as e:  # noqa: BLE001 - reported in the run's manifest and the app
             traceback.print_exc()
             man.update(status="failed", error=f"{type(e).__name__}: {e}")
+        self._procs.pop(man["id"], None)
         (out / "_result.json").unlink(missing_ok=True)
+        (out / "_progress.json").unlink(missing_ok=True)
         man["seconds"] = round(time.time() - t, 2)
         _write(out, man)
 
@@ -386,6 +411,12 @@ class Runs:
             raise ValueError(f"no run {rid!r}")
         man = json.loads((d / "manifest.json").read_text())
         man["dir"] = str(d)
+        if man.get("status") == "running":
+            if rid not in self.active:
+                man["status"] = "interrupted"
+            else:
+                man["progress"] = progress(d)
+                man["elapsed"] = round(time.time() - man.get("t0", time.time()), 1)
         return man
 
 
@@ -393,6 +424,7 @@ def worker(argv=None) -> int:
     """``python -m quirket.app.runs PROJECT OUT TEST PARAMS_JSON``: one run, in its own process."""
     a = argv if argv is not None else sys.argv[1:]
     project_path, out, test, params = Path(a[0]), Path(a[1]), a[2], json.loads(a[3])
+    _report_progress(out)
     try:
         res = RUNNERS[test](project_path, out, params)
     except Exception as e:  # noqa: BLE001 - handed back to the app as the run's error
@@ -400,6 +432,37 @@ def worker(argv=None) -> int:
         res = {"error": f"{type(e).__name__}: {e}"}
     (out / "_result.json").write_text(json.dumps(res, default=str))
     return 1 if "error" in res else 0
+
+
+def _report_progress(out: Path, every: float = 0.5):
+    """Write ``_progress.json`` (simulated time over stop time) while a transient runs, so the
+    app can show how far a run is. It only watches accepted steps; the results are unchanged."""
+    from quirket.core.engine import Engine
+
+    orig = Engine.run
+    last = [0.0]
+
+    def run(self, stop, record_idx, on_accept=None):
+        def hook(t, x):
+            now = time.time()
+            if now - last[0] >= every:
+                last[0] = now
+                tmp = out / "_progress.json.tmp"
+                tmp.write_text(json.dumps({"t": t, "stop": stop, "steps": self.stats["steps"]}))
+                tmp.replace(out / "_progress.json")
+            if on_accept:
+                on_accept(t, x)
+
+        return orig(self, stop, record_idx, hook)
+
+    Engine.run = run
+
+
+def progress(out: Path) -> dict | None:
+    try:
+        return json.loads((Path(out) / "_progress.json").read_text())
+    except (OSError, ValueError):
+        return None
 
 
 def _write(out: Path, man: dict):

@@ -16,8 +16,10 @@ REVC = ROOT / "boards" / "rs422_uart_revC"
 
 
 @pytest.fixture
-def app(tmp_path):
+def app(tmp_path, monkeypatch):
     from quirket.app.api import AppState
+
+    monkeypatch.setenv("QUIRKET_HOME", str(tmp_path / "home"))  # the recent-workspaces list
     from quirket.viewer import serve
 
     state = AppState()
@@ -250,3 +252,116 @@ def test_verify_against_ngspice(app):
     m = _wait(call, call("/api/app/run", {"test": "verify", "params": {"nets": "ch/TXA, ch/RXA"}})["id"])
     assert m["status"] == "done", m.get("error")
     assert m["summary"]["pass"] and "reference.cir" in m["files"]
+
+
+# ---- follow-ups: settings, undo, cancel, start page -------------------------------------------
+def test_set_table_keeps_comments_and_places_keys_in_the_table(tmp_path):
+    import tomllib
+
+    from quirket.app.workspace import Workspace
+
+    f = tmp_path / "quirket.toml"
+    f.write_text('[board]\nnetlist = "x.net"\n\n[run]  # how long\nstop = 2e-05\n\n[[supply]]\nname = "V5"\n'
+                 'net = "+5V"\nvolts = 5.0\n')
+    ws = Workspace(tmp_path)
+    ws.set_table("[run]", {"reltol": 1e-4, "stop": None})
+    text = f.read_text()
+    assert "[run]  # how long\nreltol = 0.0001\n\n[[supply]]" in text
+    ws.set_table("[params.U1]", {"baud": 9600})
+    cfg = tomllib.loads(f.read_text())
+    assert cfg["run"] == {"reltol": 1e-4} and cfg["params"] == {"U1": {"baud": 9600}}
+    assert cfg["supply"][0]["volts"] == 5.0
+    ws.set_supplies(None, [{"name": "V5", "net": "+5V", "volts": "5.1"}, {"name": "V3", "net": "+3V3", "volts": 3.3}])
+    cfg = tomllib.loads(f.read_text())
+    assert [s["volts"] for s in cfg["supply"]] == [5.1, 3.3] and cfg["run"] == {"reltol": 1e-4}
+    with pytest.raises(ValueError, match="volts"):
+        ws.set_supplies(None, [{"name": "V5", "net": "+5V", "volts": "five"}])
+
+
+def test_settings_undo_and_redo(app, tmp_path):
+    call, tmp, _ = app
+    ws = _ws_channel(tmp)
+    before = (ws / "quirket.toml").read_text()
+    call("/api/app/open", {"path": str(ws)})
+    assert call("/api/app/history") == {"undo": None, "redo": None}
+    r = call("/api/app/set_run", {"values": {"reltol": "1e-4", "method": "gear2"}})
+    assert r["history"]["undo"] == "run settings"
+    assert call("/api/app/model")["run"] == {"stop": 1.6e-5, "reltol": 1e-4, "method": "gear2"}
+    assert "positive number" in call("/api/app/set_run", {"values": {"reltol": "-1"}})["error"]
+    assert "trap or gear2" in call("/api/app/set_run", {"values": {"method": "euler"}})["error"]
+    r = call("/api/app/set_board_params", {"board": "ch", "params": {"length": "2.0", "baud": "1000000",
+                                                                      "n_bytes": "1", "model": '"lossless"'}})
+    assert call("/api/app/model")["boards"][0]["params"]["length"] == 2.0
+    assert "would not build" in call("/api/app/set_board_params", {"board": "ch", "params": {"nope": "1"}})["error"]
+    assert call("/api/app/undo", {})["label"] == "parameters of ch"
+    assert call("/api/app/undo", {})["label"] == "run settings"
+    assert (ws / "quirket.toml").read_text() == before
+    assert "nothing to undo" in call("/api/app/undo", {})["error"]
+    assert call("/api/app/redo", {})["redo"] == "parameters of ch"
+    (ws / "quirket.toml").write_text((ws / "quirket.toml").read_text() + "# edited elsewhere\n")
+    assert "has changed since" in call("/api/app/undo", {})["error"]  # never overwrite someone else's edit
+
+
+def test_part_parameters_and_raw_toml_from_the_app(app):
+    import tomllib
+
+    call, tmp, _ = app
+    ws = tmp / "revc"
+    shutil.copytree(REVC, ws, ignore=shutil.ignore_patterns("runs"))
+    call("/api/app/open", {"path": str(ws)})
+    r = call("/api/app/set_part_params", {"ref": "U1", "values": {"t_pd": "2e-8"}})
+    assert "error" not in r, r
+    assert tomllib.loads((ws / "quirket.toml").read_text())["params"]["U1"] == {"t_pd": 2e-8}
+    b = call("/api/app/model")["boards"][0]
+    assert b["overrides"]["U1"] == {"t_pd": 2e-8}
+    assert all(x["params"]["t_pd"] == 2e-8 for x in next(p for p in b["parts"] if p["ref"] == "U1")["blocks"])
+    assert "not saved" in call("/api/app/set_part_params", {"ref": "U1", "values": {"nope": "1"}})["error"]
+    assert tomllib.loads((ws / "quirket.toml").read_text())["params"]["U1"] == {"t_pd": 2e-8}  # put back
+    files = call("/api/app/toml")["files"]
+    assert [Path(f["path"]).name for f in files] == ["quirket.toml"]
+    assert "TOML" in call("/api/app/save_toml", {"file": files[0]["path"], "text": "[run\n"})["error"]
+    assert "not a quirket.toml" in call("/api/app/save_toml", {"file": str(tmp / "x.toml"), "text": ""})["error"]
+    call("/api/app/save_toml", {"file": files[0]["path"], "text": files[0]["text"] + "\n# note\n"})
+    assert call("/api/app/undo", {})["label"] == "edit quirket.toml"
+    assert call("/api/app/undo", {})["label"] == "parameters of U1"
+    assert (ws / "quirket.toml").read_text() == (REVC / "quirket.toml").read_text()
+
+
+def test_cancel_a_run_in_progress(app):
+    import time
+
+    call, tmp, _ = app
+    ws = _ws_channel(tmp, n_bytes=16)
+    (ws / "quirket.toml").write_text((ws / "quirket.toml").read_text().replace("stop = 1.6e-5", "stop = 1e-3"))
+    call("/api/app/open", {"path": str(ws)})
+    rid = call("/api/app/run", {"test": "transient"})["id"]
+    for _ in range(100):  # until the run reports how far it is
+        m = call("/api/app/run?id=" + rid)
+        if m.get("progress"):
+            break
+        time.sleep(0.1)
+    assert m["status"] == "running" and 0 < m["progress"]["t"] < m["progress"]["stop"] == pytest.approx(1e-3)
+    assert call("/api/app/cancel", {"id": rid})["status"] == "cancelling"
+    m = _wait(call, rid)
+    assert m["status"] == "cancelled" and not (Path(m["dir"]) / "_progress.json").exists()
+    assert "not running" in call("/api/app/cancel", {"id": rid})["error"]
+    assert call("/api/app/runs")["runs"][0]["status"] == "cancelled"
+
+
+def test_start_page_lists_recent_workspaces_and_examples(app):
+    call, tmp, _ = app
+    ws = _ws_channel(tmp)
+    call("/api/app/open", {"path": str(ws)})
+    st = call("/api/app/start")
+    assert st["recent"][0]["path"] == str(ws.resolve())
+    assert {"revc_system", "rs422_uart_revC", "m1_channel"} <= {e["name"] for e in st["examples"]}
+
+
+def test_touchstone_board_summary_for_the_system_view(tmp_path):
+    from quirket.app.workspace import Workspace
+
+    (tmp_path / "half.s2p").write_text("# GHz S RI R 50\n1 0 0 0.5 0 0.5 0 0 0\n3 0 0 0.5 0 0.5 0 0 0\n")
+    (tmp_path / "quirket.toml").write_text('[[board]]\nname = "a"\ntouchstone = "half.s2p"\n')
+    t = Workspace(tmp_path).model()["boards"][0]["touchstone"]
+    assert (t["fmin"], t["fmax"], t["ports"], t["trace"]) == (1e9, 3e9, 2, "S21")
+    assert t["db"] == [pytest.approx(-6.0206, abs=1e-3)] * 2

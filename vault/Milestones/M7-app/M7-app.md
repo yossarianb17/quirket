@@ -22,6 +22,7 @@ that drive new tools and grow the block library.
 - 2026-12-01: "the blocks are organized roughly how the are on the board" with an option "organized by block type"
 - 2026-12-01: "get working through all these" (stages A to E)
 - 2026-12-02: "the tolerance is ok" (stage A voltage check A2b, 1e-5 V)
+- 2026-12-02: "run those suggestions. also take a pass from a UX perspective" (cancel, edit settings, undo)
 
 ## Stages and gates (proposed, confirmed: no)
 | Stage | Scope | Gate (reference, tolerance) | Status |
@@ -31,6 +32,7 @@ that drive new tools and grow the block library.
 | C | System view: zoomable blocks, layout by board / type / schematic, connect boards by hand | each net drawn between exactly its parts; each link drawn once | done (drawn by construction; model checked in `tests/test_app.py`) |
 | D | Tests and Results: test picker, run library, viewer tabs | app-started run equals the CLI run | done: [[Run 20261202-m7d-checks]] |
 | E | Verification tests (block or board vs a reference file), compare runs | M1 channel through the app's Verify reproduces the M1 gate (rev C has no ngspice reference; see [[App - verification]]) | [[Run 20261202-m7e-checks]] |
+| F | Editing from the app (settings, raw TOML), undo, cancel with progress, UX pass | app run still equals the CLI run with the progress hook (exact) | [[Run 20261202-m7d-recheck]] |
 
 ## Design today
 - Workflow, answers, technology: [[App - plan]]
@@ -39,6 +41,7 @@ that drive new tools and grow the block library.
 - App page, actions, files it writes: [[App - shell]]
 - Tests, run folders and manifests, results: [[App - tests and results]]
 - Verify (ngspice, CSV, Touchstone) and Compare: [[App - verification]]
+- Settings forms, raw TOML, undo, cancel, UX pass: [[App - editing and UX]]
 
 ## Open items
 - [x] Sam accepted A2b (1e-5 V) as the stage A voltage check (2026-12-02)
