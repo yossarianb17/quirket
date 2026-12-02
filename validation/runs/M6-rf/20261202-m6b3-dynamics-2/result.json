@@ -1,0 +1,54 @@
+{
+ "commit": "11cd98cb2f",
+ "checks": [
+  {
+   "check": "D1 lumped band-pass vs ngspice transient, every node (of peak)",
+   "worst": 0.00017944291302244227,
+   "tol": 0.001,
+   "pass": true
+  },
+  {
+   "check": "D1 same, quasi-static envelope (B1), for comparison",
+   "worst": 0.39253722418516324,
+   "tol": null,
+   "pass": true
+  },
+  {
+   "check": "D2 filter as an S-parameter block (4 poles, fit error 6.6e-05) vs ngspice lumped, IN and OUT (of peak)",
+   "worst": 0.00021191321822965317,
+   "tol": 0.001,
+   "pass": true
+  },
+  {
+   "check": "D3 75 ohm 1 ns line (4 poles) and band-pass vs ngspice T line, every node (of peak)",
+   "worst": 0.0007690751781629192,
+   "tol": 0.001,
+   "pass": true
+  },
+  {
+   "check": "D3 same, quasi-static envelope (B1), for comparison",
+   "worst": 0.5115352961000176,
+   "tol": null,
+   "pass": true
+  },
+  {
+   "check": "D4 SP2T switching instantly from the filter to a load at 60 ns vs ngspice, envelope at the carrier, every node (of its largest envelope)",
+   "worst": 0.0009934277833100389,
+   "tol": 0.002,
+   "pass": true
+  },
+  {
+   "check": "D4 same, quasi-static envelope (B1), for comparison",
+   "worst": 0.5374450483517326,
+   "tol": null,
+   "pass": true
+  },
+  {
+   "check": "D5 dynamic = quasi-static long after every change (relative)",
+   "worst": 4.770298315788529e-05,
+   "tol": 0.0002,
+   "pass": true
+  }
+ ],
+ "pass": true
+}
