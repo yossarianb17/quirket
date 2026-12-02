@@ -1040,7 +1040,8 @@ function dbChart(s){
   if (y1 - y0 < 20) y0 = y1 - 20;
   const Y = v => T + (y1 - Math.max(y0, Math.min(y1, v))) / (y1 - y0) * (Hc - T - B);
   let g = "";
-  for (let v = y0; v <= y1; v += (y1 - y0) / 5) g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(v) + 4}" text-anchor="end" fill="var(--quiet)" font-size="11">${Math.round(v)}</text>`;
+  const dy = y1 - y0 <= 60 ? 10 : 20;
+  for (let v = y0; v <= y1; v += dy) g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(v) + 4}" text-anchor="end" fill="var(--quiet)" font-size="11">${Math.round(v)}</text>`;
   const ticks = logx ? [] : [0, .25, .5, .75, 1].map(k => f[0] + k * (f[f.length - 1] - f[0]));
   if (logx) for (let e = Math.ceil(Math.log10(f[0])); e <= Math.log10(f[f.length - 1]); e++) ticks.push(10 ** e);
   for (const v of ticks) g += `<line x1="${X(v)}" x2="${X(v)}" y1="${T}" y2="${Hc - B}" stroke="var(--line)"/><text x="${X(v)}" y="${Hc - B + 16}" text-anchor="middle" fill="var(--quiet)" font-size="11">${fmt(v)}Hz</text>`;

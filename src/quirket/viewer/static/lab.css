@@ -90,3 +90,4 @@ input.txt.small{width:90px}
 .form td{border:0;padding:3px 6px}
 .card td .row input.txt{flex:1;width:0;min-width:60px}
 .card td .row .btn{flex:none}
+.card table td.sub:first-child{width:42%}
