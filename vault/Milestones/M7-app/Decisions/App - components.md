@@ -112,9 +112,24 @@ confirmed: no
 - **Who decided:** Claude, confirmed: no.
 - **Supersedes:** none
 
+## 2026-12-02: Board gaps become app features, not per-board workarounds
+
+- **What:** the private RF boards are test cases for the app, and for how Claude works with
+  it. When a board needs something the app cannot do, the fix goes into Quirket or the app,
+  with a test. No more hand-written per-board model files, wrapper modules, "through"
+  classes or one-off check scripts.
+- **Why:** Sam: "we need to stop doing these obfuscated workarounds: these boards are
+  somethign we are using to evaluate teh performance of the app and how you work with the
+  app. we should not be prioritizing the board results, we need to prioritize the good design
+  of the app".
+- **Who decided:** Sam, in his words above.
+- **Supersedes:** the hand-built SP4T model (`sp4t_band_select.py`, `sp4t_wrap.py`) and the
+  LNA's `in_data.py` as ways to get a board into the app.
+
 ## History
 | date | decision | replaced because | who |
 |---|---|---|---|
 | 2026-12-02 | as above | first entries | Sam (requirement), Claude (design), confirmed: no |
 | 2026-12-02 | PCB-only footprints listed as components | Sam: "are we missing some components down here?" | Claude, confirmed: no |
 | 2026-12-02 | Import from the PCB file when there is no netlist | SP4T had none; its hand model left parts out | Claude, confirmed: no |
+| 2026-12-02 | Board gaps become app features | Sam: "stop doing these obfuscated workarounds" | Sam |
