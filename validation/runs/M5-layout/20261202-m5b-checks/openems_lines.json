@@ -1,0 +1,153 @@
+{
+ "openems": "from source, thliebig/openEMS-Project",
+ "f_band_hz": [
+  500000000.0,
+  2000000000.0
+ ],
+ "cases": {
+  "F.Cu 0.20 mm microstrip over In1": {
+   "xs": {
+    "layer": "F.Cu",
+    "width": 0.2,
+    "kind": "microstrip",
+    "plane_above": null,
+    "plane_below": "In1.Cu",
+    "gap_left": null,
+    "gap_right": null,
+    "coverage": 1.0
+   },
+   "coarse": {
+    "z0": 71.94748080008881,
+    "z0_spread": 2.0392557262561866,
+    "delay_s_per_m": 5.723701656459161e-09,
+    "delay_spread": 1.2965718008362506e-10,
+    "delay_from_current_s_per_m": 5.730684575517147e-09,
+    "cells": 2456421,
+    "seconds": 305.0,
+    "hmin_um": 4.0,
+    "dx_mm": 0.1
+   },
+   "fine": {
+    "z0": 72.04316263699542,
+    "z0_spread": 2.112011048787082,
+    "delay_s_per_m": 5.722571911230986e-09,
+    "delay_spread": 1.256320504551536e-10,
+    "delay_from_current_s_per_m": 5.729549230150764e-09,
+    "cells": 4309440,
+    "seconds": 799.2,
+    "hmin_um": 3.0,
+    "dx_mm": 0.1
+   },
+   "mesh_change_z0": 0.0013298844635361018,
+   "mesh_change_delay": 0.00019738017387749274
+  },
+  "F.Cu 0.20 mm, GND fill 0.20 mm each side": {
+   "xs": {
+    "layer": "F.Cu",
+    "width": 0.2,
+    "kind": "microstrip",
+    "plane_above": null,
+    "plane_below": "In1.Cu",
+    "gap_left": 0.2,
+    "gap_right": 0.2,
+    "coverage": 1.0
+   },
+   "coarse": {
+    "z0": 64.51192596168954,
+    "z0_spread": 2.30020397078556,
+    "delay_s_per_m": 5.465945578147451e-09,
+    "delay_spread": 1.9067701336896366e-10,
+    "delay_from_current_s_per_m": 5.46600924726558e-09,
+    "cells": 3674481,
+    "seconds": 457.0,
+    "hmin_um": 4.0,
+    "dx_mm": 0.1
+   },
+   "fine": {
+    "z0": 64.60734557602068,
+    "z0_spread": 2.1418644782250382,
+    "delay_s_per_m": 5.46596478053827e-09,
+    "delay_spread": 1.9075844844320286e-10,
+    "delay_from_current_s_per_m": 5.4647078818244654e-09,
+    "cells": 6679632,
+    "seconds": 1378.1,
+    "hmin_um": 3.0,
+    "dx_mm": 0.1
+   },
+   "mesh_change_z0": 0.0014791003819634163,
+   "mesh_change_delay": 3.5130958668805334e-06
+  },
+  "In2 0.20 mm offset stripline, In1 and B.Cu": {
+   "xs": {
+    "layer": "In2.Cu",
+    "width": 0.2,
+    "kind": "stripline",
+    "plane_above": "In1.Cu",
+    "plane_below": "B.Cu",
+    "gap_left": null,
+    "gap_right": null,
+    "coverage": 1.0
+   },
+   "coarse": {
+    "z0": 57.652996008639256,
+    "z0_spread": 1.7393337418791575,
+    "delay_s_per_m": 6.847370970292743e-09,
+    "delay_spread": 1.514611738606201e-10,
+    "delay_from_current_s_per_m": 6.809346513041517e-09,
+    "cells": 5131530,
+    "seconds": 322.8,
+    "hmin_um": 4.0,
+    "dx_mm": 0.1
+   },
+   "fine": {
+    "z0": 57.72376189829077,
+    "z0_spread": 1.6915293699783547,
+    "delay_s_per_m": 6.847627053137162e-09,
+    "delay_spread": 1.4933820628944677e-10,
+    "delay_from_current_s_per_m": 6.809247528167414e-09,
+    "cells": 9109320,
+    "seconds": 936.0,
+    "hmin_um": 3.0,
+    "dx_mm": 0.1
+   },
+   "mesh_change_z0": 0.0012274451381659723,
+   "mesh_change_delay": 3.7398710472924535e-05
+  },
+  "F.Cu 0.50 mm microstrip over In1": {
+   "xs": {
+    "layer": "F.Cu",
+    "width": 0.5,
+    "kind": "microstrip",
+    "plane_above": null,
+    "plane_below": "In1.Cu",
+    "gap_left": null,
+    "gap_right": null,
+    "coverage": 1.0
+   },
+   "coarse": {
+    "z0": 45.75754779256531,
+    "z0_spread": 1.1277815341011603,
+    "delay_s_per_m": 5.958538549789964e-09,
+    "delay_spread": 1.7506890916919406e-10,
+    "delay_from_current_s_per_m": 5.965498862523416e-09,
+    "cells": 1487400,
+    "seconds": 173.7,
+    "hmin_um": 4.0,
+    "dx_mm": 0.1
+   },
+   "fine": {
+    "z0": 45.8037370426129,
+    "z0_spread": 1.1275371072450469,
+    "delay_s_per_m": 5.957923829814624e-09,
+    "delay_spread": 1.7335176384263404e-10,
+    "delay_from_current_s_per_m": 5.964853406200279e-09,
+    "cells": 2829276,
+    "seconds": 477.0,
+    "hmin_um": 3.0,
+    "dx_mm": 0.1
+   },
+   "mesh_change_z0": 0.0010094345583593345,
+   "mesh_change_delay": 0.00010316623282757842
+  }
+ }
+}
