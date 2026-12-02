@@ -243,6 +243,17 @@ def test_verify_sparams_of_two_linked_boards(app):
         "ports": "lna/P1, sw/P2", "reference": "quarter.s2p", "tol_db": "0.01"}})["id"])
     assert m["status"] == "done", m.get("error")
     assert m["summary"]["pass"] and m["summary"]["worst_db"] < 1e-6
+    # judge only some terms, only inside some bands: a reference that is off (S11, 2 GHz) elsewhere
+    (ws / "partly.s2p").write_text("# GHz S RI R 50\n1 0 0 0.25 0 0.25 0 0 0\n2 0.5 0 0.1 0 0.25 0 0 0\n")
+    m = _wait(call, call("/api/app/run", {"test": "verify_sparams", "params": {
+        "ports": "lna/P1, sw/P2", "reference": "partly.s2p", "tol_db": "0.01", "terms": "s12",
+        "bands": "0.5e9-1.5e9"}})["id"])
+    s = m["summary"]
+    assert m["status"] == "done" and s["pass"] and s["points_judged"] == 1 and s["terms"] == ["S12"]
+    assert [r["judged"] for r in s["rows"]] == [False, True, False, False]
+    m = _wait(call, call("/api/app/run", {"test": "verify_sparams", "params": {
+        "ports": "lna/P1, sw/P2", "reference": "partly.s2p", "tol_db": "0.01", "terms": "S21"}})["id"])
+    assert not m["summary"]["pass"]  # S21 is 0.1 at 2 GHz
 
 
 @pytest.mark.reference

@@ -1340,9 +1340,9 @@ function runSummary(r){
   if (r.test === "compare") return `<p class="sub">Run A ${esc(s.run_a)} and run B ${esc(s.run_b)}.</p>
     <table><tr><th>Net</th><th>Largest difference</th><th>With ±${fmt(s.slide_s)}s slide</th></tr>${s.nets.map(x => `<tr><td>${esc(x.net)}</td><td class="num">${fmt(x.max_abs_V)}V</td><td class="num">${fmt(x.tube_err_V)}V</td></tr>`).join("")}</table>
     <h3>${esc(s.chart.net)}</h3>${timeChart(s.chart.series)}`;
-  if (r.test === "verify_sparams") return `<p class="sub">Against ${esc(s.reference)}, every Sij within ${s.tol_db} dB at the file's ${s.freqs.length} frequencies.</p>
+  if (r.test === "verify_sparams") return `<p class="sub">Against ${esc(s.reference)}, ${esc((s.terms || []).join(", ") || "every Sij")} within ${s.tol_db} dB at ${s.bands && s.bands.length ? `the file's ${s.points_judged} frequencies in ${s.bands.map(([lo, hi]) => `${fmt(lo)}Hz to ${fmt(hi)}Hz`).join(", ")}` : `the file's ${s.freqs.length} frequencies`}.</p>
     <p style="font-size:15px;font-weight:600;color:${s.pass ? "var(--k-library)" : "var(--bad)"}">${s.pass ? "Pass" : "Fail"} (worst ${s.worst_db.toFixed(3)} dB)</p>
-    <table><tr><th>Term</th><th>Largest difference (dB)</th><th></th></tr>${s.rows.map(x => `<tr><td>${x.s}</td><td class="num">${x.max_db.toFixed(4)}</td><td style="color:${x.pass ? "var(--k-library)" : "var(--bad)"}">${x.pass ? "pass" : "FAIL"}</td></tr>`).join("")}</table>${dbChart(s)}`;
+    <table><tr><th>Term</th><th>Largest difference (dB)</th><th></th></tr>${s.rows.map(x => `<tr><td>${x.s}</td><td class="num">${x.max_db.toFixed(4)}</td>${x.judged === false ? '<td class="sub">not judged</td>' : `<td style="color:${x.pass ? "var(--k-library)" : "var(--bad)"}">${x.pass ? "pass" : "FAIL"}</td>`}</tr>`).join("")}</table>${dbChart(s)}`;
   if (r.test === "ber"){
     const db = v => `${(Math.round(v * 100) / 100 + 0).toFixed(2)} dB`;
     return `<p class="sub">${esc(s.modulation.toUpperCase())} from ${esc(s.ports[0])} to ${esc(s.ports[1])}, band ${fmt(s.band[0])}Hz to ${fmt(s.band[1])}Hz, receiver noise figure ${s.nf_db} dB. Eb/N0 to reach BER ${s.target}; an ideal channel needs ${s.ideal_ebn0_db.toFixed(2)} dB.</p>

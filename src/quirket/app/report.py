@@ -108,10 +108,14 @@ def _summary(m: dict) -> str:
     if t in ("sparams", "verify_sparams"):
         out = ""
         if t == "verify_sparams":
-            out += (f"<p class='{'ok' if s['pass'] else 'bad'}'>{'Pass' if s['pass'] else 'Fail'}: every Sij "
-                    f"within {s['tol_db']} dB of {esc(s['reference'])} (worst {s['worst_db']:.4f} dB).</p>")
+            what = ", ".join(s.get("terms") or []) or "every Sij"
+            where = (" in " + ", ".join(f"{si(lo, 'Hz')} to {si(hi, 'Hz')}" for lo, hi in s["bands"])
+                     if s.get("bands") else "")
+            out += (f"<p class='{'ok' if s['pass'] else 'bad'}'>{'Pass' if s['pass'] else 'Fail'}: {what} "
+                    f"within {s['tol_db']} dB of {esc(s['reference'])}{where} (worst {s['worst_db']:.4f} dB).</p>")
             out += table(["Term", "Largest difference (dB)", ""], [
-                [x["s"], f"{x['max_db']:.4f}", "pass" if x["pass"] else "FAIL"] for x in s["rows"]])
+                [x["s"], f"{x['max_db']:.4f}", ("pass" if x["pass"] else "FAIL") if x.get("judged", True) else "not judged"]
+                for x in s["rows"]])
         else:
             out += f"<p>Ports {esc(', '.join(s['ports']))}, z0 {s['z0']} Ω, {len(s['freqs'])} points.</p>"
         f = s["freqs"]

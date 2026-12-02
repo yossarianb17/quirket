@@ -84,13 +84,11 @@ confirmed: no
   component with origin `pcb`. Holes, fiducials and test points are mechanical (not
   simulated). Everything else is "needs a block", with the note "On the PCB, not in the
   board's code". `model.pcb_only_parts` does this.
-- **Why:** Sam asked, about the SP4T board view, "are we missing some components down here?"
-  The view drew only the code's blocks. That left 36 of the 67 footprints out with no sign:
-  decoupling, ESD, the LDO, J5, test points and holes. The board's Python model covers only
-  the RF path and the sequencer.
+- **Why:** Sam asked, about a private RF board's view, "are we missing some components down
+  here?" The view drew only the code's blocks, so footprints the code leaves out (power,
+  protection, connectors, holes) were missing with no sign.
 - **Evidence:**
   - `tests/test_app.py::test_python_board_blocks_take_their_footprint_positions` (the R2 case).
-  - Private screenshot `/mnt/project-files/rf_boards/app_views/sp4t_revD_all_footprints.png`.
 - **Who decided:** Claude, from Sam's question; confirmed: no.
 - **Supersedes:** none
 
@@ -99,13 +97,13 @@ confirmed: no
 - **What:** `[board] pcb = "..."` with `netlist_from_pcb = true` imports the board from its
   `.kicad_pcb` (`kicad_pcb.netlist_from_pcb`). It makes one component per footprint and wires
   it by the pads' nets. Board-only footprints (fiducials, holes) are left out.
-- **Why:** the SP4T rev D came with no netlist, and this container has no KiCad 9 to export
-  one. The SP4T in the app was a hand-written Python model, so its power and logic parts
+- **Why:** a private RF board came with no netlist, and this container has no KiCad 9 to
+  export one. In the app it was a hand-written Python model, so its power and logic parts
   never reached the simulation. Sam asked: "I need to understand what parts of this work are
   quirket native and which are you".
 - **Validation:** reference is KiCad's own netlist export; tolerance is an exact match of
-  parts, values and pin-to-net maps. Rev C: 53 of 53 parts and every pin identical. LNA rev A
-  (private): 13 of 13 identical.
+  parts, values and pin-to-net maps. Rev C: 53 of 53 parts and every pin identical. A private
+  board also matched exactly (results in the project's private notes).
 - **Limits:** the PCB has no symbol library names or schematic-only fields (MPN). Mapping
   goes by reference, value and the footprint's own properties.
 - **Evidence:** `tests/test_kicad_import.py::test_netlist_from_pcb_matches_the_exported_netlist`.
@@ -123,8 +121,8 @@ confirmed: no
   app. we should not be prioritizing the board results, we need to prioritize the good design
   of the app".
 - **Who decided:** Sam, in his words above.
-- **Supersedes:** the hand-built SP4T model (`sp4t_band_select.py`, `sp4t_wrap.py`) and the
-  LNA's `in_data.py` as ways to get a board into the app.
+- **Supersedes:** hand-built per-board model and wrapper files as ways to get a board into
+  the app.
 
 ## 2026-12-02: "Inside another part's model" is a mapping choice (covered_by)
 
@@ -133,19 +131,18 @@ confirmed: no
   two nets become one node at the far side of the covering part. The part shows the kind
   "In another part's model". Joining a net that `[layout]` models as copper is refused.
 - **Why:** vendor S-parameter files measured on an eval board already include the board's
-  bias choke, match and DC block (the LNA's L1, L2 and C3 inside the PMA3-83LN+ data). Before
-  this, the LNA needed a hand-written "through" class. Under Sam's rule (board gaps become
+  bias choke, match and DC block. Before this, a private RF board needed a hand-written
+  "through" class. Under Sam's rule (board gaps become
   app features), this replaces it.
 - **Validation:** the reference is the S-parameter file itself.
   - Synthetic amplifier board: S between the connectors equals the file to within 1e-12.
-  - LNA rev A (private): equals the same parts wired by hand to 2.3e-14. Against the board's
-    own model, S21 is within 0.3 dB in all four bands (0.05-0.18 dB). That model adds ~6 mm of
-    line and C4's ESL/ESR, which the import does not have yet.
+  - A private RF board: equals the same parts wired by hand to 1e-12 (results in the
+    project's private notes).
 - **Evidence:**
   - `tests/test_kicad_import.py::test_parts_covered_by_another_parts_model`
   - `tests/test_kicad_import.py::test_app_maps_a_part_as_covered`
 - **Who decided:** Claude, under Sam's rule; confirmed: no.
-- **Supersedes:** the LNA's private `in_data.py` (deleted).
+- **Supersedes:** a private board's hand-written through class (deleted).
 
 ## 2026-12-02: S-parameter ports follow the pin-out in the file's header
 
@@ -153,10 +150,10 @@ confirmed: no
   "PORT 1 - PIN 2"). If `[blocks]` gives no `ports`, the file's pin-out places them, and only
   if the header states none does port k go on pin k. The app's S-parameter panel shows the
   file's range and header, and offers "Use the file's pin-out" (GET `touchstone?file=`).
-- **Why:** the LNA's rlm.s2p has port 1 on the limiter's OUT pin. Before this, getting that
+- **Why:** vendor files often put port 1 on a part's output pin. Before this, getting that
   right needed hand mapping.
-- **Validation:** LNA rev A (private) with no `ports` in `[blocks]` gives the same S as the
-  hand-wired chain (2.3e-14). Tests: `tests/test_rf.py::test_touchstone_header_pinout` and the
+- **Validation:** on a private board, leaving out `ports` gives the same S as the hand-wired
+  chain (results in the project's private notes). Tests: `tests/test_rf.py::test_touchstone_header_pinout` and the
   pin-out case in `tests/test_kicad_import.py::test_app_maps_a_part_as_covered`.
 - **Who decided:** Claude, under Sam's rule; confirmed: no.
 - **Supersedes:** port k on pin k as the only default.
@@ -166,7 +163,7 @@ confirmed: no
 |---|---|---|---|
 | 2026-12-02 | as above | first entries | Sam (requirement), Claude (design), confirmed: no |
 | 2026-12-02 | PCB-only footprints listed as components | Sam: "are we missing some components down here?" | Claude, confirmed: no |
-| 2026-12-02 | Import from the PCB file when there is no netlist | SP4T had none; its hand model left parts out | Claude, confirmed: no |
+| 2026-12-02 | Import from the PCB file when there is no netlist | a private board had none; its hand model left parts out | Claude, confirmed: no |
 | 2026-12-02 | Board gaps become app features | Sam: "stop doing these obfuscated workarounds" | Sam |
-| 2026-12-02 | covered_by mapping choice | the LNA needed a hand-written through class | Claude, confirmed: no |
-| 2026-12-02 | S-parameter ports from the file's header pin-out | rlm.s2p's ports are reversed | Claude, confirmed: no |
+| 2026-12-02 | covered_by mapping choice | a board needed a hand-written through class | Claude, confirmed: no |
+| 2026-12-02 | S-parameter ports from the file's header pin-out | vendor files with reversed ports | Claude, confirmed: no |

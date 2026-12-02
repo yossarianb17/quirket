@@ -71,7 +71,9 @@ TESTS = {
                               "(a measurement or a vendor model), at the file's frequencies.",
                        "params": {"ports": {"label": "Port nets, comma separated", "default": ""},
                                   "reference": {"label": "Reference .sNp path", "default": ""},
-                                  "tol_db": {"label": "Tolerance (dB, every Sij; floor -100 dB)", "default": "0.5"}}},
+                                  "tol_db": {"label": "Tolerance (dB; floor -100 dB)", "default": "0.5"},
+                                  "terms": {"label": "Terms judged (e.g. S21, S12; blank: every Sij)", "default": ""},
+                                  "bands": {"label": "Bands (Hz, lo-hi, comma separated; blank: the whole file)", "default": ""}}},
     "ber": {"title": "Bit error rate (comms)",
             "doc": "BPSK or QPSK through the path between two nets (its S21 from the circuit), "
                    "with root-raised-cosine shaping and a receiver noise figure: Eb/N0 to reach "
@@ -477,17 +479,40 @@ def run_verify_sparams(project_path: Path, out: Path, params: dict) -> dict:
     def db(x):  # below -100 dB both are "nothing": a match next to 1e-12 is not a 200 dB error
         return 20 * np.log10(np.maximum(np.abs(x), 1e-5))
 
+    n = len(ports)
+    terms = [t.strip().upper() for t in str(params.get("terms") or "").split(",") if t.strip()]
+    every = [f"S{i + 1}{j + 1}" for i in range(n) for j in range(n)]
+    bad = [t for t in terms if t not in every]
+    if bad:
+        raise ValueError(f"terms: {bad[0]} is not one of {', '.join(every)}")
+    bands = []
+    for b in str(params.get("bands") or "").split(","):
+        if b.strip():
+            lo, sep, hi = b.strip().partition("-")
+            if not sep:
+                raise ValueError(f"bands: {b.strip()!r} is not lo-hi")
+            bands.append((_num(lo, "bands"), _num(hi, "bands")))
+    fr = np.asarray(ref.f)
+    inb = np.zeros(fr.size, bool) if bands else np.ones(fr.size, bool)
+    for lo, hi in bands:
+        inb |= (fr >= lo) & (fr <= hi)
+    if not inb.any():
+        raise ValueError("bands: none of the reference's frequencies is inside them")
     rows, worst = [], 0.0
-    for i in range(len(ports)):
-        for j in range(len(ports)):
-            d = float(np.max(np.abs(db(net.s[:, i, j]) - db(ref.s[:, i, j]))))
-            rows.append({"s": f"S{i + 1}{j + 1}", "max_db": d, "pass": d <= tol})
-            worst = max(worst, d)
+    for i in range(n):
+        for j in range(n):
+            name = f"S{i + 1}{j + 1}"
+            d = float(np.max(np.abs(db(net.s[inb, i, j]) - db(ref.s[inb, i, j]))))
+            judged = not terms or name in terms
+            rows.append({"s": name, "max_db": d, "pass": d <= tol, "judged": judged})
+            if judged:
+                worst = max(worst, d)
     name = f"sparams.s{len(ports)}p"
     lbl = "S21" if len(ports) > 1 else "S11"
     touchstone.write(net, out / name, comments=f"Quirket S-parameters at {f.name}'s frequencies")
     return {"files": [name], "summary": {
         "reference": str(f), "tol_db": tol, "rows": rows, "worst_db": worst, "pass": worst <= tol,
+        "terms": terms, "bands": bands, "points_judged": int(inb.sum()),
         "freqs": [float(x) for x in ref.f],
         "db": {f"{lbl} Quirket": [float(x) for x in db(net.s[:, -1, 0])],
                f"{lbl} reference": [float(x) for x in db(ref.s[:, -1, 0])]}}}
