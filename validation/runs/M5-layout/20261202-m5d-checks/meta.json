@@ -1,0 +1,9 @@
+{
+ "commit": "d82ca0aff6",
+ "python": "3.13.18",
+ "layout": {
+  "nets": "all",
+  "coupling": true,
+  "vias": true
+ }
+}

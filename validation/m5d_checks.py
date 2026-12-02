@@ -18,7 +18,7 @@ Bench (G7): 1 V step with 0.5 ns rise through 50 ohm into the aggressor's home p
 connector), 1 kohm from every other pin node of both nets to ground; the victim's home pad 50
 ohm to ground.
 
-Usage: python validation/m5d_checks.py [g4a|g7|report|note|all] [--run-id ID]
+Usage: python validation/m5d_checks.py [g4a|g4b|g7|report|note|all] [--run-id ID]
 Outputs go to validation/runs/M5-layout/<run id>/ and the run note to
 vault/Milestones/M5-layout/Runs/. Never edit those by hand; rerun this script.
 """
@@ -94,6 +94,46 @@ def g4a():
             rows.append({"w_mm": w, "s_mm": s, "b_mm": b, "er": er, "mode": mode,
                          "z0": m[mode]["z0"], "ref": ref[mode], "err": err,
                          "pass": abs(err) <= 0.01})
+    return {"rows": rows, "pass": all(r["pass"] for r in rows)}
+
+
+def g4b(out: Path):
+    """Coupled solver vs openEMS halves (PEC wall: odd, PMC wall: even)."""
+    from quirket.io.kicad_pcb import read_pcb
+    from quirket.layout.stackup import MM, CrossSection, Stackup, geometry
+    from quirket.layout.xsection import Rect, solve_matrix
+
+    ref_path = out / "openems_pairs.json"
+    if not ref_path.exists():
+        return {"pass": None, "missing": str(ref_path.relative_to(ROOT))}
+    ref = json.loads(ref_path.read_text())
+    st = Stackup.from_pcb(read_pcb(ROOT / "boards" / "rs422_uart_revC" / "kicad"
+                                   / "rs422_uart.kicad_pcb"))
+    rows, solved = [], {}
+    for key, case in ref["cases"].items():
+        xs = CrossSection(**case["xs"])
+        gap, w = case["gap_mm"], xs.width
+        name = key.rsplit(": ", 1)[0]
+        if name not in solved:
+            geo = geometry(st, xs)
+            strip = next(c for c in geo.conductors if c.v > 0)
+            conds = [c for c in geo.conductors if c.v == 0]
+            for i, sgn in enumerate((-1, 1)):
+                xc = sgn * (gap + w) / 2
+                conds.append(Rect((xc - w / 2) * MM, strip.y0, (xc + w / 2) * MM, strip.y1,
+                                  1.0, i))
+            geo.conductors = conds
+            h = abs(strip.y1 - strip.y0) or w * MM
+            solved[name] = solve_matrix(geo, hmin=min(w * MM, h) / 500, hmax=w * MM / 4,
+                                        ratio=1.15).modes()
+        m = solved[name][case["mode"]]
+        fine = case["fine"]
+        ez = m["z0"] / fine["z0"] - 1
+        ed = m["delay"] / fine["delay_s_per_m"] - 1
+        rows.append({"case": key, "z0": m["z0"], "z0_openems": fine["z0"], "z0_err": ez,
+                     "delay_s_per_m": m["delay"], "delay_openems": fine["delay_s_per_m"],
+                     "delay_err": ed, "mesh_change_z0": case["mesh_change_z0"],
+                     "pass": abs(ez) <= 0.03 and abs(ed) <= 0.02})
     return {"rows": rows, "pass": all(r["pass"] for r in rows)}
 
 
@@ -344,20 +384,84 @@ def g7(out: Path):
             worst = ((a, v, data), wb)
         print(f"{a} -> {v}: G7a {'pass' if row['pass_a'] else 'FAIL'}, "
               f"G7b {'pass' if row['pass_b'] else 'FAIL'}", flush=True)
-        path.write_text(json.dumps(res, indent=1))
+        path.write_text(json.dumps(res, indent=1, default=lambda o: o.item()))
     if worst[0] is not None:
         a, v, data = worst[0]
         plot_pair(data, out / "g7_worst.png", f"{a} driven, {v} victim")
         res["worst"] = [a, v]
     res["pass_a"] = all(x["pass_a"] for x in res["rows"])
     res["pass_b"] = all(x["pass_b"] for x in res["rows"])
-    path.write_text(json.dumps(res, indent=1))
+    path.write_text(json.dumps(res, indent=1, default=lambda o: o.item()))
+    return res
+
+
+def decode(circuit, r):
+    """Per channel: bit errors MCU -> far end and far end -> MCU, plus framing errors."""
+    from quirket.digital import bit_errors
+
+    out = {}
+    mcu = r.block("MEGA")
+    for ch, u in enumerate(mcu.channels(), start=1):
+        far = r.block(f"F{ch}RX")
+        e_out, n_out = bit_errors(circuit.data[ch], bytes(far.received))
+        e_in, n_in = bit_errors(circuit.data[ch], bytes(u.received))
+        fe = u.framing_errors + far.framing_errors
+        out[ch] = {"tx": [e_out, n_out], "rx": [e_in, n_in], "framing": fe,
+                   "errors": e_out + e_in + fe}
+    return out
+
+
+def report(out: Path):
+    """Rev C with stage C layout (traces only) and with stage D (coupling and vias on)."""
+    from quirket.compare import tube_error
+    from quirket.project import load
+
+    path = out / "report.json"
+    res, runs = {}, {}
+    for tag, override in (("c", {"nets": "all"}), ("d", dict(LAYOUT))):
+        p = load(BOARD)
+        p.layout_override = override
+        t0 = time.time()
+        c, r = p.run()
+        res[f"t_run_{tag}_s"] = time.time() - t0
+        res[f"steps_{tag}"] = r.stats["steps"]
+        res[f"decode_{tag}"] = decode(c, r)
+        runs[tag] = (p, r)
+    p_d, r_d = runs["d"]
+    _p_c, r_c = runs["c"]
+    lay = p_d.layout
+    diffs = {}
+    for q, m in lay.models.items():
+        for (ref, pin), node in m.pin_nodes.items():
+            if node == q:
+                continue
+            try:
+                a, b = r_d.v(node), r_c.v(node)
+            except KeyError:
+                continue
+            d = np.abs(a.y - b.at(a.t))
+            diffs[f"{ref}.{pin} ({q})"] = {"max_dV": float(d.max()),
+                                          "tube_dV": float(tube_error(a, b, T_SLIDE)),
+                                          "pp_V": float(b.max - b.min)}
+    res["pin_diffs"] = diffs
+    res["clusters"] = [{"id": cl.id, "layer": cl.layer, "nets": cl.nets,
+                        "length_mm": cl.length, "k_l": cl.k_l(), "k_c": cl.k_c(),
+                        "modes": cl.params.modes() if len(cl.nets) == 2 else None}
+                       for cl in lay.clusters]
+    vias = [(q, s) for q, m in lay.models.items() for s in m.sections
+            if s.path and s.path[0].get("via")]
+    res["via_sections"] = [{"net": q, "length_mm": s.length, "r_ohm": s.r, "l_h": s.l}
+                           for q, s in vias]
+    res["pad_shunts_f"] = [c_ for m in lay.models.values() for _n, c_ in m.shunts]
+    res["findings"] = [f.to_dict() for f in lay.findings]
+    res["pass"] = all(v["errors"] == 0 for v in res["decode_d"].values())
+    path.write_text(json.dumps(res, indent=1, default=lambda o: o.item()))
     return res
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", nargs="?", default="all", choices=["g4a", "g7", "report", "note",
+    ap.add_argument("what", nargs="?", default="all", choices=["g4a", "g4b", "g7", "report", "note",
                                                                 "all"])
     ap.add_argument("--run-id", default=dt.datetime.now(dt.UTC).strftime("%Y%m%d")
                     + "-m5d-checks")
@@ -370,11 +474,18 @@ def main(argv=None):
     meta_path.write_text(json.dumps(meta, indent=1))
     if a.what in ("g4a", "all"):
         r = g4a()
-        (out / "g4a.json").write_text(json.dumps(r, indent=1))
+        (out / "g4a.json").write_text(json.dumps(r, indent=1, default=lambda o: o.item()))
         print(f"G4a {'pass' if r['pass'] else 'FAIL'}")
+    if a.what in ("g4b", "all"):
+        r = g4b(out)
+        (out / "g4b.json").write_text(json.dumps(r, indent=1, default=lambda o: o.item()))
+        print(f"G4b {r['pass']}")
     if a.what in ("g7", "all"):
         r = g7(out)
         print(f"G7a {'pass' if r['pass_a'] else 'FAIL'}, G7b {'pass' if r['pass_b'] else 'FAIL'}")
+    if a.what in ("report", "all"):
+        r = report(out)
+        print(f"report: decode {'pass' if r['pass'] else 'FAIL'}")
     return 0
 
 

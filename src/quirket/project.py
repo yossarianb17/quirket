@@ -342,13 +342,24 @@ class Project:
             return {}
         if d.get("version") != self.LINE_CACHE_VERSION or d.get("stackup") != self._stackup_key:
             return {}
-        return {tuple(e["key"]): LineParams(**e["params"]) for e in d.get("lines", [])}
+        import numpy as np
+
+        from quirket.layout.xsection import MatrixResult
+
+        def tup(x):
+            return tuple(tup(y) for y in x) if isinstance(x, list) else x
+
+        out = {tup(e["key"]): LineParams(**e["params"]) for e in d.get("lines", [])}
+        for e in d.get("matrices", []):  # coupled cross-sections (stage D)
+            out[tup(e["key"])] = MatrixResult(np.array(e["c"]), np.array(e["c_air"]), e["nodes"])
+        return out
 
     def _save_line_cache(self, cache: dict):
         import dataclasses
         import json
 
         from quirket.layout.stackup import LineParams
+        from quirket.layout.xsection import MatrixResult
 
         path = self._line_cache_path()
         try:
@@ -356,7 +367,10 @@ class Project:
             path.write_text(json.dumps({
                 "version": self.LINE_CACHE_VERSION, "stackup": self._stackup_key,
                 "lines": [{"key": list(k), "params": dataclasses.asdict(v)}
-                          for k, v in cache.items() if isinstance(v, LineParams)]}))
+                          for k, v in cache.items() if isinstance(v, LineParams)],
+                "matrices": [{"key": list(k), "c": v.c.tolist(), "c_air": v.c_air.tolist(),
+                              "nodes": v.nodes}
+                             for k, v in cache.items() if isinstance(v, MatrixResult)]}))
         except OSError:
             pass  # a read-only checkout still runs, only slower
 

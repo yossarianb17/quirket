@@ -234,6 +234,17 @@ def cluster_geometry(pcb, st, cl: Cluster):
     return geo, xss
 
 
+def cluster_ok(pcb, st, cl: Cluster) -> bool:
+    """Whether the cluster can be solved as one cross-section: every member has a reference
+    plane, and the same planes (a pair that leaves its plane, or runs over two different ones,
+    is left uncoupled)."""
+    from quirket.layout.stackup import cross_section
+
+    xss = [cross_section(pcb, st, p) for _n, p in cl.members]
+    return all(x.kind != "none" and (x.kind, x.plane_above, x.plane_below)
+               == (xss[0].kind, xss[0].plane_above, xss[0].plane_below) for x in xss)
+
+
 def cluster_params(pcb, st, cl: Cluster, cache: dict | None = None):
     """Per-metre C and L matrices of a cluster (cached by its cross-section)."""
     from quirket.layout.stackup import MM, RHO_CU

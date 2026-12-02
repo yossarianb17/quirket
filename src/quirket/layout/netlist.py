@@ -33,6 +33,8 @@ import math
 import re
 from dataclasses import dataclass, field
 
+import numpy as np
+
 from quirket.core.block import Block
 from quirket.io.kicad import Component, Netlist, net_name
 
@@ -658,12 +660,17 @@ def apply_layout(circuit, rows, nl: Netlist, pcb, chosen: list[str],
 
     clusters, tags = [], {}
     if opts.coupling and st.layers and len(ready) > 1:
-        from quirket.layout.coupling import cluster_params, find_couplings
+        from quirket.layout.coupling import cluster_ok, cluster_params, find_couplings
 
-        clusters = find_couplings({q: r[0] for q, r in ready.items()},
-                                  lambda layer: opts.couple_gap or 3 * _plane_height(st, layer))
-        for cl in clusters:
-            cluster_params(pcb, st, cl, cache)
+        found = find_couplings({q: r[0] for q, r in ready.items()},
+                               lambda layer: opts.couple_gap or 3 * _plane_height(st, layer))
+        for cl in found:
+            if not cluster_ok(pcb, st, cl):
+                continue
+            res = cluster_params(pcb, st, cl, cache)
+            if np.any(np.linalg.eigvalsh(res.c) <= 0) or np.any(np.diag(res.l) <= 0):
+                continue  # the solver found no usable reference: leave the pieces uncoupled
+            clusters.append(cl)
             for pos, (_n, piece) in enumerate(cl.members):
                 tags[id(piece)] = (cl.id, pos)
 
