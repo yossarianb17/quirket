@@ -32,6 +32,7 @@ class Rect:
     x1: float
     y1: float
     v: float  # 1.0 for the signal, 0.0 for a reference
+    group: int | None = None  # signal rectangles with one group are one conductor (matrix solve)
 
 
 @dataclass
@@ -117,6 +118,120 @@ def solve(geo: Geometry, hmin: float, hmax: float, ratio: float = 1.2) -> Result
     ys = _axis(yk, yf | {s[0] for s in geo.slabs} | {s[1] for s in geo.slabs}, hmin, hmax,
                ratio)
     return Result(_cap(geo, xs, ys, True), _cap(geo, xs, ys, False), len(xs) * len(ys))
+
+
+@dataclass
+class MatrixResult:
+    """Per-metre matrices of n coupled signal conductors (SI): Maxwell C with and without
+    dielectrics; L from the air solution."""
+
+    c: np.ndarray
+    c_air: np.ndarray
+    nodes: int
+
+    @property
+    def l(self) -> np.ndarray:
+        return np.linalg.inv(self.c_air) / C0**2
+
+    def modes(self) -> dict:
+        """Even and odd mode Z0 and delay of a symmetric pair (signals 0 and 1)."""
+        L, C = self.l, self.c
+        out = {}
+        for name, sgn in (("even", 1.0), ("odd", -1.0)):
+            lm, cm = L[0, 0] + sgn * L[0, 1], C[0, 0] + sgn * C[0, 1]
+            out[name] = {"z0": math.sqrt(lm / cm), "delay": math.sqrt(lm * cm)}
+        return out
+
+
+def _signals(geo: Geometry) -> list[list[int]]:
+    groups: dict = {}
+    for i, c in enumerate(geo.conductors):
+        if c.v > 0:
+            groups.setdefault(c.group if c.group is not None else ("rect", i), []).append(i)
+    return list(groups.values())
+
+
+def solve_matrix(geo: Geometry, hmin: float, hmax: float, ratio: float = 1.2) -> MatrixResult:
+    """Like `solve`, for every signal conductor at once (each driven in turn, others at 0 V)."""
+    xk = [geo.x0, geo.x1] + [c.x0 for c in geo.conductors] + [c.x1 for c in geo.conductors]
+    yk = [geo.y0, geo.y1] + [c.y0 for c in geo.conductors] + [c.y1 for c in geo.conductors]
+    yk += [s[0] for s in geo.slabs] + [s[1] for s in geo.slabs]
+    xk = [x for x in xk if geo.x0 <= x <= geo.x1]
+    yk = [y for y in yk if geo.y0 <= y <= geo.y1]
+    xf = ({c.x0 for c in geo.conductors} | {c.x1 for c in geo.conductors}) - {geo.x0, geo.x1}
+    yf = {c.y0 for c in geo.conductors} | {c.y1 for c in geo.conductors}
+    xs = _axis(xk, xf, hmin, hmax, ratio)
+    ys = _axis(yk, yf | {s[0] for s in geo.slabs} | {s[1] for s in geo.slabs}, hmin, hmax,
+               ratio)
+    sig = _signals(geo)
+    return MatrixResult(_cap_matrix(geo, xs, ys, True, sig), _cap_matrix(geo, xs, ys, False, sig),
+                        len(xs) * len(ys))
+
+
+def _cap_matrix(geo, xs, ys, dielectric, sig) -> np.ndarray:
+    n = len(sig)
+    phis, (ea, eb, eg) = [], (None, None, None)
+    lu = None
+    for i in range(n):
+        volts = [1.0 if k in sig[i] else 0.0 for k in range(len(geo.conductors))]
+        phi, ea, eb, eg, lu = _potential(geo, xs, ys, dielectric, volts, lu)
+        phis.append(phi[ea] - phi[eb])
+    c = np.array([[EPS0 * float(np.sum(eg * phis[i] * phis[j])) for j in range(n)]
+                  for i in range(n)])
+    return 0.5 * (c + c.T)
+
+
+def _potential(geo, xs, ys, dielectric, volts, lu=None):
+    """Potential on the grid with conductor k at ``volts[k]``; reuses a factorisation ``lu``."""
+    nx, ny = len(xs), len(ys)
+    hx, hy = np.diff(xs), np.diff(ys)
+    ym = 0.5 * (ys[:-1] + ys[1:])
+    er_row = np.array([geo.er_at(y) if dielectric else 1.0 for y in ym])
+    idx = np.arange(nx * ny).reshape(ny, nx)
+    fixed = np.full((ny, nx), np.nan)
+    tol = 1e-15
+    for c, v in zip(geo.conductors, volts, strict=True):
+        mx = (xs >= c.x0 - tol) & (xs <= c.x1 + tol)
+        my = (ys >= c.y0 - tol) & (ys <= c.y1 + tol)
+        fixed[np.ix_(my, mx)] = v
+    if geo.ground_bottom:
+        fixed[0, :] = 0.0
+    if geo.ground_top:
+        fixed[-1, :] = 0.0
+    ex_g = np.zeros((ny, nx - 1))
+    ex_g[:-1, :] += (er_row[:, None] * hy[:, None] / 2) / hx[None, :]
+    ex_g[1:, :] += (er_row[:, None] * hy[:, None] / 2) / hx[None, :]
+    ey_g = np.zeros((ny - 1, nx))
+    ey_g[:, :-1] += er_row[:, None] * (hx[None, :] / 2) / hy[:, None]
+    ey_g[:, 1:] += er_row[:, None] * (hx[None, :] / 2) / hy[:, None]
+    ea = np.concatenate([idx[:, :-1].ravel(), idx[:-1, :].ravel()])
+    eb = np.concatenate([idx[:, 1:].ravel(), idx[1:, :].ravel()])
+    eg = np.concatenate([ex_g.ravel(), ey_g.ravel()])
+    n = nx * ny
+    k = sp.csr_matrix((np.concatenate([eg, eg, -eg, -eg]),
+                       (np.concatenate([ea, eb, ea, eb]), np.concatenate([ea, eb, eb, ea]))),
+                      shape=(n, n))
+    fv = fixed.ravel()
+    isfix = ~np.isnan(fv)
+    free = np.where(~isfix)[0]
+    fx = np.where(isfix)[0]
+    phi = np.zeros(n)
+    phi[fx] = fv[fx]
+    if lu is None:
+        lu = spla.splu(k[free][:, free].tocsc())
+    phi[free] = lu.solve(-(k[free][:, fx] @ phi[fx]))
+    return phi, ea, eb, eg, lu
+
+
+def cohn_coupled_z0(w: float, s: float, b: float, er: float) -> dict:
+    """Exact even and odd Z0 of two zero-thickness strips centred between planes (Cohn 1955)."""
+    from scipy.special import ellipk
+
+    a, c = math.pi * w / (2 * b), math.pi * (w + s) / (2 * b)
+    out = {}
+    for name, k in (("even", math.tanh(a) * math.tanh(c)), ("odd", math.tanh(a) / math.tanh(c))):
+        out[name] = 30 * math.pi / math.sqrt(er) * ellipk(1 - k * k) / ellipk(k * k)
+    return out
 
 
 def _cap(geo: Geometry, xs, ys, dielectric: bool) -> float:
