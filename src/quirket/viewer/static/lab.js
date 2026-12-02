@@ -1324,6 +1324,7 @@ function allNets(){
 function netHint(){ const n = allNets().filter(x => !isRail(x.split("/").pop())); return n.length > 1 ? `e.g. ${n[0]}, ${n[1]}` : "net names"; }
 function mountTests(){
   mountBench();
+  if (rfFocus){ rfFocus = false; const el = $("tp-sparams-at"); if (el){ el.scrollIntoView({block: "center"}); el.focus(); } }
   document.querySelectorAll("[data-tp]").forEach(i => i.oninput = i.onchange = () => testVals[i.dataset.tp] = i.value);
   if ($("cancelrun")) $("cancelrun").onclick = cancelRun;
   document.querySelectorAll("#view [data-browse]").forEach(b => b.onclick = () => browse(b.dataset.browse, false));
@@ -1369,7 +1370,23 @@ function poll(id){
   }, 1000);
 }
 function fmtA(a){ return fmt(a) + "A"; }
+let stateSel = {};  // run id -> the board state shown
+function stateHead(s){
+  if (!s.bench) return "";
+  const st = Object.entries(s.state || {}).map(([k, v]) => `${esc(k)} ${esc(v)}`).join(", ");
+  return `<p class="note">Board state from test bench <b>${esc(s.bench)}</b> at ${fmt(s.t_s)}s${st ? `: ${st}` : ""}.</p>
+    ${(s.changing || []).length ? `<p class="note" style="color:var(--k-needs)">Still switching at this time: ${s.changing.map(esc).join(", ")}. The result uses a part-way state; mark a later time for a settled one.</p>` : ""}`;
+}
 function runSummary(r){
+  const S0 = r.summary || {};
+  if (r.status === "done" && S0.states && S0.states.length > 1){
+    const k = Math.min(stateSel[r.id] ?? 0, S0.states.length - 1);
+    const row = `<div class="row">${S0.states.map((x, i) => `<button class="btn${i === k ? " pri" : ""}" data-state="${r.id}:${i}"${(x.changing || []).length ? ' title="A part was still switching at this time"' : ""}>${fmt(x.t_s)}s${(x.changing || []).length ? " ⚠" : ""}</button>`).join("")}<span class="note">One result per board state marked in the bench's run.</span></div>`;
+    return row + stateHead(S0.states[k]) + runSummary1({...r, summary: S0.states[k], files: [r.files[k]]});
+  }
+  return (r.status === "done" ? stateHead(S0) : "") + runSummary1(r);
+}
+function runSummary1(r){
   if (r.status === "running") return `<p class="note">Still running…</p>`;
   if (r.status === "failed") return `<p class="err">${esc(r.error)}</p>`;
   if (r.status === "cancelled") return `<p class="note">Cancelled after ${r.seconds} s; nothing was saved.</p>`;
@@ -1531,6 +1548,7 @@ async function makeReport(){
 }
 function mountResults(){
   mountCharts();
+  document.querySelectorAll("[data-state]").forEach(b => b.onclick = () => { const [id, i] = b.dataset.state.split(":"); stateSel[id] = +i; render(); });
   document.querySelectorAll("[data-run-id]").forEach(e => e.onclick = () => { selRun = e.dataset.runId; viewerRun = null; render(); });
   if ($("openview")) $("openview").onclick = () => openViewer(RUNS.find(x => x.id === selRun));
   if (viewerRun === selRun) showViewer();
@@ -1548,6 +1566,23 @@ async function openViewer(r){
     viewerRun = r.id; showViewer();
   } catch (e) { toast(e.message); }
 }
+/* "Frequency-domain test at A" in a transient run's viewer: the run's bench, the time marked */
+const RF_TESTS = ["sparams", "verify_sparams", "ber"];
+window.addEventListener("message", e => {
+  if (e.origin !== location.origin || !e.data || e.data.type !== "quirket-rf-test-at") return;
+  const r = RUNS.find(x => x.id === e.data.run), bench = r?.summary?.bench;
+  if (!bench){ toast("This run used no test bench: give it one (Tests, Test bench) and run it again, then mark the time"); return; }
+  const t = String(+Number(e.data.t).toPrecision(6));
+  for (const k of RF_TESTS){
+    testVals[k + ".bench"] = bench;
+    const cur = (testVals[k + ".at"] ?? "").split(",").map(x => x.trim()).filter(Boolean);
+    if (!cur.includes(t)) cur.push(t);
+    testVals[k + ".at"] = cur.sort((a, b) => +a - +b).join(", ");
+  }
+  rfFocus = true; tab = "Tests"; render();
+  toast(`Board state at ${t} s of bench ${bench} marked on the frequency-domain tests`, true);
+});
+let rfFocus = false;
 function showViewer(){
   const v = $("viewer"); if (!v) return;
   v.innerHTML = `<iframe src="/?run=${encodeURIComponent(viewerRun)}" title="Waveform and board viewer" style="width:100%;height:78vh;border:1px solid var(--line);border-radius:8px;margin-top:10px;background:var(--bg)"></iframe>`;

@@ -735,3 +735,35 @@ def test_benches_are_edited_from_the_app(tmp_path):
             ws.set_bench("c", {}, bad)
     with pytest.raises(ValueError, match="bench name"):
         ws.set_bench("a.b", {}, {})
+
+
+def test_one_bench_walks_through_states_marked_in_its_run(tmp_path):
+    """One bench steps the switch's controls in time; the S-parameter test marks times in
+    that run and gives one result per board state, and flags a switch still switching.
+    Reference: QPC6044 Rev. J at 450 MHz, 0.87 dB insertion loss on RF1 (V1, V2 = 1, 0) and
+    66 dB isolation RFC to RF1 once RF2 (0, 1) is on; tolerance 0.01 dB. Switching time
+    150 ns (p. 3): a time 50 ns after the control edge is mid-switch."""
+    from quirket.app.runs import run_sparams
+
+    (tmp_path / "sw.net").write_text(SW_NET)
+    (tmp_path / "quirket.toml").write_text(
+        '[board]\nname = "sw"\nnetlist = "sw.net"\n\n'
+        '[[supply]]\nname = "V"\nnet = "+3V3"\nvolts = 3.3\n\n'
+        '[bench.walk.drive]\n'
+        'BAND0 = {pwl = [[0, 3.3], [2e-6, 3.3], [2.001e-6, 0]]}\n'
+        'BAND1 = {pwl = [[0, 0], [2e-6, 0], [2.001e-6, 3.3]]}\n')
+    r = run_sparams(tmp_path / "quirket.toml", tmp_path, {
+        "ports": "RFC, A1", "f_start": "4.5e8", "f_stop": "4.6e8", "points": "2",
+        "bench": "walk", "at": "1.5e-6, 2.05e-6, 3e-6"})
+    st = r["summary"]["states"]
+    assert r["summary"]["at"] == [1.5e-6, 2.05e-6, 3e-6] and len(r["files"]) == 3
+    assert abs(st[0]["db"]["S21"][0] + 0.87) < 0.01 and st[0]["changing"] == []
+    assert st[1]["changing"] == ["U1"]  # 50 ns into the 150 ns switching time
+    assert abs(st[2]["db"]["S21"][0] + 66) < 0.01 and st[2]["changing"] == []
+    from quirket.app.report import make_report
+
+    page = make_report({"test": "sparams", "status": "done", "summary": r["summary"],
+                        "files": r["files"], "id": "x"})
+    assert page.count("Board state at") == 3 and "Still switching at this time: U1" in page
+    with pytest.raises(ValueError, match="pick a bench"):
+        run_sparams(tmp_path / "quirket.toml", tmp_path, {"ports": "RFC, A1", "at": "1e-6"})

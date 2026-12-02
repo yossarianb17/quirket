@@ -496,7 +496,13 @@ function updateReadout() {
       parts.push(`@B <b>${esc(fmtV(b, r.unit))}</b> Δ <b>${esc(fmtV(b - a, r.unit))}</b>`);
     }
   }
+  // inside the app (Results): mark the board state at cursor A for a frequency-domain test
+  if (S.cursorA !== null && window.parent !== window)
+    parts.push(`<button class="btn" id="rfhere" title="Add a frequency-domain test (S-parameters, Verify S-parameters, BER) on the board state at cursor A, under this run's test bench">Frequency-domain test at A</button>`);
   el.innerHTML = parts.length ? parts.join(" &nbsp; ") : "Click on the waveforms to place cursor A (shift-click for B).";
+  const rf = document.getElementById("rfhere");
+  if (rf) rf.onclick = () => window.parent.postMessage({type: "quirket-rf-test-at", t: S.cursorA,
+    run: new URLSearchParams(location.search).get("run")}, location.origin);
 }
 
 function setTime(t0, t1) {

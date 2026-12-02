@@ -31,6 +31,10 @@ BENCH_PARAM = {"label": "Test bench", "default": "", "choices": "benches"}
 """Every test that runs the board takes one: a [bench.NAME] of quirket.toml (blank: [run] bench,
 else none). The app fills the choices from the project's benches."""
 
+AT_PARAM = {"label": "Board states at (s in the bench's run, comma separated; blank: after settle)",
+            "default": ""}
+"""Frequency-domain tests: times marked in the bench's transient; one result per board state."""
+
 TESTS = {
     "transient": {"title": "Transient run",
                   "doc": "Run the project in time (digital, analog and RF on one timeline) and "
@@ -60,7 +64,7 @@ TESTS = {
                        "z0 (needs analog or RF blocks between them). Conditions set nets (a "
                        "connector's control pins, say) before: the board settles and its "
                        "switches take their state.",
-                "params": {"bench": BENCH_PARAM,
+                "params": {"bench": BENCH_PARAM, "at": AT_PARAM,
                            "ports": {"label": "Port nets, comma separated", "default": ""},
                            "f_start": {"label": "Start (Hz; blank: data range)", "default": ""},
                            "f_stop": {"label": "Stop (Hz; blank: data range)", "default": ""},
@@ -79,7 +83,7 @@ TESTS = {
     "verify_sparams": {"title": "Verify S-parameters",
                        "doc": "Compare the S-parameters between nets with a Touchstone file "
                               "(a measurement or a vendor model), at the file's frequencies.",
-                       "params": {"bench": BENCH_PARAM,
+                       "params": {"bench": BENCH_PARAM, "at": AT_PARAM,
                            "ports": {"label": "Port nets, comma separated", "default": ""},
                                   "reference": {"label": "Reference .sNp path", "default": ""},
                                   "tol_db": {"label": "Tolerance (dB; floor -100 dB)", "default": "0.5"},
@@ -90,7 +94,7 @@ TESTS = {
                    "with root-raised-cosine shaping and a receiver noise figure: Eb/N0 to reach "
                    "the target BER at the band's edges and centre, split into filtering (ISI) "
                    "and noise-figure loss.",
-            "params": {"bench": BENCH_PARAM,
+            "params": {"bench": BENCH_PARAM, "at": AT_PARAM,
                            "ports": {"label": "Input net, output net", "default": ""},
                        "band": {"label": "Band (Hz, low, high; blank: data range)", "default": ""},
                        "rates": {"label": "Symbol rates (sym/s, comma separated)", "default": "1e6, 10e6"},
@@ -232,6 +236,7 @@ def run_transient(project_path: Path, out: Path, params: dict) -> dict:
                 if isinstance(rx, (bytes, bytearray)):
                     got.append({"name": f"{name} UART{k}", "bytes": len(rx), "hex": bytes(rx[:32]).hex(" ")})
     return {"files": files, "summary": {
+        "bench": pr.bench.name if getattr(pr, "bench", None) else None,
         "stop_s": r.stop, "steps": int(r.stats["steps"]), "nets": len(r._col),
         "sources": sources, "uart_sent": sent, "uart_received": got,
         "layout": _layout_counts(lay)}}
@@ -316,39 +321,81 @@ def _port_nodes(pr, c, nets):
     return out
 
 
-def _small_signal_circuit(project_path: Path, params: dict):
-    """The project's circuit for a frequency-domain test, in the state its test bench sets.
+def _same(a, b) -> bool:
+    try:
+        return bool(np.allclose(np.asarray(a, float), np.asarray(b, float), rtol=1e-6, atol=1e-9))
+    except (TypeError, ValueError):
+        return a == b
 
-    With a bench, the board first runs in time for the bench's ``settle`` seconds under its
-    drives, and every block whose RF behaviour follows its controls (an SPnT switch, an
-    amplifier on a supply) keeps the state it has at the end. With none: the circuit as built,
+
+def _bench_states(project_path: Path, params: dict):
+    """The circuit for a frequency-domain test and the board states to analyse it in.
+
+    With a test bench, the board runs in time under the bench's drives once. Each time marked
+    in ``at`` (seconds, comma separated; blank: the bench's ``settle``) gives one state: every
+    block whose RF behaviour follows its controls (an SPnT switch, an amplifier on a supply)
+    takes the state it has then. A block whose state differs a moment earlier (``changing``)
+    was still switching at that time. With no bench: one state, the circuit as built,
     switches in their power-on state (all throws off)."""
     from quirket.rf.envelope import Probe, _stateful
 
     pr = _load(project_path, params)
     c = pr.build()
+    c.project_root = Path(project_path).parent if Path(project_path).suffix else Path(project_path)
     c.port_nodes = lambda nets: _port_nodes(pr, c, nets)
     c.copper_nets = set(pr.layout.models) if getattr(pr, "layout", None) is not None else set()
     bench = getattr(pr, "bench", None)
+    at = [_num(x, "at") for x in str(params.get("at") or "").replace(",", " ").split()]
     if bench is None:
-        return c, {}
-    stop = bench.settle
-    res = c.run(stop)
-    probe = Probe(res, stop)
-    state = {}
-    for b in _stateful(c):
-        state[b.name] = b.rf_initial = b.rf_update(stop, probe)  # the next build keeps it
-    return c, {"bench": bench.name, "settle_s": stop,
-               "state": {k: str(v) for k, v in state.items()}}
+        if at:
+            raise ValueError("at: marked times are times in a test bench's run; pick a bench")
+        return c, [{}]
+    if any(t <= 0 for t in at):
+        raise ValueError("at: times must be > 0 s")
+    times = at or [bench.settle]
+    res = c.run(max(times))
+    blocks = _stateful(c)
+    states = []
+    for t in times:
+        now, before = Probe(res, t), Probe(res, t - min(0.01 * t, 20e-9))
+        st = {b.name: b.rf_update(t, now) for b in blocks}
+        changing = sorted(b.name for b in blocks if not _same(b.rf_update(t - min(0.01 * t, 20e-9), before), st[b.name]))
+        states.append({"_raw": st, "bench": bench.name, "t_s": t, "settle_s": t,
+                       "state": {k: str(v) for k, v in st.items()}, "changing": changing})
+    return c, states
 
 
-def run_sparams(project_path: Path, out: Path, params: dict) -> dict:
+def _over_states(core):
+    """A frequency-domain test run once per board state of :func:`_bench_states`; with more
+    than one state, the summary lists each (``states``) and leads with the first."""
+    from quirket.rf.envelope import _stateful
+
+    def run(project_path: Path, out: Path, params: dict) -> dict:
+        c, states = _bench_states(project_path, params)
+        results = []
+        for k, st in enumerate(states):
+            raw = st.pop("_raw", {})
+            for b in _stateful(c):
+                if b.name in raw:
+                    b.rf_initial = raw[b.name]  # the next build keeps it
+            tag = f"_t{k + 1}" if len(states) > 1 else ""
+            results.append(core(c, st, out, params, tag))
+        if len(results) == 1:
+            return results[0]
+        return {"files": [f for r in results for f in r["files"]],
+                "summary": {**results[0]["summary"], "at": [st["t_s"] for st in states],
+                            "states": [r["summary"] for r in results]}}
+
+    run.__doc__ = core.__doc__
+    return run
+
+
+def _sparams(c, cond, out: Path, params: dict, tag: str) -> dict:
     from quirket.rf import touchstone
 
     ports = [p.strip() for p in str(params.get("ports", "")).split(",") if p.strip()]
     if len(ports) < 1:
         raise ValueError("ports: give at least one net (two for S21)")
-    c, cond = _small_signal_circuit(project_path, params)
     # blank limits: where every S-parameter file in the circuit has data, else 1 MHz to 6 GHz
     lo, hi = 1e6, 6e9
     nets = [b.network for b in c.blocks.values() if getattr(b, "network", None) is not None]
@@ -369,8 +416,9 @@ def run_sparams(project_path: Path, out: Path, params: dict) -> dict:
         raise ValueError(f"no net {bad[0]!r} in the circuit")
     freqs = np.geomspace(f0, f1, n) if f1 / f0 > 20 else np.linspace(f0, f1, n)
     net = c.sparams(freqs, nodes, z0=z0)
-    name = f"sparams.s{len(ports)}p"
-    touchstone.write(net, out / name, comments=f"Quirket S-parameters, ports {', '.join(ports)}")
+    name = f"sparams{tag}.s{len(ports)}p"
+    touchstone.write(net, out / name, comments=f"Quirket S-parameters, ports {', '.join(ports)}"
+                     + (f", board state at {cond['t_s']:g} s" if "t_s" in cond else ""))
     s = np.asarray(net.s)
     curves = {f"S{i + 1}{j + 1}": [float(x) for x in 20 * np.log10(np.maximum(np.abs(s[:, i, j]), 1e-15))]
               for i in range(len(ports)) for j in range(len(ports))}
@@ -386,14 +434,13 @@ def _data_range(c, lo=1e6, hi=6e9):
     return lo, hi
 
 
-def run_ber(project_path: Path, out: Path, params: dict) -> dict:
+def _ber(c, cond, out: Path, params: dict, tag: str) -> dict:
     """``quirket.comms.ber_table`` on the path between two nets of the built circuit."""
     from quirket.comms import Band, ber_table, ideal_ebn0
 
     ports = _nets(params, "ports")
     if len(ports) != 2:
         raise ValueError("ports: give the input net and the output net")
-    c, cond = _small_signal_circuit(project_path, params)
     known = {n for b in c.blocks.values() for n in b._nets.values()}
     nodes = c.port_nodes(ports)
     bad = [p for p, q in zip(ports, nodes, strict=True) if q == p and p not in known | c.copper_nets]
@@ -427,12 +474,12 @@ def run_ber(project_path: Path, out: Path, params: dict) -> dict:
             "nf_loss_db", "total_loss_db", "delay_s", "unknown_data")
     table = [{k: (float(r[k]) if k not in ("position", "unknown_data") else r[k]) for k in keep} for r in rows]
     curves = {f"{r['rate'] / 1e6:g} Msym/s {r['position']}": [float(x) for x in r["ber"]] for r in rows}
-    (out / "ber.json").write_text(json.dumps({"rows": table, "ebn0_db": [float(x) for x in rows[0]["ebn0"]],
+    (out / f"ber{tag}.json").write_text(json.dumps({"rows": table, "ebn0_db": [float(x) for x in rows[0]["ebn0"]],
                                               "ber": curves}, indent=1))
     from quirket.comms import ber_theory
 
     e = [float(x) for x in rows[0]["ebn0"]]
-    return {"files": ["ber.json"], "summary": {**cond,
+    return {"files": [f"ber{tag}.json"], "summary": {**cond,
         "ports": ports, "band": [lo, hi], "modulation": mod, "target": target, "nf_db": nf,
         "ideal_ebn0_db": ideal_ebn0(target, mod), "rows": table, "ebn0_db": e,
         "ber": {"ideal": [float(x) for x in ber_theory(np.asarray(e), mod)], **curves}}}
@@ -527,19 +574,18 @@ def run_verify(project_path: Path, out: Path, params: dict) -> dict:
         "chart": {"net": show, "series": {"Quirket": _trace(r.v(show)), "reference": _trace(ref[show])}}}}
 
 
-def run_verify_sparams(project_path: Path, out: Path, params: dict) -> dict:
+def _verify_sparams(c, cond, out: Path, params: dict, tag: str) -> dict:
     from quirket.rf import touchstone
 
     ports = _nets(params, "ports")
     f = Path(str(params.get("reference") or "")).expanduser()
-    f = f if f.is_absolute() else Path(project_path).parent / f
+    f = f if f.is_absolute() else Path(c.project_root) / f
     if not f.is_file():
         raise ValueError(f"reference: no file {f}")
     ref = touchstone.read(f)
     if ref.n_ports != len(ports):
         raise ValueError(f"{f.name} has {ref.n_ports} ports; {len(ports)} nets given")
     tol = _num(params.get("tol_db") or 0.5, "tol_db")
-    c, cond = _small_signal_circuit(project_path, params)
     net = c.sparams(np.asarray(ref.f), c.port_nodes(ports), z0=float(np.atleast_1d(ref.z0)[0]))
     def db(x):  # below -100 dB both are "nothing": a match next to 1e-12 is not a 200 dB error
         return 20 * np.log10(np.maximum(np.abs(x), 1e-5))
@@ -572,7 +618,7 @@ def run_verify_sparams(project_path: Path, out: Path, params: dict) -> dict:
             rows.append({"s": name, "max_db": d, "pass": d <= tol, "judged": judged})
             if judged:
                 worst = max(worst, d)
-    name = f"sparams.s{len(ports)}p"
+    name = f"sparams{tag}.s{len(ports)}p"
     lbl = "S21" if len(ports) > 1 else "S11"
     touchstone.write(net, out / name, comments=f"Quirket S-parameters at {f.name}'s frequencies")
     return {"files": [name], "summary": {**cond,
@@ -581,6 +627,11 @@ def run_verify_sparams(project_path: Path, out: Path, params: dict) -> dict:
         "freqs": [float(x) for x in ref.f],
         "db": {f"{lbl} Quirket": [float(x) for x in db(net.s[:, -1, 0])],
                f"{lbl} reference": [float(x) for x in db(ref.s[:, -1, 0])]}}}
+
+
+run_sparams = _over_states(_sparams)
+run_ber = _over_states(_ber)
+run_verify_sparams = _over_states(_verify_sparams)
 
 
 def run_compare(project_path: Path, out: Path, params: dict) -> dict:

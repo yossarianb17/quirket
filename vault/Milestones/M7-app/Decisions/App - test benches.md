@@ -45,6 +45,30 @@ board it can import; the user defines board-specific behaviour in the project. S
 - **Supersedes:** "Frequency-domain tests run in a state set by conditions" in
   [[App - RF board import]].
 
+## 2026-12-02: Frequency-domain tests read board states at times marked in the bench's run
+
+- **What:**
+  - S-parameter, Verify S-parameters and BER tests take `at`: times in the bench's transient
+    (blank: its `settle`). The board runs once to the last time; at each time every stateful
+    RF block takes the state it has then, and the test runs once per state (files
+    `name_t1`, `name_t2`, ...; summary `states`, one per time, led by the first).
+  - A block whose state a moment earlier (1 % of the time, at most 20 ns) differs is listed
+    as `changing`; the app and the report flag it as a part-way state.
+  - `at` without a bench is refused.
+  - UX: in a transient run's waveforms, "Frequency-domain test at A" marks cursor A's time
+    and the run's bench on the three frequency-domain tests and opens Tests. Results show
+    one button per marked time; the report has one section per state.
+- **Why:** Sam: "it the user could be able to click at a point in the timeline and say 'add
+  frequency domain test here'". One bench can then walk a board through all its states.
+- **Validation:** one bench steps the QPC6044's controls at 2 us; marked times give RF1's
+  0.87 dB and RFC-RF1 isolation 66 dB with RF2 on (Rev. J, 0.01 dB), and the time 50 ns into
+  the 150 ns switching time is flagged
+  (`tests/test_app.py::test_one_bench_walks_through_states_marked_in_its_run`). The browser
+  flow (transient, cursor, button, two-state result) was driven end to end with Playwright.
+- **Who decided:** marked times: Sam ("that sounds like a reasonable functionality") and the
+  timeline action (his words above). Format and flag rule: Claude, confirmed: no.
+- **Supersedes:** none
+
 ## History
 | date | decision | replaced because | who |
 |---|---|---|---|

@@ -86,10 +86,27 @@ def chart(series: dict, xlabel: str, ylabel: str, logx=False, logy=False, ylim=N
             + "".join(g) + "</svg>")
 
 
+def _state_head(s: dict) -> str:
+    if not s.get("bench"):
+        return ""
+    st = ", ".join(f"{esc(k)} {esc(v)}" for k, v in (s.get("state") or {}).items())
+    out = (f"<p>Board state from test bench <b>{esc(s['bench'])}</b> at "
+           f"{si(s.get('t_s', s.get('settle_s', 0)), 's')}{': ' + st if st else ''}.</p>")
+    if s.get("changing"):
+        out += (f"<p class='bad'>Still switching at this time: {esc(', '.join(s['changing']))}; "
+                "the result uses a part-way state.</p>")
+    return out
+
+
 def _summary(m: dict) -> str:
     s, t = m.get("summary") or {}, m.get("test")
     if m.get("status") != "done":
         return f"<p class='bad'>Status {esc(m.get('status'))}: {esc(m.get('error', ''))}</p>"
+    if len(s.get("states") or []) > 1:  # one result per board state marked in the bench's run
+        return "".join(f"<h2>Board state at {si(x['t_s'], 's')}</h2>" + _summary(
+            {**m, "summary": x}) for x in s["states"])
+    if s.get("bench") and t in ("sparams", "verify_sparams", "ber"):
+        return _state_head(s) + _summary({**m, "summary": {**s, "bench": None}})
     if t == "transient":
         out = f"<p>{s['steps']} steps to {si(s['stop_s'], 's')}, {s['nets']} signals saved in result.qres.</p>"
         if s.get("layout"):
