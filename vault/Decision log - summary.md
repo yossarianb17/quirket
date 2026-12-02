@@ -1,0 +1,27 @@
+# Decision log: summary
+
+> Summary layer, 3.5 KB max. The full log ([[Decision log]]) is over 15 KB: read it by
+> section or grep it (`grep "M5-layout" "vault/Decision log.md"`), never whole.
+
+## How to use the log
+- One row per decision, appended, never rewritten; detail lives in each milestone's
+  `Decisions/`, and each milestone note's "Design today" names the current choices.
+- `who` is Sam only when Sam made the call; otherwise the proposer plus `confirmed: no`.
+- To find current decisions for an area, read the milestone note first, then grep the log for
+  its milestone name or subsystem.
+
+## Where the decisions are (rows per milestone, 2026-12-02)
+| Milestone | Rows | Start from |
+|---|---|---|
+| M0-setup | 9 | [[M0-setup]]: own MNA solver (Sam), pin API |
+| M1-RS422-channel | 10 | [[M1-RS422-channel]]: parts, cable bridge, gate method |
+| M2-board | 6 | [[M2-board]] |
+| M3-kicad-import | 6 | [[M3-kicad-import]]: PCB reader, roadmap after M2 |
+| M4-viewer | 8 | [[M4-viewer]]: board view from the PCB file (Sam) |
+| M5-layout | 5 | [[M5-layout]]: rev C first (Sam), net graph, openEMS reference (Sam) |
+| M6-rf | 14 | [[M6-rf]]: stage plan, network core, line models |
+| all | 8 | [[Engineering rules]], [[Rules card]], [[Lessons learned]] |
+
+## Standing rules from Sam recorded in the log
+- Code in `yossarianb17/quirket`, vault inside it.
+- No board design files in the repo; rev C RS422 is the one example board (2026-12-01).
