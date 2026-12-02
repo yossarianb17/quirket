@@ -127,6 +127,23 @@ Example: `python examples/blocking_ber.py plot.png` (sensitivity against blocker
 two orders of the same parts); checks against ngspice and datasheets:
 `python validation/m6c_checks.py`.
 
+`quirket.comms.PhaseNoise` turns an oscillator's L(f) mask (dBc/Hz at offsets) into a sampled
+phase, and `LoopReceiver` replaces a `Link`'s reference receiver with the loops of a real
+demodulator (Gardner timing, decision-directed carrier, each set by its noise bandwidth), with
+a carrier offset and a sample clock offset if wanted:
+
+```python
+from quirket.comms import Link, Loop, LoopReceiver, Modem, PhaseNoise
+lo = PhaseNoise([(1e3, -70), (1e4, -80), (1e5, -95), (1e6, -115)])
+rx = LoopReceiver(Link(Modem("qpsk", sps=8), 1e6), carrier=Loop(10e3), timing=Loop(5e3),
+                  phase_noise=lo, cfo_hz=2e3, sco_ppm=50, settle=500)
+r = rx.monte_carlo([5, 6, 7])   # r.extra["slips"]: blocks where the carrier loop slipped
+rx.residual_phase_var()         # linear prediction of the phase error the loop leaves
+```
+
+Checks against closed forms (mask integral, the loop's linear error transfer, QPSK with a
+Gaussian phase error): `python validation/m6e2_sync_checks.py`.
+
 ## Direction
 
 - Our own modified-nodal-analysis (MNA) core with implicit, variable-step integration and
