@@ -68,6 +68,7 @@ tr.on td{background:rgba(90,169,255,.1)}
 .dlg.board{width:96vw;height:92vh;max-height:none}
 .dlg.board iframe{flex:1;width:100%;border:0;border-top:1px solid var(--line);border-radius:0 0 12px 12px;background:var(--bg)}
 .dlg .grow{flex:1}
+.dlg.board .pad.row{flex-wrap:nowrap;align-items:center}
 #toast{position:fixed;right:16px;bottom:16px;max-width:520px;background:#3a1f22;border:1px solid var(--bad);color:var(--ink);padding:10px 14px;border-radius:8px;z-index:20;white-space:pre-wrap}
 #toast.ok{background:#1d3327;border-color:var(--k-library)}
 @media (max-width:1000px){.app{grid-template-columns:1fr}.insp{border-left:0;border-top:1px solid var(--line)}#canvas{height:60vh}}

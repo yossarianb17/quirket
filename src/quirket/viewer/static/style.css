@@ -142,5 +142,6 @@ body.dragging, body.dragging * { user-select: none; }
 
 /* A board before any run (M7 stage H): the board fills the page; voltage modes need a run. */
 body.boardonly #side, body.boardonly #waves, body.boardonly .split, body.boardonly #fit,
-body.boardonly #play, body.boardonly #bmode option[value^="volt"], body.boardonly #vlabels-l { display: none; }
+body.boardonly #play, body.boardonly #bmode option[value^="volt"], body.boardonly #projform,
+body.boardonly #range { display: none; }
 body.boardonly #board { flex: 1 1 auto; }

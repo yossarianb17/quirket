@@ -98,6 +98,8 @@ def make_handler(session, app=None):
                                                 int(q.get("px", 1000))))
                 if u.path == "/api/snap":
                     return self._json(data.snap(float(q.get("t", "0"))))
+                if u.path == "/api/plane":
+                    return self._json(data.plane(float(q["t"]), float(q["h"]) if "h" in q else None))
                 if u.path == "/api/routes":
                     return self._json(data.routes())
                 if u.path == "/api/tracemap":

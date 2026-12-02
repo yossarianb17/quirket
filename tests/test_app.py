@@ -472,7 +472,8 @@ def test_board_copper_in_a_run_and_its_effect(app):
     lay = json.loads((Path(m["dir"]) / "layout.json").read_text())
     sec = lay["nets"]["SIG"]["sections"]
     assert sec and all(s["nodes"][0] == s["a"] and s["nodes"][-1] == s["b"] for s in sec)
-    assert lay["nets"]["SIG"]["pins"]["R2.1"] == "SIG@R2.1"
+    assert lay["nets"]["SIG"]["pin_nodes"]["R2.1"] == "SIG@R2.1"
+    assert all(g["x1"] is not None for x in sec for g in x["segments"]) and sec[0]["segments"]
     off = _wait(call, call("/api/app/run", {"test": "transient", "params": {"layout": "off"}})["id"])
     assert off["summary"]["layout"] is None
     e = _wait(call, call("/api/app/run", {"test": "layout_effect", "params": {"layout": "traces+power"}})["id"])

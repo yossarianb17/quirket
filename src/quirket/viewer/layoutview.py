@@ -149,7 +149,11 @@ class TraceMap:
         if self.state == "done":
             out["tracks"] = self.rows
             vals = {k: [r[k] for r in self.rows if r and r[k] is not None] for k in ("z0", "td", "r")}
-            out["range"] = {k: [min(v), max(v)] if v else None for k, v in vals.items()}
+            # colour scale: 2nd to 98th percentile, so a few odd tracks (a stub over a plane
+            # edge, a wide pad entry) do not wash out the rest; the extremes are given too
+            out["range"] = {k: [float(np.percentile(v, 2)), float(np.percentile(v, 98))] if v else None
+                            for k, v in vals.items()}
+            out["extremes"] = {k: [min(v), max(v)] if v else None for k, v in vals.items()}
         return out
 
 

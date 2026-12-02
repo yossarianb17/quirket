@@ -263,7 +263,9 @@ function renderNetList() {
   ul.textContent = "";
   const added = new Set(S.rows.map((r) => r.net));
   const items = S.info.nets.concat(S.info.currents.map((c) => ({ name: "i:" + c, kind: "current", pins: [] })))
-    .filter((n) => !q || n.name.toLowerCase().includes(q));
+    // the cell nodes inside a routed trace (NET~...) are listed only when searched for; each
+    // pin's own node (NET@REF.PIN) stays, beside its net
+    .filter((n) => (!q && !n.name.includes("~") && !/^i:(trace|plane):/.test(n.name)) || (q && n.name.toLowerCase().includes(q)));
   let shown = 0;
   for (const [cat, gm] of netGroups(items)) {
     const all = [...gm.values()].flat();
@@ -871,9 +873,9 @@ function drawTraceLegend(ctx, w, h) {
   for (const f of [0, 0.25, 0.5, 0.75, 1]) { const c = voltRGB(f); g.addColorStop(f, `rgb(${c})`); }
   ctx.fillStyle = g; ctx.fillRect(x, y, bw, 8);
   ctx.fillStyle = "#c4c9d0";
-  const nd = M.key === "z0" ? 1 : 3;
-  ctx.fillText(`${r[0].toFixed(nd)} ${M.unit}`, x, y + 19);
-  ctx.textAlign = "right"; ctx.fillText(`${r[1].toFixed(nd)} ${M.unit}`, x + bw, y + 19);
+  const nd = M.key === "z0" ? 1 : 2, ex = (m.extremes || {})[M.key] || r;
+  ctx.fillText(`${ex[0] < r[0] ? "≤ " : ""}${r[0].toFixed(nd)} ${M.unit}`, x, y + 19);
+  ctx.textAlign = "right"; ctx.fillText(`${ex[1] > r[1] ? "≥ " : ""}${r[1].toFixed(nd)} ${M.unit}`, x + bw, y + 19);
   ctx.textAlign = "center"; ctx.fillText(`Track ${M.label}`, x + bw / 2, y - 5);
   ctx.textAlign = "left"; ctx.fillStyle = "#6c737c"; ctx.fillRect(x + bw + 14, y, 12, 8);
   ctx.fillStyle = "#c4c9d0"; ctx.fillText(M.key === "r" ? "no data" : "no reference plane", x + bw + 30, y + 8);
@@ -932,14 +934,14 @@ function drawRoutes(ctx, P, s) {
           if (typeof v !== "number") continue;
           const pt = (u) => g.mid ? arcPoint(g, u) : [g.x1 + (g.x2 - g.x1) * u, g.y1 + (g.y2 - g.y1) * u];
           const [a, b] = P(...pt(u0)), [c, d] = P(...pt(u1));
-          ctx.globalAlpha = 0.95; ctx.strokeStyle = voltColor(v); ctx.lineWidth = Math.max(1.5, (g.width || 0.2) * s);
+          ctx.globalAlpha = 0.95; ctx.strokeStyle = voltColor(v); ctx.lineWidth = Math.max(1.5, (g.width_mm || g.width || 0.2) * s);
           ctx.beginPath(); ctx.moveTo(a, b); ctx.lineTo(c, d); ctx.stroke();
         }
         at += L;
       }
     }
     for (const f of S.board.footprints) for (const p of f.pads) {  // each pad at its own node
-      const node = m.pins[`${f.ref}.${p.n}`];
+      const node = (m.pin_nodes || m.pins || {})[`${f.ref}.${p.n}`];
       const v = node !== undefined ? S.values.v[node] : undefined;
       if (typeof v !== "number") continue;
       ctx.globalAlpha = 1; ctx.fillStyle = voltColor(v); drawPad(ctx, p, P, s);
@@ -976,25 +978,36 @@ async function loadPlane() {
   S.plane = await api(`/api/plane?t=${t}`);
   drawBoard();
 }
-function planeColor(dv, hi) {
-  const c = voltRGB(0.5 + 0.5 * Math.max(0, Math.min(1, dv / (hi || 1))));
+function planeColor(dv, lo, hi) {  // blue: least drop on the copper, red: most
+  const c = voltRGB(Math.max(0, Math.min(1, (dv - lo) / (hi - lo || 1e-12))));
   return `rgb(${c[0]},${c[1]},${c[2]})`;
 }
 function drawPlane(ctx, P, w, h) {
   const pl = S.plane;
   if (!pl || pl.error) return;
-  let hi = 0;
-  for (const n of Object.values(pl.nets || {})) hi = Math.max(hi, n.max_drop || 0);
+  let lo = Infinity, hi = -Infinity;
+  for (const n of Object.values(pl.nets || {})) for (const c of n.cells) { const dv = n.nominal - c[4]; lo = Math.min(lo, dv); hi = Math.max(hi, dv); }
+  if (!isFinite(lo)) return;
   for (const n of Object.values(pl.nets || {})) {
-    if (S.layersOn[n.layer] === false && n.layer) continue;
-    for (const [x, y, cw, ch, v] of n.cells) {
+    for (const [x, y, cw, ch, v, li] of n.cells) {
+      if (S.layersOn[n.layers[li]] === false) continue;
       const [a, b] = P(x - cw / 2, y - ch / 2), [c, d] = P(x + cw / 2, y + ch / 2);
-      ctx.globalAlpha = 0.9; ctx.fillStyle = planeColor(n.nominal - v, hi);
+      ctx.globalAlpha = 0.9; ctx.fillStyle = planeColor(n.nominal - v, lo, hi);
       ctx.fillRect(Math.min(a, c), Math.min(b, d), Math.abs(c - a) + 0.5, Math.abs(d - b) + 0.5);
     }
   }
   ctx.globalAlpha = 1;
-  S.planeHi = hi;
+  S.planeLo = lo; S.planeHi = hi;
+}
+function planeAt(px, py) {
+  const pl = S.plane;
+  if (!pl || !pl.nets) return null;
+  const cv = $("boardcanvas"), [bx, by] = toBoard(px, py, cv.clientWidth, cv.clientHeight);
+  for (const [net, n] of Object.entries(pl.nets))
+    for (const [x, y, cw, ch, v, li] of n.cells)
+      if (Math.abs(bx - x) <= cw / 2 && Math.abs(by - y) <= ch / 2 && S.layersOn[n.layers[li]] !== false)
+        return { net, layer: n.layers[li], v, drop: n.nominal - v };
+  return null;
 }
 function drawPlaneLegend(ctx, w, h) {
   const bw = Math.min(220, w * 0.4), x = 10, y = h - 22, pl = S.plane;
@@ -1003,11 +1016,11 @@ function drawPlaneLegend(ctx, w, h) {
   if (!pl) { ctx.fillText("Solving the plane…", x, y + 4); return; }
   if (pl.error) { ctx.fillText(pl.error, x, y + 4); return; }
   const g = ctx.createLinearGradient(x, 0, x + bw, 0);
-  for (const f of [0, 0.5, 1]) { const c = voltRGB(0.5 + 0.5 * f); g.addColorStop(f, `rgb(${c})`); }
+  for (const f of [0, 0.25, 0.5, 0.75, 1]) { const c = voltRGB(f); g.addColorStop(f, `rgb(${c})`); }
   ctx.fillStyle = g; ctx.fillRect(x, y, bw, 8);
-  ctx.fillStyle = "#c4c9d0"; ctx.fillText("0 mV", x, y + 19);
+  ctx.fillStyle = "#c4c9d0"; ctx.fillText(`${((S.planeLo || 0) * 1e3).toFixed(3)} mV`, x, y + 19);
   ctx.textAlign = "right"; ctx.fillText(`${((S.planeHi || 0) * 1e3).toFixed(3)} mV`, x + bw, y + 19);
-  ctx.textAlign = "center"; ctx.fillText(`Drop below ${Object.keys(pl.nets).join(", ")} at A = ${fmtT(pl.t)}`, x + bw / 2, y - 5);
+  ctx.textAlign = "left"; ctx.fillText(`Drop below ${Object.keys(pl.nets).join(", ")} at A = ${fmtT(pl.t)}`, x, y - 5);
 }
 
 function setBoardMode(m) {
@@ -1335,6 +1348,11 @@ function segDist(px, py, x1, y1, x2, y2) {
   return Math.hypot(px - (x1 + u * dx), py - (y1 + u * dy));
 }
 
+function placeTip(tip, e) {  // beside the mouse, flipped to stay inside the board pane
+  const cv = $("boardcanvas"), w = cv.clientWidth, h = cv.clientHeight, tw = tip.offsetWidth, th = tip.offsetHeight;
+  tip.style.left = (e.offsetX + 14 + tw > w ? Math.max(0, e.offsetX - 14 - tw) : e.offsetX + 14) + "px";
+  tip.style.top = (e.offsetY + 10 + th > h ? Math.max(0, e.offsetY - 10 - th) : e.offsetY + 10) + "px";
+}
 function setupBoardEvents() {
   const cv = $("boardcanvas"), tip = $("tip");
   let drag = null;
@@ -1374,6 +1392,9 @@ function setupBoardEvents() {
         drawBoard(); tip.hidden = true; return;
       }
     }
+    const ph = S.rmode === "plane" ? planeAt(e.offsetX, e.offsetY) : null;
+    if (ph) { tip.innerHTML = `${esc(ph.net)} copper (${esc(ph.layer)})<br><b>${(ph.v).toFixed(5)} V</b>, ${(ph.drop * 1e3).toFixed(3)} mV below ${esc(ph.net)} at A`; tip.hidden = false;
+      placeTip(tip, e); return; }
     const hit = hitTest(e.offsetX, e.offsetY);
     if (!hit) { tip.hidden = true; return; }
     const sn = simNet(hit.net);
@@ -1381,10 +1402,14 @@ function setupBoardEvents() {
     const lay = hit.net ? layoutOf(hit.net) : null;
     if (lay && lay.routed > 0) txt += `<br>routed ${mm(lay.routed)} mm, ${lay.vias} via${lay.vias === 1 ? "" : "s"}`;
     if (hit.kind === "track") txt += trackTip(hit.ti);
+    if (S.rmode === "route" && S.values && S.routes.nets[sn] && hit.kind === "pad") {
+      const node = (S.routes.nets[sn].pin_nodes || {})[hit.label.replace(" pin ", ".")];
+      if (node && typeof S.values.v[node] === "number") txt += `<br>this pin: <b>${esc(fmtV(S.values.v[node], "V"))}</b> at A (node ${esc(node)})`;
+    }
     if (sn === undefined && hit.net && !boardOnly()) txt += "<br><i>not in this simulation</i>";
     else if (S.values && sn !== undefined) txt += `<br>${esc(fmtV(S.values.v[sn], "V"))} at A`;
     tip.innerHTML = txt; tip.hidden = false;
-    tip.style.left = e.offsetX + 14 + "px"; tip.style.top = e.offsetY + 10 + "px";
+    placeTip(tip, e);
   });
   cv.addEventListener("mouseleave", () => { tip.hidden = true; });
   window.addEventListener("mouseup", (e) => {
