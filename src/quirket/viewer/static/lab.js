@@ -62,8 +62,8 @@ const KDESC = {
   project: "Given a block from this project's own files (the [blocks] table).",
   fixture: "A part that quirket.toml replaces with a fixture (for example a header the Mega plugs into).",
   port: "A connector: link it to a port on another board, directly or through a cable.",
-  needs: "No model found. Write a block for it or import a block file; until then it is left out of the simulation.",
-  skipped: "Left out on purpose (excluded in KiCad, mechanical, or a crystal the IC model covers)."};
+  needs: "No model found. Write or import a block, pick a library part or an S-parameter file, or leave it out on purpose; until then it is left out of the simulation.",
+  skipped: "Left out on purpose (excluded in KiCad, mechanical, a crystal the IC model covers, or left out in this project)."};
 const col = k => `var(--k-${k})`;
 const chip = k => `<span class="chip" style="color:${col(k)};border-color:${col(k)}">${esc(KIND[k] || k)}</span>`;
 const isRail = n => !n || /^(GND|AGND|DGND|PGND|0|VCC|VDD|VEE|VSS|VBUS)$/i.test(n) || /^[+-]/.test(n) || n.startsWith("unconnected");
@@ -467,7 +467,7 @@ function inspector(){
   editors = [];
   const el = $("insp"); const mounts = [];
   let h = "";
-  if (tab === "Results"){ el.innerHTML = runInspector(); return; }
+  if (tab === "Results"){ el.innerHTML = runInspector(); if ($("mkreport")) $("mkreport").onclick = makeReport; return; }
   if (tab === "Import" || tab === "Tests"){ el.innerHTML = sideHelp(); return; }
   if (!sel){
     if (M.kind === "none" || !M.boards.length){ el.innerHTML = sideHelp(); return; }
@@ -496,7 +496,9 @@ function inspector(){
       <tr><td class="sub">Mapping rule</td><td>${esc(p.rule || "none")}</td></tr>
       ${p.flag ? `<tr><td class="sub">Note</td><td>${esc(p.flag)}</td></tr>` : ""}
       ${p.blocks.length ? `<tr><td class="sub">Blocks</td><td>${p.blocks.map(b => esc(b.name) + " (" + esc(b.cls) + ")").join(", ")}</td></tr>` : ""}</table>`;
-    if (p.kind === "needs" || p.kind === "fixture"){ h += needsPanel(p); mounts.push(() => mountNeeds(p)); }
+    const mapped = (board(sel.b)?.models || {})[p.ref] !== undefined;
+    if (p.kind === "needs" || p.kind === "fixture" || mapped || modelOpen === sel.b + "." + p.ref){ h += needsPanel(p); mounts.push(() => mountNeeds(p)); }
+    else if (p.kind !== "port") h += `<p class="note"><button class="btn" id="chmodel">Give ${esc(p.ref)} a different model</button></p>`;
     if (p.kind === "port"){ h += connectPanel(sel.b, p.ref); mounts.push(() => mountConnect(sel.b, p.ref)); }
     const pinsHtml = `<h3>Pins</h3>${pinTable(p.pins)}`;
     const one = p.blocks.length && new Set(p.blocks.map(x => x.cls)).size === 1;  // a part's params reach each of its blocks
@@ -526,6 +528,7 @@ function inspector(){
     if (l.blocks.length){ const c = M.via_classes?.[l.blocks[0]] || l.via?.block; if (c && M.classes[c]){ h += classSection(c, null); mounts.push(() => mountClass(c)); } }
   }
   el.innerHTML = h;
+  if ($("chmodel")) $("chmodel").onclick = () => { modelOpen = sel.b + "." + sel.ref; inspector(); };
   if ($("goin")) $("goin").onclick = () => { level = {k: "board", b: sel.b}; sel = null; tab = "System"; render(); };
   if ($("unlink")) $("unlink").onclick = async () => { try { await api("remove_link", {index: sel.i}); sel = null; toast("Link removed", true); await reload(); } catch (e) { toast(e.message); } };
   mounts.forEach(f => f());
@@ -596,25 +599,80 @@ function boardSummary(b){
     ${b.pcb ? `<h3>Files</h3><p class="mono">${esc(shortPath(b.pcb))}</p>${b.sch ? `<p class="mono">${esc(shortPath(b.sch))}</p>` : ""}` : ""}`;
 }
 
-/* ---------------------------------------------------------------- give a part a block */
-let needsTab = "write";
+/* ---------------------------------------------------------------- give a part a model */
+let needsTab = "write", LIBPARTS = null, spPorts = 2, modelOpen = null;
+const NT = [["write", "Write a block"], ["file", "Import a block file"], ["part", "Library part"], ["sparams", "S-parameter file"], ["skip", "Leave it out"]];
+function modelText(ent){
+  if (ent === "skip") return "left out of the simulation";
+  if (typeof ent === "string") return `block ${ent}`;
+  if (ent.skip !== undefined) return `left out: ${ent.skip}`;
+  if (ent.part) return `library part ${ent.part}`;
+  if (ent.touchstone) return `S-parameters ${shortPath(ent.touchstone)}${ent.ports ? ", " + Object.entries(ent.ports).map(([k, v]) => `port ${k} on pin ${v}`).join(", ") : ""}`;
+  if (ent.block) return `block ${ent.block}`;
+  return JSON.stringify(ent);
+}
 function needsPanel(p){
-  return `<h3>Give this part a block</h3>
-    <div class="tabs2"><button data-nt="write" class="${needsTab === "write" ? "on" : ""}">Write a block</button><button data-nt="file" class="${needsTab === "file" ? "on" : ""}">Import a block file</button></div>
-    <p class="note">${needsTab === "write" ? `A template from the part's pins. Fill in <code>build</code> (analog insides) and <code>process</code> (digital behaviour); cite the datasheet revision for every Param.` : "Pick a .py file that defines a Block class; it is copied into the project's blocks/ folder."}</p>
-    ${needsTab === "file" ? '<div class="row"><input type="file" id="pyfile" accept=".py"></div>' : ""}
+  const ent = (board(sel.b)?.models || {})[p.ref];
+  const pins = Object.keys(p.pins).sort(nat);
+  const note = {write: "A template from the part's pins. Fill in <code>build</code> (analog insides) and <code>process</code> (digital behaviour); cite the datasheet revision for every Param.",
+    file: "Pick a .py file that defines a Block class; it is copied into the project's blocks/ folder.",
+    part: "Use an entry of Quirket's part library for this part, whatever its value field says (each entry cites its datasheet). Pins are wired by number.",
+    sparams: "Model the part by a Touchstone file: each port sits between the pin you give and ground. S-parameter blocks work in S-parameter and comms tests, not in transient runs.",
+    skip: "Leave the part out of the simulation on purpose; the reason is kept in quirket.toml and shown in the parts list."}[needsTab];
+  let body = "";
+  if (needsTab === "write" || needsTab === "file") body = `${needsTab === "file" ? '<div class="row"><input type="file" id="pyfile" accept=".py"></div>' : ""}
     <div class="row"><span class="sub">File</span><input class="txt grow" id="bfile"><span class="sub">Class</span><input class="txt" id="bcls" size="16"></div>
     <div class="editor short" id="ed-new"></div>
-    <div class="row"><button class="btn pri" id="bsave">Save and map ${esc(p.ref)} to it</button></div><p class="note err" id="berr"></p>`;
+    <div class="row"><button class="btn pri" id="bsave">Save and map ${esc(p.ref)} to it</button></div>`;
+  else if (needsTab === "part") body = `<div class="row"><select class="txt grow" id="lpart"><option value="">Loading the library…</option></select></div><p class="note" id="lpdesc"></p>
+    <div class="row"><button class="btn pri" id="msave">Use this part for ${esc(p.ref)}</button></div>`;
+  else if (needsTab === "sparams") body = `<div class="row"><input class="txt grow" id="spfile" placeholder="file.s2p, relative to the workspace" value="${esc(ent && ent.touchstone ? ent.touchstone : "")}"><button class="btn" data-browse="spfile">Browse…</button></div>
+    <table class="form">${Array.from({length: spPorts}, (_x, k) => `<tr><td class="sub">Port ${k + 1} on pin</td><td><select class="txt" data-spp="${k + 1}">${pins.map(q => `<option${(ent?.ports?.[k + 1] ?? pins[k]) === q ? " selected" : ""} value="${esc(q)}">${esc(q)} · ${esc(p.pins[q] || "not connected")}</option>`).join("")}</select></td></tr>`).join("")}</table>
+    <div class="row"><button class="btn" id="spmore">One more port</button>${spPorts > 1 ? '<button class="btn" id="spless">One port less</button>' : ""}<button class="btn pri" id="msave">Use this file for ${esc(p.ref)}</button></div>`;
+  else body = `<div class="row"><input class="txt grow" id="skipwhy" placeholder="Why (optional), e.g. modelled on its own board"></div>
+    <div class="row"><button class="btn pri" id="msave">Leave ${esc(p.ref)} out</button></div>`;
+  return `<h3>${ent ? "Model set in this project" : "Give this part a model"}</h3>
+    ${ent ? `<p class="note">${esc(p.ref)}: ${esc(modelText(ent))}. <button class="btn" id="munmap">Remove (back to the automatic match)</button></p><h3>Change it</h3>` : ""}
+    <div class="tabs2">${NT.map(([k, l]) => `<button data-nt="${k}" class="${needsTab === k ? "on" : ""}">${l}</button>`).join("")}</div>
+    <p class="note">${note}</p>${body}<p class="note err" id="berr"></p>`;
 }
 async function mountNeeds(p){
   const b = sel.b;
+  const bArg = M.kind === "system" ? b : "";
   document.querySelectorAll("[data-nt]").forEach(e => e.onclick = () => { needsTab = e.dataset.nt; inspector(); });
+  const done = async (r, what) => { toast(`${p.ref} now ${what}`, true); await reload(); void r; };
+  const fail = e => { $("berr").textContent = e.message; };
+  if ($("munmap")) $("munmap").onclick = async () => { try { await done(await api("map_part", {board: bArg, ref: p.ref, kind: "none"}), "uses the automatic match"); } catch (e) { fail(e); } };
+  if (needsTab === "part"){
+    try { LIBPARTS ??= (await api("parts")).parts; } catch (e) { fail(e); return; }
+    const s = $("lpart"); if (!s) return;
+    s.innerHTML = LIBPARTS.map(x => `<option value="${esc(x.name)}">${esc(x.name)}</option>`).join("");
+    const show = () => { const x = LIBPARTS.find(y => y.name === s.value); $("lpdesc").textContent = x ? `${x.description} (matches ${x.patterns.join(", ")})` : ""; };
+    s.onchange = show; show();
+    $("msave").onclick = async () => { try { await done(await api("map_part", {board: bArg, ref: p.ref, kind: "part", part: s.value}), `uses library part ${s.value}`); } catch (e) { fail(e); } };
+    return;
+  }
+  if (needsTab === "sparams"){
+    document.querySelectorAll("#insp [data-browse]").forEach(x => x.onclick = () => browse(x.dataset.browse, false));
+    $("spmore").onclick = () => { spPorts++; inspector(); };
+    if ($("spless")) $("spless").onclick = () => { spPorts--; inspector(); };
+    $("msave").onclick = async () => {
+      const ports = {}; document.querySelectorAll("[data-spp]").forEach(x => ports[x.dataset.spp] = x.value);
+      let file = $("spfile").value.trim();
+      if (M.root && file.startsWith(M.root + "/")) file = file.slice(M.root.length + 1);
+      try { await done(await api("map_part", {board: bArg, ref: p.ref, kind: "touchstone", file, ports}), `uses ${shortPath(file)}`); } catch (e) { fail(e); }
+    };
+    return;
+  }
+  if (needsTab === "skip"){
+    $("msave").onclick = async () => { try { await done(await api("map_part", {board: bArg, ref: p.ref, kind: "skip", reason: $("skipwhy").value}), "is left out"); } catch (e) { fail(e); } };
+    return;
+  }
   let text = "";
   try {
     const t = await api(`template?board=${encodeURIComponent(b)}&ref=${encodeURIComponent(p.ref)}`);
     $("bfile").value = t.file; $("bcls").value = t.cls; text = needsTab === "write" ? t.code : "";
-  } catch (e) { $("berr").textContent = e.message; }
+  } catch (e) { fail(e); }
   let ed = editor("ed-new", text, false, x => text = x);
   if ($("pyfile")) $("pyfile").onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
@@ -627,7 +685,7 @@ async function mountNeeds(p){
     try {
       const r = await api("save_block", {board: b, ref: p.ref, file: $("bfile").value, cls: $("bcls").value, code: text});
       toast(`Saved ${r.file}; ${p.ref} now uses ${r.spec}`, true); await reload();
-    } catch (e) { $("berr").textContent = e.message; }
+    } catch (e) { fail(e); }
   };
   void ed;
 }
@@ -870,7 +928,8 @@ function openPorts(){
   return out;
 }
 function testDefault(k, pk, p){
-  if ((k === "sparams" || k === "verify_sparams") && pk === "ports" && !p.default){ const o = openPorts(); if (o.length >= 2) return o.join(", "); }
+  if ((k === "sparams" || k === "verify_sparams" || k === "ber") && pk === "ports" && !p.default){
+    const o = openPorts(); if (o.length >= 2) return k === "ber" ? [o[0], o[o.length - 1]].join(", ") : o.join(", "); }
   if (k === "compare" && (pk === "run_a" || pk === "run_b")){
     const tr = RUNS.filter(r => r.status === "done" && (r.files || []).includes("result.qres"));
     return tr[pk === "run_a" ? 1 : 0]?.id || "";
@@ -997,6 +1056,13 @@ function runSummary(r){
   if (r.test === "verify_sparams") return `<p class="sub">Against ${esc(s.reference)}, every Sij within ${s.tol_db} dB at the file's ${s.freqs.length} frequencies.</p>
     <p style="font-size:15px;font-weight:600;color:${s.pass ? "var(--k-library)" : "var(--bad)"}">${s.pass ? "Pass" : "Fail"} (worst ${s.worst_db.toFixed(3)} dB)</p>
     <table><tr><th>Term</th><th>Largest difference (dB)</th><th></th></tr>${s.rows.map(x => `<tr><td>${x.s}</td><td class="num">${x.max_db.toFixed(4)}</td><td style="color:${x.pass ? "var(--k-library)" : "var(--bad)"}">${x.pass ? "pass" : "FAIL"}</td></tr>`).join("")}</table>${dbChart(s)}`;
+  if (r.test === "ber"){
+    const db = v => `${(Math.round(v * 100) / 100 + 0).toFixed(2)} dB`;
+    return `<p class="sub">${esc(s.modulation.toUpperCase())} from ${esc(s.ports[0])} to ${esc(s.ports[1])}, band ${fmt(s.band[0])}Hz to ${fmt(s.band[1])}Hz, receiver noise figure ${s.nf_db} dB. Eb/N0 to reach BER ${s.target}; an ideal channel needs ${s.ideal_ebn0_db.toFixed(2)} dB.</p>
+    <table style="max-width:1100px"><tr><th>Rate</th><th>Carrier</th><th>fc</th><th>|S21|</th><th>EVM, no noise</th><th>Eb/N0</th><th>Filtering (ISI) loss</th><th>Noise-figure loss</th><th>Total loss</th><th></th></tr>${s.rows.map(x => `<tr><td class="num">${fmt(x.rate)}sym/s</td><td>${esc(x.position)}</td><td class="num">${fmt(x.fc)}Hz</td><td class="num">${db(x.gain_db)}</td><td class="num">${x.evm_db.toFixed(1)} dB</td><td class="num"><b>${Number.isFinite(x.ebn0_db) ? db(x.ebn0_db) : "not reached"}</b></td><td class="num">${db(x.isi_loss_db)}</td><td class="num">${db(x.nf_loss_db)}</td><td class="num">${db(x.total_loss_db)}</td><td class="sub"${x.unknown_data ? ' title="The signal reaches past the S-parameter data, where the files are held flat; this row depends on that"' : ""}>${x.unknown_data ? "past the data" : ""}</td></tr>`).join("")}</table>
+    ${s.rows.some(x => x.unknown_data) ? '<p class="note">Rows marked "past the data" use frequencies outside an S-parameter file; there the file is held at its edge value, so treat those rows as estimates.</p>' : ""}
+    ${berChart(s)}`;
+  }
   if (r.test === "sparams") return `<p class="sub">Ports ${s.ports.map(esc).join(", ")}, z0 ${s.z0} Ω, ${s.freqs.length} points; saved as <span class="mono">${esc(r.files[0])}</span>.</p>${dbChart(s)}`;
   return "";
 }
@@ -1057,6 +1123,26 @@ function dbChart(s){
   CHARTS[id] = {W, Hc, L, R, T, B, inv, series, fx: v => fmt(+v.toPrecision(4)) + "Hz", fy: v => v.toFixed(2) + " dB"};
   return chartWrap(id, `<svg viewBox="0 0 ${W} ${Hc}" style="width:100%;max-width:${W}px;background:var(--panel);border:1px solid var(--line);border-radius:8px">${g}<text x="12" y="${Hc / 2}" fill="var(--quiet)" font-size="11" transform="rotate(-90 12 ${Hc / 2})" text-anchor="middle">dB</text></svg>`, `<div class="legend" style="margin:8px 0">${leg}</div>`);
 }
+function berChart(s){
+  const W = 760, Hc = 340, L = 56, R = 16, T = 14, B = 40, e = s.ebn0_db, lo = -12;
+  const X = v => L + (v - e[0]) / (e[e.length - 1] - e[0]) * (W - L - R);
+  const Y = v => T + (0 - Math.max(lo, Math.log10(v))) / (0 - lo) * (Hc - T - B);
+  let g = "";
+  for (let k = 0; k >= lo; k -= 2) g += `<line x1="${L}" x2="${W - R}" y1="${Y(10 ** k)}" y2="${Y(10 ** k)}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(10 ** k) + 4}" text-anchor="end" fill="var(--quiet)" font-size="11">1e${k}</text>`;
+  for (let v = Math.ceil(e[0] / 5) * 5; v <= e[e.length - 1]; v += 5) g += `<line x1="${X(v)}" x2="${X(v)}" y1="${T}" y2="${Hc - B}" stroke="var(--line)"/><text x="${X(v)}" y="${Hc - B + 16}" text-anchor="middle" fill="var(--quiet)" font-size="11">${v} dB</text>`;
+  let k = 0, leg = "";
+  const id = "c" + chartN++, sr = [];
+  for (const [name, ys] of Object.entries(s.ber)){
+    const c = name === "ideal" ? "#8b919c" : SCOL[k++ % SCOL.length];
+    const pts = ys.map((y, i) => [e[i], y]).filter(p => p[1] > 10 ** lo);
+    g += `<path fill="none" stroke="${c}" stroke-width="${name === "ideal" ? 1.2 : 1.8}"${name === "ideal" ? ' stroke-dasharray="5 4"' : ""} d="${pts.map((p, i) => (i ? "L" : "M") + X(p[0]).toFixed(1) + " " + Y(p[1]).toFixed(1)).join("")}"><title>${esc(name)}</title></path>`;
+    leg += `<span><span class="dot" style="background:${c}"></span>${esc(name)}</span>`;
+    sr.push({name, c, x: e, y: ys});
+  }
+  CHARTS[id] = {W, Hc, L, R, T, B, inv: px => e[0] + (px - L) / (W - L - R) * (e[e.length - 1] - e[0]), series: sr,
+    fx: v => v.toFixed(2) + " dB", fy: v => v.toExponential(2)};
+  return chartWrap(id, `<svg viewBox="0 0 ${W} ${Hc}" style="width:100%;max-width:${W}px;background:var(--panel);border:1px solid var(--line);border-radius:8px">${g}<text x="12" y="${Hc / 2}" fill="var(--quiet)" font-size="11" transform="rotate(-90 12 ${Hc / 2})" text-anchor="middle">BER</text><text x="${(L + W - R) / 2}" y="${Hc - 6}" fill="var(--quiet)" font-size="11" text-anchor="middle">Eb/N0</text></svg>`, `<div class="legend" style="margin:8px 0">${leg}</div>`);
+}
 function timeChart(series){
   const W = 760, Hc = 300, L = 56, R = 16, T = 14, B = 40;
   const pts = Object.values(series).flat();
@@ -1089,6 +1175,15 @@ function resultsPage(){
     ${RUNS.length ? `<table style="max-width:1100px"><tr><th>Run</th><th>Test</th><th>Status</th><th>Took</th><th>Quirket</th></tr>${RUNS.slice(0, 30).map(x => `<tr class="rowsel${x.id === selRun ? " on" : ""}" data-run-id="${esc(x.id)}"><td class="mono">${esc(x.id)}</td><td>${esc(x.title)}</td><td style="color:${x.status === "done" ? "var(--k-library)" : x.status === "failed" ? "var(--bad)" : x.status === "cancelled" ? "var(--quiet)" : "var(--k-needs)"}">${esc(x.status)}</td><td class="num">${x.seconds ?? ""} s</td><td class="mono sub">${esc(x.quirket)}</td></tr>`).join("")}</table>
       ${r ? `<h3>${esc(r.title)} · ${esc(r.id)}</h3>${runSummary(r)}` : ""}` : '<p class="note">No runs yet. Start one on the Tests step.</p>'}</div>`;
 }
+async function makeReport(){
+  const r = RUNS.find(x => x.id === selRun); if (!r) return;
+  const w = window.open("", "_blank");  // opened now, while the click still counts as the user's
+  try {
+    const j = await api("report", {id: r.id});
+    if (w){ w.document.open(); w.document.write(j.html); w.document.close(); }
+    toast(`Saved ${shortPath(j.file)}`, true);
+  } catch (e) { if (w) w.close(); toast(e.message); }
+}
 function mountResults(){
   mountCharts();
   document.querySelectorAll("[data-run-id]").forEach(e => e.onclick = () => { selRun = e.dataset.runId; viewerRun = null; render(); });
@@ -1120,7 +1215,8 @@ function runInspector(){
     <tr><td class="sub">Quirket</td><td class="mono">${esc(r.quirket)}</td></tr><tr><td class="sub">Project</td><td class="mono" style="word-break:break-all" title="${esc(r.project)}">${esc(shortPath(r.project))}</td></tr>
     <tr><td class="sub">Folder</td><td class="mono" style="word-break:break-all" title="${esc(r.dir)}">${esc(shortPath(r.dir))}</td></tr></table>
     <h3>Parameters</h3>${Object.keys(r.params || {}).length ? pinTable(r.params, ["Name", "Value"]) : '<p class="note">Defaults.</p>'}
-    <h3>Files</h3>${(r.files || []).map(f => `<p class="mono">${esc(f)}</p>`).join("") || '<p class="note">None.</p>'}`;
+    <h3>Files</h3>${(r.files || []).map(f => `<p class="mono">${esc(f)}</p>`).join("") || '<p class="note">None.</p>'}
+    ${r.status !== "running" ? `<h3>Report</h3><p class="note">One page with what was run and its results, saved as report.html in the run's folder; print it to PDF from the browser.</p><div class="row"><button class="btn pri" id="mkreport">Make the report</button></div>` : ""}`;
 }
 
 /* ================================================================ render */

@@ -15,7 +15,7 @@ EDITS = {"add_board": "import board {name}", "remove_board": "remove board {name
          "add_link": "link {from} to {to}", "remove_link": "remove a link", "save_block": "block for {ref}",
          "save_source": "edit {file}", "upload": "add files to imports/{folder}", "set_run": "run settings",
          "set_board_params": "parameters of {board}", "set_part_params": "parameters of {ref}",
-         "set_supplies": "supplies", "save_toml": "edit quirket.toml"}
+         "set_supplies": "supplies", "save_toml": "edit quirket.toml", "map_part": "model of {ref}"}
 
 
 def _label(action, body):
@@ -112,6 +112,8 @@ class AppState:
             return self._need().block_template(q["board"], q["ref"])
         if action == "library":
             return library()
+        if action == "parts":
+            return {"parts": self._need().library_parts()}
         if action == "tests":
             from quirket.app.runs import TESTS
 
@@ -154,6 +156,14 @@ class AppState:
             return self._step(self.redo_stack, self.undo_stack, "redo")
         if action == "cancel":
             return self.runs.cancel(str(body["id"]))
+        if action == "report":
+            from quirket.app.report import write_report
+
+            man = self.runs.get(ws.path, str(body["id"]))
+            if man.get("status") == "running":
+                raise ValueError("the run is still going; make its report when it finishes")
+            f = write_report(Path(man["dir"]))
+            return {"file": str(f), "html": f.read_text(encoding="utf-8")}
         if action == "run":
             if ws.kind() == "empty":
                 raise ValueError("nothing to run: import a board first")
@@ -188,7 +198,25 @@ class AppState:
             return ws.set_supplies(body.get("board") or None, list(body["supplies"]))
         if action == "save_toml":
             return ws.save_toml(str(body["file"]), str(body["text"]))
+        if action == "map_part":
+            return ws.map_part(body.get("board") or None, str(body["ref"]), part_entry(body))
         raise ValueError(f"unknown action {action!r}")
+
+
+def part_entry(body: dict):
+    """The ``[blocks]`` entry the Parts panel asks for: kind part, touchstone, skip or none."""
+    kind = str(body.get("kind", ""))
+    if kind == "part":
+        return {"part": str(body["part"])}
+    if kind == "touchstone":
+        ports = {str(k): str(v).strip() for k, v in dict(body.get("ports") or {}).items() if str(v).strip()}
+        return {"touchstone": str(body["file"]), **({"ports": ports} if ports else {})}
+    if kind == "skip":
+        reason = str(body.get("reason") or "").strip()
+        return {"skip": reason} if reason else "skip"
+    if kind == "none":
+        return None
+    raise ValueError(f"unknown model kind {kind!r}")
 
 
 def parse_value(v):

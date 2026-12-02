@@ -146,21 +146,73 @@ def load_block_class(root: Path, spec: str):
     return getattr(mod, cls)
 
 
-def project_block_rule(root: Path, table: dict, params: dict):
-    """Mapping rule for ``[blocks]`` in quirket.toml: a part reference -> the block that models
-    it (``U5 = "blocks/u5.py:MyPart"`` or ``U5 = { block = "...", params = {...} }``); pins are
-    wired by the number each pin declares. Checked before every other rule (M7)."""
-    from quirket.io.kicad import Rule
-    from quirket.library import bind_by_number
+def _entry(ent) -> dict:
+    """A ``[blocks]`` entry as a table: a bare string is a block (``"file.py:Class"``) or
+    ``"skip"``."""
+    if isinstance(ent, str):
+        return {"skip": "skipped in the project"} if ent == "skip" else {"block": ent}
+    return dict(ent)
 
-    def make(comp, pins):
-        ent = table[comp.ref]
-        spec, extra = (ent, {}) if isinstance(ent, str) else (ent["block"], dict(ent.get("params", {})))
-        cls = load_block_class(root, spec)
-        extra.update(params.get(comp.ref, {}))
+
+def project_block_rules(root: Path, table: dict, params: dict) -> list:
+    """Mapping rules for ``[blocks]`` in quirket.toml, checked before every other rule (M7).
+    Each part reference takes one of:
+
+    - ``U5 = "blocks/u5.py:MyPart"`` or ``{ block = "...", params = {...} }``: a block class
+      (a project file or ``module:Class``), pins wired by the number each pin declares;
+    - ``U5 = { part = "AM26C31" }``: an entry of Quirket's part library, whatever its value
+      field says;
+    - ``U5 = { touchstone = "u5.s2p", ports = { "1" = "3", "2" = "6" } }``: an S-parameter
+      block, port k on the part pin given (referenced to GND);
+    - ``U5 = "skip"`` or ``{ skip = "reason" }``: left out of the simulation on purpose.
+    """
+    from quirket.io.kicad import Rule
+    from quirket.library import LIBRARY, bind_by_number
+
+    ents = {ref: _entry(e) for ref, e in table.items()}
+
+    def has(key):
+        return lambda c: key in ents.get(c.ref, {})
+
+    def block(comp, pins):
+        ent = ents[comp.ref]
+        cls = load_block_class(root, ent["block"])
+        extra = {**ent.get("params", {}), **params.get(comp.ref, {})}
         return bind_by_number(cls, comp.ref, pins, **extra)
 
-    return Rule("project block", lambda c: c.ref in table, make)
+    def part(comp, pins):
+        ent = ents[comp.ref]
+        lib = LIBRARY.get(str(ent["part"]).upper())
+        if lib is None:
+            raise ValueError(f"no part {ent['part']!r} in the part library")
+        return lib.make(comp.ref, pins, **{**ent.get("params", {}), **params.get(comp.ref, {})})
+
+    def sparams(comp, pins):
+        from quirket.rf import SParams, touchstone
+
+        ent = ents[comp.ref]
+        f = (Path(root) / ent["touchstone"]).resolve()
+        ports = {str(k): str(v) for k, v in ent.get("ports", {}).items()}
+        net = touchstone.read(f)
+        n = net.n_ports
+        if not ports:
+            ports = {str(k): str(k) for k in range(1, n + 1)}
+        if sorted(ports, key=int) != [str(k) for k in range(1, n + 1)]:
+            raise ValueError(f"{f.name} has {n} ports; give a pin for each of 1..{n}")
+        bad = [p for p in ports.values() if p not in pins or not pins[p]]
+        if bad:
+            raise ValueError(f"pin {bad[0]} of {comp.ref} is not on a net")
+        return [SParams(comp.ref, net, **{f"port{k}": pins[p] for k, p in ports.items()})]
+
+    return [Rule("skipped in the project", has("skip"), lambda c, p: str(ents[c.ref]["skip"])),
+            Rule("part library", has("part"), part),
+            Rule("S-parameters", has("touchstone"), sparams),
+            Rule("project block", has("block"), block)]
+
+
+def project_block_rule(root: Path, table: dict, params: dict):
+    """The block-file rule of :func:`project_block_rules` (kept for callers that want one)."""
+    return project_block_rules(root, table, params)[-1]
 
 
 def uart_prbs_firmware(data: dict[int, bytes], start: float):
@@ -217,7 +269,7 @@ class Project:
         name = cfg.get("board", {}).get("name", self.root.name)
         rules = default_rules(params=params)
         if self.config.get("blocks"):
-            rules = [project_block_rule(self.root, self.config["blocks"], params)] + rules
+            rules = project_block_rules(self.root, self.config["blocks"], params) + rules
         circuit, self.rows = build_circuit(self.netlist, rules, name=name)
         for s in cfg.get("supply", []):
             circuit.add(VSource(s["name"], p=s["net"], n=s.get("ref", "GND"),

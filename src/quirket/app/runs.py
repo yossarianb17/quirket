@@ -55,6 +55,17 @@ TESTS = {
                        "params": {"ports": {"label": "Port nets, comma separated", "default": ""},
                                   "reference": {"label": "Reference .sNp path", "default": ""},
                                   "tol_db": {"label": "Tolerance (dB, every Sij; floor -100 dB)", "default": "0.5"}}},
+    "ber": {"title": "Bit error rate (comms)",
+            "doc": "BPSK or QPSK through the path between two nets (its S21 from the circuit), "
+                   "with root-raised-cosine shaping and a receiver noise figure: Eb/N0 to reach "
+                   "the target BER at the band's edges and centre, split into filtering (ISI) "
+                   "and noise-figure loss.",
+            "params": {"ports": {"label": "Input net, output net", "default": ""},
+                       "band": {"label": "Band (Hz, low, high; blank: data range)", "default": ""},
+                       "rates": {"label": "Symbol rates (sym/s, comma separated)", "default": "1e6, 10e6"},
+                       "modulation": {"label": "Modulation (qpsk or bpsk)", "default": "qpsk"},
+                       "nf_db": {"label": "Noise figure of the receiving chain (dB)", "default": "0"},
+                       "target": {"label": "Target BER", "default": "1e-6"}}},
     "compare": {"title": "Compare two runs",
                 "doc": "Overlay the same nets from two saved transient runs and report the "
                        "largest difference (for example before and after a model change).",
@@ -159,6 +170,66 @@ def run_sparams(project_path: Path, out: Path, params: dict) -> dict:
               for i in range(len(ports)) for j in range(len(ports))}
     return {"files": [name], "summary": {"ports": ports, "z0": z0, "freqs": [float(f) for f in freqs],
                                          "db": curves}}
+
+
+def _data_range(c, lo=1e6, hi=6e9):
+    """Where every S-parameter file in the circuit has data (else ``lo``..``hi``)."""
+    nets = [b.network for b in c.blocks.values() if getattr(b, "network", None) is not None]
+    if nets:
+        lo, hi = max(float(x.f[0]) for x in nets), min(float(x.f[-1]) for x in nets)
+    return lo, hi
+
+
+def run_ber(project_path: Path, out: Path, params: dict) -> dict:
+    """``quirket.comms.ber_table`` on the path between two nets of the built circuit."""
+    from quirket import project as qp
+    from quirket.comms import Band, ber_table, ideal_ebn0
+
+    ports = _nets(params, "ports")
+    if len(ports) != 2:
+        raise ValueError("ports: give the input net and the output net")
+    c = qp.load(project_path).build()
+    known = {n for b in c.blocks.values() for n in b._nets.values()}
+    bad = [p for p in ports if p not in known]
+    if bad:
+        raise ValueError(f"no net {bad[0]!r} in the circuit")
+    band = [x for x in str(params.get("band", "")).replace(",", " ").split() if x]
+    lo, hi = _data_range(c) if not band else (_num(band[0], "band"), _num(band[-1], "band"))
+    if len(band) not in (0, 2) or not 0 < lo < hi:
+        raise ValueError("band: give the low and high edge in Hz, or leave it blank")
+    rates = [_num(x, "rates") for x in str(params.get("rates", "")).replace(",", " ").split()]
+    if not rates or min(rates) <= 0:
+        raise ValueError("rates: give one or more symbol rates (sym/s)")
+    mod = str(params.get("modulation") or "qpsk").strip().lower()
+    if mod not in ("qpsk", "bpsk"):
+        raise ValueError("modulation: qpsk or bpsk")
+    nf = _num(params.get("nf_db") or 0, "nf_db")
+    target = _num(params.get("target") or 1e-6, "target")
+    if not 0 < target < 0.5:
+        raise ValueError("target: a BER between 0 and 0.5")
+    # the channel grid reaches past the band edges; S-parameter files are held flat there and
+    # any row that depends on the held part is marked (M6 E8: unknown_tol_db)
+    margin = max(1.5 * 1.35 * max(rates), 20e6) * 1.01
+    for b in c.blocks.values():
+        if getattr(b, "network", None) is not None:
+            b.network = b.network.extended(max(b.network.f[0] - margin - (hi - lo), 1.0), b.network.f[-1] + margin + (hi - lo))
+    rows = ber_table({"path": Band(lo, hi, lambda f: c.sparams(f, ports, unknown_tol_db=0.5), nf)}, rates,
+                     modulation=mod, target=target, curves=True)
+    if not rows:
+        raise ValueError(f"no symbol rate fits in the band ({lo:g} to {hi:g} Hz) with roll-off 0.35")
+    keep = ("rate", "position", "fc", "nf_db", "gain_db", "evm_db", "ebn0_db", "isi_loss_db",
+            "nf_loss_db", "total_loss_db", "delay_s", "unknown_data")
+    table = [{k: (float(r[k]) if k not in ("position", "unknown_data") else r[k]) for k in keep} for r in rows]
+    curves = {f"{r['rate'] / 1e6:g} Msym/s {r['position']}": [float(x) for x in r["ber"]] for r in rows}
+    (out / "ber.json").write_text(json.dumps({"rows": table, "ebn0_db": [float(x) for x in rows[0]["ebn0"]],
+                                              "ber": curves}, indent=1))
+    from quirket.comms import ber_theory
+
+    e = [float(x) for x in rows[0]["ebn0"]]
+    return {"files": ["ber.json"], "summary": {
+        "ports": ports, "band": [lo, hi], "modulation": mod, "target": target, "nf_db": nf,
+        "ideal_ebn0_db": ideal_ebn0(target, mod), "rows": table, "ebn0_db": e,
+        "ber": {"ideal": [float(x) for x in ber_theory(np.asarray(e), mod)], **curves}}}
 
 
 def _nets(params, key="nets"):
@@ -313,7 +384,7 @@ def run_compare(project_path: Path, out: Path, params: dict) -> dict:
                                          "A": _trace(res["run_a"].v(show)), "B": _trace(res["run_b"].v(show))}}}}
 
 
-RUNNERS = {"transient": run_transient, "sparams": run_sparams, "verify": run_verify,
+RUNNERS = {"ber": run_ber, "transient": run_transient, "sparams": run_sparams, "verify": run_verify,
            "verify_sparams": run_verify_sparams, "compare": run_compare}
 
 

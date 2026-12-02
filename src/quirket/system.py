@@ -303,8 +303,13 @@ def _rel(entry, sys_root: Path, proj_root: Path):
         return f"{where}:{cls}"
 
     if isinstance(entry, str):
-        return fix(entry)
-    return {**entry, "block": fix(entry["block"])}
+        return entry if entry == "skip" else fix(entry)
+    out = dict(entry)
+    if "block" in out:
+        out["block"] = fix(out["block"])
+    if "touchstone" in out:
+        out["touchstone"] = os.path.relpath((sys_root / out["touchstone"]).resolve(), proj_root)
+    return out
 
 
 def _n_ports(f: Path) -> int:
