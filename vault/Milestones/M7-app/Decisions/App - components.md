@@ -39,6 +39,15 @@ confirmed: no
       outline behind the blocks, to the same scale (`/api/app/pcb`, `pcb_drawing`). Sam asked
       for it: "a toggle-able image of the PCB behind the blocks to show true position of the
       blocks on the board".
+    - Boxes on a footprint are the size of the footprint's copper (pads' extent, rotation
+      included; at least 18 x 12 px). A footprint spanning over half the board (a plugged-on
+      module) keeps its dashed outline, and its block keeps the usual box.
+    - Two-sided boards get a Top / Bottom / Both switch (`pcb_positions` gives side and angle).
+      Bottom is seen from below, mirrored, with B.Cu drawn last. Both dashes the bottom-side
+      boxes and moves one that lies under a top-side box clear of it, with a dotted line to its
+      place. Scale and origin come from both sides, so the views line up. Sam asked: "do we
+      have any contingency for boards with backside components" and "can we shape the box to
+      the footprint?"
 - **Why:**
   - Sam: "kicad and python boards are fundamentally the same thing in the code and behave
     consistently. A component object with no position is okay, we can place things

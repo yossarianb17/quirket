@@ -580,5 +580,11 @@ def test_pcb_drawing_for_the_board_view():
     assert d["copper"] == ["F.Cu", "B.Cu"] and len(d["outline"]) == 4
     assert {p["ref"] for p in d["pads"]} == {"R1", "R2"} and len(d["tracks"]) == 2
     assert len(d["tracks"][1]["p"]) == 6  # the arc keeps its mid point
+    # positions: the box round the pads' copper (rotation included), the side and the angle
+    from quirket.app.model import pcb_positions
+
+    pos = pcb_positions(Path(__file__).parent / "fixtures" / "kicad_mini" / "mini.kicad_pcb")
+    assert pos["R1"] == pytest.approx([10.0, 20.0, 2.4, 0.95, 0, 0.0])
+    assert pos["R2"][4:] == [0, 90.0] and pos["R2"][3] > pos["R2"][2]  # turned 90 degrees: tall
     b = project_model(REVC)["boards"][0]
     assert b["rails"] == supply_nets(b["parts"]) and "VCC_FAR" in b["rails"]

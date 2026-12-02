@@ -103,7 +103,7 @@ function partSize(p){
 }
 const tcol = t => `var(--t-${t}, var(--t-other))`;
 const typeLabel = t => (M.types || []).find(x => x.id === t)?.label || t;
-let foldLines = true, showPcb = true;
+let foldLines = true, showPcb = true, pcbSide = "both";  // pcbSide: top / bottom / both
 const PCBS = {};  // board name -> its PCB drawing (/api/app/pcb), fetched when first shown
 async function loadPcb(name){
   if (PCBS[name]) return;
@@ -115,17 +115,19 @@ const LAYER_COL = {"F.Cu": "#c8553d", "B.Cu": "#3d7cc8"};
 /* the board itself behind the blocks: zones, tracks, pads, outline, in board mm (inner layers dim) */
 function pcbArt(d, xf){
   if (!d || !d.copper) return "";
-  const lc = l => LAYER_COL[l] || "#8a7a3c", order = [...d.copper].reverse();  // bottom first, top last
-  let s = `<g transform="translate(${xf.tx} ${xf.ty}) scale(${xf.S})" opacity="0.5" style="pointer-events:none">`;
+  // the side being looked at is drawn last (on top); seen from below, the board is mirrored
+  const lc = l => LAYER_COL[l] || "#8a7a3c", order = xf.mir ? [...d.copper] : [...d.copper].reverse();
+  let s = `<g transform="translate(${xf.tx} ${xf.ty}) scale(${xf.sx} ${xf.S})" opacity="0.5" style="pointer-events:none">`;
   for (const l of order){
     for (const z of d.zones) if (z.l === l) for (const poly of z.polys)
-      s += `<polygon points="${poly.map(p => p.join(",")).join(" ")}" fill="${lc(l)}" opacity="${l === "F.Cu" ? 0.22 : 0.1}"/>`;
+      s += `<polygon points="${poly.map(p => p.join(",")).join(" ")}" fill="${lc(l)}" opacity="${l === (xf.mir ? "B.Cu" : "F.Cu") ? 0.22 : 0.1}"/>`;
     for (const t of d.tracks) if (t.l === l){ const p = t.p;
       s += p.length > 4 ? `<path d="M${p[0]} ${p[1]}Q${2 * p[4] - (p[0] + p[2]) / 2} ${2 * p[5] - (p[1] + p[3]) / 2} ${p[2]} ${p[3]}" fill="none" stroke="${lc(l)}" stroke-width="${t.w}" stroke-linecap="round"/>`
         : `<line x1="${p[0]}" y1="${p[1]}" x2="${p[2]}" y2="${p[3]}" stroke="${lc(l)}" stroke-width="${t.w}" stroke-linecap="round"/>`; }
   }
-  for (const q of d.pads){ const top = q.l.includes("F.Cu") || q.l.includes("*.Cu");
-    s += `<rect x="${q.x - q.w / 2}" y="${q.y - q.h / 2}" width="${q.w}" height="${q.h}" rx="${q.round ? Math.min(q.w, q.h) / 2 : 0}" fill="${top ? "#d9a441" : "#6f87a8"}" transform="rotate(${-q.a} ${q.x} ${q.y})"/>`; }
+  const pads = [...d.pads].sort((p, q) => (p.l.includes(xf.mir ? "B.Cu" : "F.Cu") ? 1 : 0) - (q.l.includes(xf.mir ? "B.Cu" : "F.Cu") ? 1 : 0));
+  for (const q of pads){ const top = q.l.includes("F.Cu") || q.l.includes("*.Cu"), near = q.l.includes(xf.mir ? "B.Cu" : "F.Cu") || q.l.includes("*.Cu");
+    s += `<rect opacity="${near ? 1 : 0.35}" x="${q.x - q.w / 2}" y="${q.y - q.h / 2}" width="${q.w}" height="${q.h}" rx="${q.round ? Math.min(q.w, q.h) / 2 : 0}" fill="${top ? "#d9a441" : "#6f87a8"}" transform="rotate(${-q.a} ${q.x} ${q.y})"/>`; }
   for (const o of d.outline) s += `<line x1="${o[0]}" y1="${o[1]}" x2="${o[2]}" y2="${o[3]}" stroke="#d9dde3" stroke-width="${0.6 / xf.S * 2}"/>`;
   return s + "</g>";
 }
@@ -188,6 +190,19 @@ function relax(nodes, pos){
   spread(Object.keys(tmp), pos);
   return nodes.filter(n => !pos[n.id]);
 }
+/* in a one-side view, unplaced components that join only parts on the other side are left out */
+function offSide(rest, hidden){
+  const byNet = {}, hid = new Set(hidden.map(n => n.id));
+  for (const n of [...rest, ...hidden]) for (const net of new Set(n.nets)) if (!isRail(net)) (byNet[net] ??= []).push(n);
+  const left = new Set(rest.map(n => n.id)), keep = [];
+  for (const n0 of rest){ if (!left.has(n0.id)) continue;
+    const grp = [], q = [n0]; let other = false; left.delete(n0.id);
+    while (q.length){ const n = q.pop(); grp.push(n);
+      for (const net of n.nets) for (const m of byNet[net] || []){ if (hid.has(m.id)) other = true; else if (left.has(m.id)){ left.delete(m.id); q.push(m); } } }
+    if (!other) keep.push(...grp);
+  }
+  return keep;
+}
 /* off-board groups (a cable and its far end, a plugged-on board) go just outside the board edge
    nearest the part they connect to (a connector if there is one), laid out in steps away from it */
 function beside(rest, nodes, pos, edge){
@@ -242,8 +257,8 @@ function beside(rest, nodes, pos, edge){
   return out;
 }
 /* push the relaxed boxes apart where they overlap each other or a placed box (placed ones stay) */
-function spread(ids, pos){
-  const movable = new Set(ids), all = Object.keys(pos).filter(id => pos[id].w), gap = 6;
+function spread(ids, pos, only){
+  const movable = new Set(ids), all = Object.keys(pos).filter(id => pos[id].w && (!only || only.has(id) || movable.has(id))), gap = 6;
   for (let it = 0; it < 80; it++){
     let moved = false;
     for (const a of ids){ const p = pos[a];
@@ -270,35 +285,56 @@ function arrangeModes(b){
   return {pcb: b.parts.some(p => p.pcb), sch: b.parts.some(p => p.sch), type: true};
 }
 function placeBoard(b){
-  const nodes = boardNodes(b), pos = {}, under = [], heads = [];
+  let nodes = boardNodes(b);
+  const pos = {}, under = [], heads = [], leaders = [];
   let W = 900, Hh = 600;
   const avail = arrangeModes(b);
   let xf = null;
   const mode = avail[arrange] ? arrange : avail.pcb ? "pcb" : avail.sch ? "sch" : "type";
+  // which side of the board: bottom-side footprints (pcb[4] = 1) are shown from below (mirrored)
+  const bottomOf = n => mode === "pcb" && (n.p?.pcb?.[4] === 1 || (n.fold || []).some(m => m.p.pcb?.[4] === 1));
+  const sides = b.parts.some(p => p.pcb?.[4] === 1);
+  const all = nodes;
+  if (mode === "pcb" && sides && pcbSide !== "both") nodes = nodes.filter(n => !n.p?.pcb || bottomOf(n) === (pcbSide === "bottom"));
+  const hidden = all.filter(n => !nodes.includes(n));
+  const mir = mode === "pcb" && sides && pcbSide === "bottom";
+  const xy = n => { const v = nodeXY(n, mode); return v && mir ? [-v[0], ...v.slice(1)] : v; };
   let rest = nodes;
   if (mode !== "type"){
-    const pts = nodes.filter(n => nodeXY(n, mode));
-    const xs = pts.map(n => nodeXY(n, mode)[0]), ys = pts.map(n => nodeXY(n, mode)[1]);
+    const pts = nodes.filter(n => xy(n)), every = all.filter(n => xy(n));  // scale and origin: both sides, so the views line up
+    const xs = every.map(n => xy(n)[0]), ys = every.map(n => xy(n)[1]);
     const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
     const span = Math.max(x1 - x0, y1 - y0, 1), S = Math.min(40, Math.max(3, 1400 / span));
     const ox = 80, oy = 90;
-    if (mode === "pcb") xf = {S, tx: ox - x0 * S, ty: oy - y0 * S};
+    if (mode === "pcb") xf = {S, sx: mir ? -S : S, tx: ox - x0 * S, ty: oy - y0 * S, mir};
     for (const n of pts){
-      const [cx, cy, sx = 0, sy = 0] = nodeXY(n, mode);
+      const [cx, cy, sx = 0, sy = 0] = xy(n);
       if (mode === "pcb" && n.p && n.p.origin !== "code" && (sx > 0.5 * (x1 - x0) || sy > 0.5 * (y1 - y0)) && pts.length > 3){
         const u = {n, x: ox + (cx - sx / 2 - x0) * S - 14, y: oy + (cy - sy / 2 - y0) * S - 14, w: sx * S + 28, h: sy * S + 28};
         under.push(u); pos[n.id] = {x: u.x, y: u.y + u.h / 2, w: 0, h: 0}; continue;
       }
-      pos[n.id] = {x: ox + (cx - x0) * S, y: oy + (cy - y0) * S, w: n.size[0], h: n.size[1]};
+      // a component on a footprint is drawn the size of the footprint's copper (a minimum so it stays clickable)
+      // (a footprint spanning much of the board, a plugged-on module, keeps the usual box)
+      const fp = mode === "pcb" && n.p && sx > 0 && sx <= 0.5 * (x1 - x0) && sy <= 0.5 * (y1 - y0);
+      const [w, h] = fp ? [Math.max(sx * S + 4, 18), Math.max(sy * S + 4, 12)] : n.size;
+      pos[n.id] = {x: ox + (cx - x0) * S, y: oy + (cy - y0) * S, w, h, fp};
+    }
+    if (mode === "pcb" && sides && pcbSide === "both"){  // a bottom part under a top one: moved clear, a line back to its place
+      const bot = pts.filter(n => bottomOf(n) && pos[n.id]?.w).map(n => n.id);
+      const at = Object.fromEntries(bot.map(id => [id, {x: pos[id].x, y: pos[id].y}]));
+      spread(bot, pos, new Set(pts.filter(n => !bottomOf(n)).map(n => n.id)));
+      for (const id of bot) if (Math.hypot(pos[id].x - at[id].x, pos[id].y - at[id].y) > 2) leaders.push({a: at[id], b: pos[id]});
     }
     rest = relax(nodes, pos);
     const art = xf && showPcb && PCBS[b.name]?.outline;
-    const ox_ = art ? art.flatMap(o => [o[0], o[2]]).map(x => xf.tx + x * xf.S) : [], oy_ = art ? art.flatMap(o => [o[1], o[3]]).map(y => xf.ty + y * xf.S) : [];
+    const ox_ = art ? art.flatMap(o => [o[0], o[2]]).map(x => xf.tx + x * xf.sx) : [], oy_ = art ? art.flatMap(o => [o[1], o[3]]).map(y => xf.ty + y * xf.S) : [];
+    if (hidden.length) rest = offSide(rest, hidden);
     rest = beside(rest, nodes, pos, ox_.length ? [Math.min(...ox_), Math.min(...oy_), Math.max(...ox_), Math.max(...oy_)] : null);
     const ps = Object.values(pos).filter(q => q.w);
     const bx0 = Math.min(...ps.map(q => q.x - q.w / 2), ...ox_), by0 = Math.min(...ps.map(q => q.y - q.h / 2), ...oy_);
     if (bx0 < 40 || by0 < 90){ const dx = Math.max(0, 40 - bx0), dy = Math.max(0, 90 - by0);  // keep all on the canvas
       for (const q of Object.values(pos)){ q.x += dx; q.y += dy; } for (const u of under){ u.x += dx; u.y += dy; }
+      for (const l of leaders){ l.a.x += dx; l.a.y += dy; }
       if (xf){ xf.tx += dx; xf.ty += dy; } }
     W = Math.max(...ps.map(q => q.x + q.w / 2), ...ox_.map(x => x + 40)) + 80; Hh = Math.max(...ps.map(q => q.y + q.h / 2), ...oy_.map(y => y + 40)) + 80;
   }
@@ -318,7 +354,7 @@ function placeBoard(b){
     }
     W = Math.max(W, x); Hh = Math.max(Hh, Hc + 60);
   }
-  return {nodes, pos, under, heads, mode, avail, xf, W: Math.max(W, 400), H: Math.max(Hh, 300)};
+  return {nodes, pos, under, heads, leaders, sides, bottomOf, mode, avail, xf, W: Math.max(W, 400), H: Math.max(Hh, 300)};
 }
 /* each signal net drawn as a chain through exactly the nodes on it (left to right) */
 function netEdges(nodes, pos){
@@ -465,16 +501,18 @@ function drawBoard(bname){
   for (const u of Lb.under){ const on = sid === u.n.id;
     s += `<g data-id="${esc(u.n.id)}" style="cursor:pointer"><rect x="${u.x}" y="${u.y}" width="${u.w}" height="${u.h}" rx="14" fill="none" stroke="${on ? "var(--acc)" : col(u.n.kind)}" stroke-width="${on ? 2.5 : 1.5}" stroke-dasharray="7 5"/><text x="${u.x + 12}" y="${u.y - 8}" fill="${col(u.n.kind)}" font-size="12" font-weight="600">${esc(u.n.ref)} ${esc(u.n.p?.value || "")} (spans the board; drawn behind)</text></g>`; }
   Lb.heads.forEach(c => { s += `<text x="${c.x}" y="${c.y}" fill="${tcol(c.type)}" font-size="13" font-weight="600">${esc(c.name)}</text>`; });
+  for (const l of Lb.leaders) s += `<line x1="${l.a.x}" y1="${l.a.y}" x2="${l.b.x}" y2="${l.b.y}" stroke="var(--quiet)" stroke-width="1" stroke-dasharray="2 3"/><circle cx="${l.a.x}" cy="${l.a.y}" r="2.5" fill="var(--quiet)"/>`;
   const selNode = Lb.nodes.find(n => n.id === sid);
   const selNets = new Set(selNode ? selNode.nets : []);
   for (const e of netEdges(Lb.nodes, pos)) s += wire(pos[e.a], pos[e.b], e.net, selNets.has(e.net), !!selNode);
   for (const n of Lb.nodes){ const q = pos[n.id]; if (!q || !q.w) continue;
     const small = q.w < 50;
     s += box(n.id, q.x - q.w / 2, q.y - q.h / 2, q.w, q.h, n.kind, small ? [n.ref] : n.label,
-      {drill: n.drill ? "part:" + n.ref : "", fs: small ? 10 : 12, dash: n.kind === "needs" || n.kind === "skipped", lh: 16,
-       fill: `color-mix(in srgb, ${tcol(n.type)} 22%, var(--panel2))`, rx: n.fold ? 13 : undefined,
-       title: n.fold ? `${n.fold.length} line sections in a row: click to show each one` : `${n.ref}: ${typeLabel(n.type)}`}); }
-  return {svg: s, w: Lb.W, h: Lb.H, mode: Lb.mode, avail: Lb.avail, pcb: !!(Lb.xf && b.pcb), types: [...new Set(Lb.nodes.map(n => n.type))]};
+      {drill: n.drill ? "part:" + n.ref : "", fs: small ? 10 : 12, dash: n.kind === "needs" || n.kind === "skipped" || (pcbSide === "both" && Lb.bottomOf(n)), lh: 16,
+       fill: q.fp && showPcb ? `color-mix(in srgb, ${tcol(n.type)} 30%, transparent)` : `color-mix(in srgb, ${tcol(n.type)} 22%, var(--panel2))`,
+       rx: n.fold ? 13 : q.fp ? 2 : undefined,
+       title: n.fold ? `${n.fold.length} line sections in a row: click to show each one` : `${n.ref}: ${typeLabel(n.type)}${Lb.bottomOf(n) ? " (bottom side)" : ""}`}); }
+  return {svg: s, w: Lb.W, h: Lb.H, mode: Lb.mode, avail: Lb.avail, pcb: !!(Lb.xf && b.pcb), sides: Lb.mode === "pcb" && Lb.sides, types: [...new Set(Lb.nodes.map(n => n.type))]};
 }
 
 /* ---------------------------------------------------------------- part level */
@@ -522,7 +560,7 @@ function systemPage(){
   if (level.b) crumbs.push([level.b, {k: "board", b: level.b}]);
   if (level.k === "part") crumbs.push([`${level.ref} (${part(level.b, level.ref)?.value || ""})`, level]);
   const r = level.k === "system" ? drawSystem() : level.k === "board" ? drawBoard(level.b) : drawPart(level.b, level.ref);
-  const key = JSON.stringify(level) + (r.mode || "");
+  const key = JSON.stringify(level) + (r.mode || "") + (r.sides ? pcbSide : "");
   if (!vb || vb.key !== key) vb = {key, x: 0, y: 0, w: r.w, h: r.h};
   const kinds = level.k === "system" ? ["board", "needs", "port", "link"] : ["library", "passive", "project", "fixture", "port", "needs", "skipped"];
   const legend = level.k === "board"
@@ -535,6 +573,7 @@ function systemPage(){
     <button class="btn" id="fit" title="Show everything at this level">Fit</button>
     ${level.k === "board" ? `<span class="sub" style="margin-left:8px">Arrange:</span>${[["pcb", "Board position"], ["sch", "Schematic"], ["type", "By type"]].map(([m, l]) => `<button class="btn${r.mode === m ? " pri" : ""}" data-lm="${m}"${r.avail[m] ? "" : ` disabled title="No component of this board has a ${m === "pcb" ? "PCB" : "schematic"} position"`}>${l}</button>`).join("")}
       ${r.pcb ? `<button class="btn${showPcb ? " pri" : ""}" id="showpcb" title="The board's copper, pads and outline behind the blocks, to scale">Show PCB</button>` : ""}
+      ${r.sides ? `<span class="sub" style="margin-left:8px">Side:</span>${[["top", "Top"], ["bottom", "Bottom"], ["both", "Both"]].map(([k, l]) => `<button class="btn${pcbSide === k ? " pri" : ""}" data-side="${k}" title="${k === "bottom" ? "Bottom-side parts, seen from below (mirrored)" : k === "both" ? "Both sides; bottom-side parts dashed, moved clear of top-side ones with a line to their place" : "Top-side parts"}">${l}</button>`).join("")}` : ""}
       <button class="btn" id="folds" title="Runs of line sections joined end to end: one box each, or every section">${foldLines ? "Show each line section" : "Fold line sections"}</button>` : ""}
     ${crumbs.length > 1 ? '<button class="btn" id="out">Zoom out a level</button>' : ""}<div class="legend">${legend}</div></div>
     <div class="canvaswrap"><svg id="canvas" viewBox="${vb.x} ${vb.y} ${vb.w} ${vb.h}">${r.svg}</svg>
@@ -543,6 +582,7 @@ function systemPage(){
   v.querySelectorAll(".crumb").forEach(e => e.onclick = () => { level = crumbs[+e.dataset.i][1]; sel = null; render(); });
   $("fit").onclick = () => { vb = null; render(); };
   v.querySelectorAll("[data-lm]").forEach(e => e.onclick = () => { arrange = e.dataset.lm; vb = null; render(); });
+  v.querySelectorAll("[data-side]").forEach(e => e.onclick = () => { pcbSide = e.dataset.side; vb = null; render(); });
   if ($("showpcb")) $("showpcb").onclick = () => { showPcb = !showPcb; vb = null; render(); };
   if ($("folds")) $("folds").onclick = () => { foldLines = !foldLines; openFolds.clear(); render(); };
   if ($("out")) $("out").onclick = () => { level = crumbs[crumbs.length - 2][1]; sel = null; render(); };

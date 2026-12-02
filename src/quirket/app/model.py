@@ -139,7 +139,11 @@ def sch_positions(sch: Path) -> dict[str, list[float]]:
 
 
 def pcb_positions(pcb: Path) -> dict[str, list[float]]:
-    """Part reference -> [x, y, width, height] of its pads (mm, board coordinates)."""
+    """Part reference -> [x, y, width, height, side, angle]: the box round its pads' copper
+    (mm, board coordinates, rotation included), side 0 for a top-side footprint and 1 for
+    bottom, and the footprint's rotation (degrees)."""
+    import math
+
     from quirket.io.kicad_pcb import read_pcb
 
     try:
@@ -149,10 +153,18 @@ def pcb_positions(pcb: Path) -> dict[str, list[float]]:
     out = {}
     for ref, fp in board.footprints.items():
         if fp.pads:
-            xs, ys = [q.x for q in fp.pads], [q.y for q in fp.pads]
-            out[ref] = [(min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, max(xs) - min(xs), max(ys) - min(ys)]
+            lo_x, hi_x, lo_y, hi_y = [], [], [], []
+            for q in fp.pads:
+                a = math.radians(q.angle)
+                hx = abs(q.w * math.cos(a)) / 2 + abs(q.h * math.sin(a)) / 2
+                hy = abs(q.w * math.sin(a)) / 2 + abs(q.h * math.cos(a)) / 2
+                cx, cy = q.cx or q.x, q.cy or q.y
+                lo_x.append(cx - hx), hi_x.append(cx + hx), lo_y.append(cy - hy), hi_y.append(cy + hy)
+            x0, x1, y0, y1 = min(lo_x), max(hi_x), min(lo_y), max(hi_y)
+            out[ref] = [(x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0]
         else:
             out[ref] = [fp.x, fp.y, 0.0, 0.0]
+        out[ref] += [1 if fp.layer.startswith("B.") else 0, fp.angle]
     return out
 
 
