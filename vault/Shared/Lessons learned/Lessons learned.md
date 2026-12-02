@@ -8,7 +8,7 @@ from `_templates/Lesson.md`, titled with the lesson as one sentence.
 - [[Newton must not converge while a junction is limited]]
 
 ## Modeling
-none yet
+- [[Blocks that name nodes must follow a board prefix]]
 
 ## Tooling
 - [[Threaded BLAS stalls small solves]]

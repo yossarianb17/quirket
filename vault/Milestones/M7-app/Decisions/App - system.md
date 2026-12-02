@@ -26,6 +26,21 @@
 - **Who decided:** Sam asked for manual board linking; design: Claude, confirmed: no.
 - **Supersedes:** none
 
+## 2026-12-02: board copper works inside a system of boards
+
+- **What:** a board's blocks moved into a system get `_node_prefix` (`board/`); the circuit's
+  `Builder` puts that prefix on every node a block names itself (not its pins' nets, which
+  are already prefixed, and not ground). Board copper ([layout] in a board's own project) now
+  stays on its board's nodes.
+- **Why:** copper blocks build on pin node names, which kept no prefix: copper floated, the
+  solve went singular, or with copper on one board only, a wrong answer with no error. Found
+  by the two-board rerun on main `722affb`.
+- **Validation:** two copies of a board with [layout] and the same net names; every element
+  node is on its own board; each copy matches the board alone, 1e-6 V
+  (`tests/test_layout_netlist.py::test_board_copper_in_a_system_of_boards`).
+- **Who decided:** Claude, confirmed: no. Lesson: [[Blocks that name nodes must follow a board prefix]].
+- **Supersedes:** none
+
 ## History
 | date | decision | replaced because | who |
 |---|---|---|---|

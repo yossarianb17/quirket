@@ -45,10 +45,23 @@ class Builder:
     def __init__(self, circuit: Circuit, block: Block):
         self.c, self.block = circuit, block
         self._k = 0
+        # A block moved into a larger circuit under a prefix (a board in a system of boards)
+        # names its own nodes in its board's namespace: those names get the prefix here, so a
+        # block that builds on nodes it was handed (board copper, by pin node) stays joined to
+        # the parts. Its pins' nets are already prefixed, and ground is shared.
+        self._pre = getattr(block, "_node_prefix", "")
+        self._own = set(block._nets.values()) if self._pre else set()
 
     def _name(self, kind):
         self._k += 1
         return f"{self.block.name}.{kind}{self._k}"
+
+    def _n(self, x) -> str:
+        net = _net(x)
+        if (not self._pre or isinstance(x, BoundPin) or net in E.GROUND or net in self._own
+                or net.startswith(self._pre)):
+            return net
+        return self._pre + net
 
     def node(self, name: str) -> str:
         return f"{self.block.name}.{name}"
@@ -59,34 +72,34 @@ class Builder:
         return el
 
     def resistor(self, a, b, r, name=None):
-        return self._add(E.Resistor(name or self._name("R"), _net(a), _net(b), r))
+        return self._add(E.Resistor(name or self._name("R"), self._n(a), self._n(b), r))
 
     def capacitor(self, a, b, c, name=None):
-        return self._add(E.Capacitor(name or self._name("C"), _net(a), _net(b), c))
+        return self._add(E.Capacitor(name or self._name("C"), self._n(a), self._n(b), c))
 
     def inductor(self, a, b, ind, name=None):
-        return self._add(E.Inductor(name or self._name("L"), _net(a), _net(b), ind))
+        return self._add(E.Inductor(name or self._name("L"), self._n(a), self._n(b), ind))
 
     def coupled_inductors(self, pairs, L, name=None):
         """Inductors ``pairs[i] = (a, b)`` with inductance matrix ``L`` (self and mutual, H)."""
         return self._add(E.CoupledInductors(name or self._name("K"),
-                                            [(_net(a), _net(b)) for a, b in pairs], L))
+                                            [(self._n(a), self._n(b)) for a, b in pairs], L))
 
     def vsource(self, p, n, value, name=None):
         if isinstance(value, (list, tuple)):
             value = E.PWL(value)
-        return self._add(E.VSource(name or self._name("V"), _net(p), _net(n), value))
+        return self._add(E.VSource(name or self._name("V"), self._n(p), self._n(n), value))
 
     def isource(self, p, n, value, name=None):
         if isinstance(value, (list, tuple)):
             value = E.PWL(value)
-        return self._add(E.ISource(name or self._name("I"), _net(p), _net(n), value))
+        return self._add(E.ISource(name or self._name("I"), self._n(p), self._n(n), value))
 
     def diode(self, a, k, i_s=1e-14, n=1.0, cj=0.0, name=None):
-        return self._add(E.Diode(name or self._name("D"), _net(a), _net(k), i_s, n, cj))
+        return self._add(E.Diode(name or self._name("D"), self._n(a), self._n(k), i_s, n, cj))
 
     def tline(self, p1, n1, p2, n2, z0, td, name=None):
-        return self._add(E.TLine(name or self._name("T"), _net(p1), _net(n1), _net(p2), _net(n2),
+        return self._add(E.TLine(name or self._name("T"), self._n(p1), self._n(n1), self._n(p2), self._n(n2),
                                  z0, td))
 
     def divider(self, hi, lo, mid, ratio=0.5, r_total=10e3):
@@ -101,7 +114,7 @@ class Builder:
         ``enable`` (True / False) gives the output a high-impedance state, switched with
         ``handle.enable(on, after=dt)``; the value is the state at power-up. None: always on.
         """
-        st = E.SwitchedStage(self._name("X"), _net(rail_hi), _net(out), _net(rail_lo),
+        st = E.SwitchedStage(self._name("X"), self._n(rail_hi), self._n(out), self._n(rail_lo),
                              r_up, r_dn if r_dn is not None else r_up, t_rise, s0=float(init))
         if enable is not None:
             st.enable_control(1.0 if enable else 0.0)
@@ -113,7 +126,7 @@ class Builder:
         if isinstance(expr, Diff):
             p, n = expr.p.net, expr.n.net
         else:
-            p, n = _net(expr), "GND"
+            p, n = self._n(expr), "GND"
         self.c._watches.append((p, n, float(high), float(low), on_change, init, self.block.name))
 
 
