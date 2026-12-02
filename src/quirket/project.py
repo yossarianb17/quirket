@@ -272,19 +272,19 @@ class Project:
         rules = default_rules(params=params)
         if self.config.get("blocks"):
             rules = project_block_rules(self.root, self.config["blocks"], params) + rules
-        lay_nets, lay_opts, pcb = self._layout_plan()
+        lay_nets, lay_power, lay_opts, pcb = self._layout_plan()
         netlist = self.netlist
-        if lay_nets:
+        if lay_nets or lay_power:
             from quirket.layout.netlist import split_netlist
 
-            netlist = split_netlist(self.netlist, set(lay_nets))
+            netlist = split_netlist(self.netlist, set(lay_nets) | set(lay_power))
         circuit, self.rows = build_circuit(netlist, rules, name=name)
         self.layout = None
-        if lay_nets:
+        if lay_nets or lay_power:
             from quirket.layout.netlist import apply_layout
 
             self.layout = apply_layout(circuit, self.rows, self.netlist, pcb, lay_nets,
-                                       lay_opts)
+                                       lay_opts, power=lay_power)
         for s in cfg.get("supply", []):
             circuit.add(VSource(s["name"], p=s["net"], n=s.get("ref", "GND"),
                                 dc=float(s["volts"])))
@@ -304,6 +304,8 @@ class Project:
                     row.rule = "fixture"
                     row.flag = f"header for the {fx['type']} fixture, which attaches here"
         rails = ("GND", *(s["net"] for s in cfg.get("supply", [])))
+        if self.layout is not None:  # a power net's pin nodes are rails too
+            rails = (*rails, *sorted(self.layout.power_nodes - set(rails)))
         self.ties = tie_rail_inputs(circuit, rails)
         self.pulls = bridge_pull_resistors(circuit, rails)
         for row in self.rows:
@@ -314,7 +316,7 @@ class Project:
         return circuit
 
     def _layout_plan(self):
-        """Nets to model with their routed traces: ([quirket nets], options, pcb) or Nones.
+        """Nets to model: ([signal nets], [power nets], options, pcb), or Nones when off.
 
         Off unless the project has a ``[layout]`` table (or ``layout_override``) and a PCB.
         Decision: vault/Milestones/M5-layout/Decisions/Layout - traces in the netlist.md.
@@ -325,7 +327,7 @@ class Project:
             self.config.get("layout")
         opts = LayoutOptions.from_config(cfg)
         if opts is None:
-            return None, None, None
+            return None, None, None, None
         pcb_path = self.file("pcb")
         if pcb_path is None:
             raise ValueError(f"{self.path}: [layout] needs [board] pcb = ...")
@@ -335,7 +337,10 @@ class Project:
         pcb = read_pcb(pcb_path)
         routed = sorted({net_name(t.net) for t in pcb.tracks if t.net})
         supplies = {s["net"] for s in self.config.get("supply", [])}
-        return opts.select(routed, supplies), opts, pcb
+        planes = {net_name(z.net) for z in pcb.zones if z.net}
+        signal = opts.select(routed, supplies | planes)
+        power = opts.select(sorted(supplies | planes), set(), opts.power) if opts.power else []
+        return signal, power, opts, pcb
 
     def run(self, save_to=None, **kw):
         circuit = self.build()

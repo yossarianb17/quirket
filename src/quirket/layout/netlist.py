@@ -47,31 +47,36 @@ class LayoutOptions:
     ``nets``: list of net names or shell patterns (``"TX*_P"``), or ``"all"`` for every routed
     net that is not ground or a supply. ``cell_delay``: largest delay of one lumped cell (s); the
     default 50 ps keeps cells short for edges down to about 0.5 ns. ``z_tol``: relative impedance
-    change that starts a new section.
+    change that starts a new section. ``power``: supply or plane nets (names, patterns or
+    ``"all"``) modelled as their DC resistance between pins (`quirket.layout.plane`), with plane
+    cells of at most ``plane_cell`` mm.
     """
 
     nets: list[str] | str = field(default_factory=list)
     cell_delay: float = 50e-12
     z_tol: float = 0.05
     enabled: bool = True
+    power: list[str] | str = field(default_factory=list)
+    plane_cell: float = 0.1
 
     @classmethod
     def from_config(cls, cfg: dict | None) -> LayoutOptions | None:
         if not cfg:
             return None
-        known = {"nets", "cell_delay", "z_tol", "enabled"}
+        known = {"nets", "cell_delay", "z_tol", "enabled", "power", "plane_cell"}
         bad = set(cfg) - known
         if bad:
             raise ValueError(f"[layout]: unknown keys {sorted(bad)}; known: {sorted(known)}")
         out = cls(nets=cfg.get("nets", []), cell_delay=float(cfg.get("cell_delay", 50e-12)),
-                  z_tol=float(cfg.get("z_tol", 0.05)), enabled=bool(cfg.get("enabled", True)))
-        if not out.enabled or not out.nets:
+                  z_tol=float(cfg.get("z_tol", 0.05)), enabled=bool(cfg.get("enabled", True)),
+                  power=cfg.get("power", []), plane_cell=float(cfg.get("plane_cell", 0.1)))
+        if not out.enabled or not (out.nets or out.power):
             return None
         return out
 
-    def select(self, routed: list[str], exclude: set[str]) -> list[str]:
+    def select(self, routed: list[str], exclude: set[str], pats=None) -> list[str]:
         """Quirket net names chosen from ``routed`` (ground and ``exclude`` never)."""
-        pats = self.nets
+        pats = self.nets if pats is None else pats
         if isinstance(pats, str):
             pats = [pats]
         out = []
@@ -348,7 +353,13 @@ class LayoutReport:
     """What the layout step did, per net (for the CLI, the viewer and validation notes)."""
 
     models: dict[str, TraceModel] = field(default_factory=dict)
+    power: dict = field(default_factory=dict)  # net -> PowerModel
     skipped: dict[str, str] = field(default_factory=dict)  # net -> reason
+
+    @property
+    def power_nodes(self) -> set[str]:
+        """Every node name of the power nets (rails for ties and pulls)."""
+        return {n for m in self.power.values() for n in (m.net, *m.pin_nodes.values())}
 
     def table(self) -> str:
         rows = ["| net | sections | length mm | C pF | delay ps (longest) | notes |",
@@ -357,13 +368,32 @@ class LayoutReport:
             td = max((s.td for s in m.sections), default=0.0)
             rows.append(f"| {n} | {len(m.sections)} | {m.length:.1f} | {m.c_total * 1e12:.2f} | "
                         f"{td * 1e12:.0f} | {'; '.join(m.notes)} |")
+        for n, m in self.power.items():
+            rmax = max((m.resistance(m.net, x) for x in set(m.pin_nodes.values()) if x != m.net),
+                       default=0.0)
+            rows.append(f"| {n} (power) | {len(m.resistors)} resistors | - | - | - | largest pin "
+                        f"resistance to {n}: {rmax * 1e3:.2f} mohm; {m.cells} plane cells; "
+                        f"{'; '.join(m.notes)} |")
         for n, why in self.skipped.items():
             rows.append(f"| {n} | - | - | - | - | not modelled: {why} |")
         return "\n".join(rows)
 
 
+class ResistorNetwork(Block):
+    """A power net's reduced DC network: resistors between its pin nodes (no pins of its own)."""
+
+    def __init__(self, name: str, model):
+        super().__init__(name)
+        self.model = model
+
+    def build(self, b):
+        for a, c, r in self.model.resistors:
+            b.resistor(a, c, r)
+
+
 def apply_layout(circuit, rows, nl: Netlist, pcb, chosen: list[str],
-                 opts: LayoutOptions, stackup=None, cache: dict | None = None) -> LayoutReport:
+                 opts: LayoutOptions, stackup=None, cache: dict | None = None,
+                 power: list[str] = ()) -> LayoutReport:
     """Insert trace networks for ``chosen`` nets into a circuit built from `split_netlist`.
 
     Block pins carry ``NET@REF.PIN`` nets; they are renamed to their pad's node (or back to the
@@ -389,6 +419,32 @@ def apply_layout(circuit, rows, nl: Netlist, pcb, chosen: list[str],
             if SEP in net:
                 base = net.split(SEP, 1)[0]
                 users.setdefault(base, []).append((blk, pname, pins[pname].domain))
+
+    for q in power:
+        on = users.get(q, [])
+        for blk, pname, d in on:
+            if d == "digital":  # logic inputs strapped to the rail: tied by name later
+                blk._nets[pname] = q
+        on = [u for u in on if u[2] != "digital"]
+        pins = sorted(nl.nets.get(raw.get(q, q), []), key=lambda p: _natural(f"{p[0]}.{p[1]}"))
+        g = build_graph(pcb, raw.get(q, q)) if pins and on else None
+        on_board = [p for p in pins if g is not None and any(
+            n.kind == "pad" and (n.ref, n.pin) == p for n in g.nodes.values())]
+        if not on_board:
+            report.skipped[q] = "no analog pin with a pad on the board"
+            for blk, pname, _d in on:
+                blk._nets[pname] = q
+            continue
+        from quirket.layout.plane import extract_power
+
+        home = next((p for p in on_board if p[0] in blockless), on_board[0])
+        pm = extract_power(pcb, st, g, q, pins, home, h=opts.plane_cell)
+        for blk, pname, _d in on:
+            _base, pp = blk._nets[pname].split(SEP, 1)
+            ref, pin = pp.split(".", 1)
+            blk._nets[pname] = pm.pin_nodes.get((ref, pin), q)
+        circuit.add(ResistorNetwork(f"plane:{q}", pm))
+        report.power[q] = pm
 
     for q in chosen:
         on = users.get(q, [])
@@ -426,7 +482,7 @@ def apply_layout(circuit, rows, nl: Netlist, pcb, chosen: list[str],
         report.models[q] = model
     # nets split in the netlist but not chosen in the end (should not happen) go back
     for base, lst in users.items():
-        if base not in chosen:
+        if base not in chosen and base not in power:
             for blk, pname, _d in lst:
                 blk._nets[pname] = base
     return report
