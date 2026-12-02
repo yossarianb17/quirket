@@ -27,13 +27,18 @@ from pathlib import Path
 
 import numpy as np
 
+BENCH_PARAM = {"label": "Test bench", "default": "", "choices": "benches"}
+"""Every test that runs the board takes one: a [bench.NAME] of quirket.toml (blank: [run] bench,
+else none). The app fills the choices from the project's benches."""
+
 TESTS = {
     "transient": {"title": "Transient run",
                   "doc": "Run the project in time (digital, analog and RF on one timeline) and "
                          "save every signal. Reports supply currents and UART bytes. Board "
                          "copper puts the routed traces (and power planes) of the PCB into the "
                          "circuit; the board view then shows signals along the routes.",
-                  "params": {"stop": {"label": "Stop time (s)", "default": "auto"},
+                  "params": {"bench": BENCH_PARAM,
+                             "stop": {"label": "Stop time (s)", "default": "auto"},
                              "layout": {"label": "Board copper", "default": "project",
                                         "choices": {"project": "As quirket.toml says",
                                                     "off": "Off (ideal wires)",
@@ -45,7 +50,8 @@ TESTS = {
                              "changes: at every pin of a modelled net the largest difference and "
                              "the difference left after allowing the trace delay, and the supply "
                              "drop at each power pin. Single-board projects with a PCB file.",
-                      "params": {"layout": {"label": "Board copper", "default": "traces+power",
+                      "params": {"bench": BENCH_PARAM,
+                                 "layout": {"label": "Board copper", "default": "traces+power",
                                             "choices": {"traces": "Signal traces",
                                                         "traces+power": "Signal traces and power planes"}},
                                  "stop": {"label": "Stop time (s)", "default": "auto"}}},
@@ -54,8 +60,7 @@ TESTS = {
                        "z0 (needs analog or RF blocks between them). Conditions set nets (a "
                        "connector's control pins, say) before: the board settles and its "
                        "switches take their state.",
-                "params": {"conditions": {"label": "Conditions (NET=volts, comma separated; blank: as built)", "default": ""},
-                           "settle": {"label": "Settle time before (s)", "default": "20e-6"},
+                "params": {"bench": BENCH_PARAM,
                            "ports": {"label": "Port nets, comma separated", "default": ""},
                            "f_start": {"label": "Start (Hz; blank: data range)", "default": ""},
                            "f_stop": {"label": "Stop (Hz; blank: data range)", "default": ""},
@@ -65,7 +70,8 @@ TESTS = {
                "doc": "Run the project and compare nets with a reference: ngspice on the same "
                       "netlist, or a CSV file (time column, then one column per net, e.g. a "
                       "measurement). Pass when every net is within the tolerance.",
-               "params": {"nets": {"label": "Nets, comma separated", "default": ""},
+               "params": {"bench": BENCH_PARAM,
+                          "nets": {"label": "Nets, comma separated", "default": ""},
                           "reference": {"label": "Reference: ngspice or a .csv path", "default": "ngspice"},
                           "tol_pct": {"label": "Tolerance (% of reference p-p)", "default": "1"},
                           "slide_ps": {"label": "Time slide (ps)", "default": "50"},
@@ -73,8 +79,7 @@ TESTS = {
     "verify_sparams": {"title": "Verify S-parameters",
                        "doc": "Compare the S-parameters between nets with a Touchstone file "
                               "(a measurement or a vendor model), at the file's frequencies.",
-                       "params": {"conditions": {"label": "Conditions (NET=volts, comma separated; blank: as built)", "default": ""},
-                           "settle": {"label": "Settle time before (s)", "default": "20e-6"},
+                       "params": {"bench": BENCH_PARAM,
                            "ports": {"label": "Port nets, comma separated", "default": ""},
                                   "reference": {"label": "Reference .sNp path", "default": ""},
                                   "tol_db": {"label": "Tolerance (dB; floor -100 dB)", "default": "0.5"},
@@ -85,8 +90,7 @@ TESTS = {
                    "with root-raised-cosine shaping and a receiver noise figure: Eb/N0 to reach "
                    "the target BER at the band's edges and centre, split into filtering (ISI) "
                    "and noise-figure loss.",
-            "params": {"conditions": {"label": "Conditions (NET=volts, comma separated; blank: as built)", "default": ""},
-                           "settle": {"label": "Settle time before (s)", "default": "20e-6"},
+            "params": {"bench": BENCH_PARAM,
                            "ports": {"label": "Input net, output net", "default": ""},
                        "band": {"label": "Band (Hz, low, high; blank: data range)", "default": ""},
                        "rates": {"label": "Symbol rates (sym/s, comma separated)", "default": "1e6, 10e6"},
@@ -129,6 +133,18 @@ def _num(v, name, cast=float):
         return cast(v)
     except (TypeError, ValueError):
         raise ValueError(f"{name}: expected a number, got {v!r}") from None
+
+
+def _load(project_path: Path, params: dict):
+    """The project, set to build with the test's bench."""
+    from quirket import project as qp
+
+    if str(params.get("conditions") or "").strip():
+        raise ValueError("conditions moved to test benches: add a [bench.NAME] with a drive "
+                         "table to quirket.toml and pick it in the test")
+    pr = qp.load(project_path)
+    pr.bench_name = str(params.get("bench") or "").strip() or None
+    return pr
 
 
 def _set_layout(pr, choice):
@@ -184,9 +200,8 @@ def _layout_counts(lay):
 
 
 def run_transient(project_path: Path, out: Path, params: dict) -> dict:
-    from quirket import project as qp
 
-    pr = qp.load(project_path)
+    pr = _load(project_path, params)
     stop = params.get("stop", "auto")
     if stop not in ("", "auto", None):
         pr.config = {**pr.config, "run": {**pr.config.get("run", {}), "stop": _num(stop, "stop")}}
@@ -224,7 +239,6 @@ def run_transient(project_path: Path, out: Path, params: dict) -> dict:
 
 def run_layout_effect(project_path: Path, out: Path, params: dict) -> dict:
     """The project with ideal wires and with its board copper; what the copper changes."""
-    from quirket import project as qp
     from quirket.compare import tube_error
 
     choice = str(params.get("layout") or "traces+power")
@@ -233,7 +247,7 @@ def run_layout_effect(project_path: Path, out: Path, params: dict) -> dict:
     stop = params.get("stop", "auto")
     runs = {}
     for tag, how, name in (("off", "off", "layout_off.qres"), ("on", choice, "result.qres")):
-        pr = qp.load(project_path)
+        pr = _load(project_path, params)
         if stop not in ("", "auto", None):
             pr.config = {**pr.config, "run": {**pr.config.get("run", {}), "stop": _num(stop, "stop")}}
         _set_layout(pr, how)
@@ -303,42 +317,28 @@ def _port_nodes(pr, c, nets):
 
 
 def _small_signal_circuit(project_path: Path, params: dict):
-    """The project's circuit for a frequency-domain test, in the state its ``conditions`` set.
+    """The project's circuit for a frequency-domain test, in the state its test bench sets.
 
-    ``conditions``: ``NET=volts`` pairs, comma separated (connector pins, say ``BAND0=3.3``).
-    Each net gets an ideal source, the board runs in time for ``settle`` seconds so its logic
-    settles, and every block whose RF behaviour follows its controls (an SPnT switch, an
-    amplifier on a supply) takes the state it has at the end. Blank: the circuit as built, with
+    With a bench, the board first runs in time for the bench's ``settle`` seconds under its
+    drives, and every block whose RF behaviour follows its controls (an SPnT switch, an
+    amplifier on a supply) keeps the state it has at the end. With none: the circuit as built,
     switches in their power-on state (all throws off)."""
-    from quirket import project as qp
-    from quirket.blocks import VSource
     from quirket.rf.envelope import Probe, _stateful
 
-    pr = qp.load(project_path)
+    pr = _load(project_path, params)
     c = pr.build()
     c.port_nodes = lambda nets: _port_nodes(pr, c, nets)
     c.copper_nets = set(pr.layout.models) if getattr(pr, "layout", None) is not None else set()
-    conds = {}
-    for item in str(params.get("conditions") or "").split(","):
-        if item.strip():
-            net, sep, v = item.partition("=")
-            if not sep:
-                raise ValueError(f"conditions: {item.strip()!r} is not NET=volts")
-            conds[net.strip()] = _num(v.strip(), "conditions")
-    if not conds:
+    bench = getattr(pr, "bench", None)
+    if bench is None:
         return c, {}
-    known = {n for b in c.blocks.values() for n in b._nets.values()}
-    for net, v in conds.items():
-        if net not in known:
-            raise ValueError(f"conditions: no net {net!r} in the circuit")
-        c.add(VSource(f"COND_{net.replace('/', '_')}", p=net, n="GND", dc=v))
-    stop = _num(params.get("settle") or 20e-6, "settle")
+    stop = bench.settle
     res = c.run(stop)
     probe = Probe(res, stop)
     state = {}
     for b in _stateful(c):
         state[b.name] = b.rf_initial = b.rf_update(stop, probe)  # the next build keeps it
-    return c, {"conditions": conds, "settle_s": stop,
+    return c, {"bench": bench.name, "settle_s": stop,
                "state": {k: str(v) for k, v in state.items()}}
 
 
@@ -476,14 +476,13 @@ def read_csv_reference(path: Path) -> dict:
 
 
 def run_verify(project_path: Path, out: Path, params: dict) -> dict:
-    from quirket import project as qp
     from quirket.compare import tube_error
 
     nets = _nets(params)
     tol = _num(params.get("tol_pct") or 1, "tol_pct") / 100
     slide = _num(params.get("slide_ps") or 50, "slide_ps") * 1e-12
     ref_kind = str(params.get("reference") or "ngspice").strip()
-    pr = qp.load(project_path)
+    pr = _load(project_path, params)
     circuit, r = pr.run(save_to=out / "result.qres")
     missing = [n for n in nets if n not in r._col]
     if missing:

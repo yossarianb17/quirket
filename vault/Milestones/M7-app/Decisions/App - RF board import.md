@@ -88,24 +88,6 @@ Private board numbers stay in the project's private notes, not in this public va
 - **Who decided:** Claude, under Sam's rule; confirmed: no.
 - **Supersedes:** none
 
-## 2026-12-02: Frequency-domain tests run in a state set by conditions
-
-- **What:** the S-parameter, Verify S-parameters and bit error rate tests take `conditions`
-  (`NET=volts`, for example a connector's control pins) and a `settle` time. Each net gets
-  an ideal source, and the board runs in time so its logic settles. Each stateful RF block
-  (SPnT, RFAmp) keeps its settled state for the analysis (`rf_initial`, which `build` reads).
-  With no conditions, switches stay in their power-on state, all throws off.
-- **Why:** a switched board in an S-parameter run had every throw off, and the only way to
-  set a band was board code.
-- **Validation:** reference is QPC6044 Rev. J at 450 MHz, tolerance 0.01 dB. On a synthetic
-  board, BAND0/BAND1 drive SN74LVC2G17 buffers into the QPC6044. The selected throw shows the
-  0.87 dB insertion loss and a terminated other throw the 66 dB isolation. This found a
-  0.05 dB error from interpolating the switch's frequency grid, fixed by putting the table
-  frequencies on the grid.
-- **Evidence:** `tests/test_app.py::test_sparams_in_a_state_the_conditions_set`.
-- **Who decided:** Claude, under Sam's rule; confirmed: no.
-- **Supersedes:** none
-
 ## 2026-12-02: Board copper in S-parameter tests; finding: layout lines have no RF loss
 
 - **What:**
@@ -135,5 +117,6 @@ Private board numbers stay in the project's private notes, not in this public va
 | 2026-12-02 | covered_by mapping choice | a board needed a hand-written through class | Claude, confirmed: no |
 | 2026-12-02 | S-parameter ports from the file's header pin-out | vendor files with reversed ports | Claude, confirmed: no |
 | 2026-12-02 | QPC6044 / LVC2G17 / LVC1G14 library parts; 0 ohm links; logic inputs | a board needed them | Claude, confirmed: no |
+| 2026-12-02 | Frequency-domain tests take `conditions` (NET=volts) and `settle`; stateful RF blocks keep the settled state (QPC6044 gate 0.01 dB) | superseded by test benches ([[App - test benches]]): conditions were a per-test text box, DC only | Claude, confirmed: no |
 | 2026-12-02 | Conditions for frequency-domain tests | switches were all off in S-parameter runs | Claude, confirmed: no |
 | 2026-12-02 | Board copper in frequency-domain tests; layout lines lack RF loss (finding) | RF boards need copper | Claude, confirmed: no |

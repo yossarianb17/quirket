@@ -33,6 +33,14 @@ also appends a Decision log row with milestone "all" and subsystem "process".
   used to build and validate general tools. Code takes any KiCad board and any stackup; nothing
   in `src/` is tuned to one board. (Sam, 2026-12-02: "the app is the goal ... the boards we are
   analyzing are just examples so we can make more tools.")
+- The app is generic: it works for any test the engine can run and any board it can import.
+  The engine and the app's framework give the functions; the user defines the specific
+  behaviour (stimulus, starting states, fixtures, checks) in the project, the way a VHDL test
+  bench wraps a design. No test type, stimulus or fixture in `src/` is shaped to one board or
+  one current problem; a board gap becomes a general feature with a test. (Sam, 2026-12-02:
+  "this app should work for any test our engine can accommodate and any board we can import.
+  beyond the functionality of the engine and the framework of the app, the user must define
+  exquisite behavior. generic app. not a tool to solve a specific problem i have right now")
 
 ## Design files
 - Do not publish board design files (KiCad projects, schematics, PCB files, Gerbers, layouts)

@@ -16,12 +16,16 @@ length. Example (rev C, abridged)::
     [params.U1]                              # part parameter overrides by reference
     baud = 115200
 
-    [stimulus.U1]                            # firmware for an MCU block
-    type = "uart_prbs"
+    [[fixture]]                              # what is always plugged in (here the Mega)
+    type = "arduino_mega"                    # a library fixture, or "file.py:function"
+    part = "A1"
+
+    [bench.prbs_loopback]                    # a test bench: stimulus and test equipment
+    [bench.prbs_loopback.stimulus.MEGA]      # firmware for an MCU block
+    type = "uart_prbs"                       # or "file.py:function" -> the part's params
     bytes = 4
     start = 20e-6
-
-    [[fixture]]                              # one per connector channel
+    [[bench.prbs_loopback.fixture]]          # one per connector channel
     type = "rs422_far_end"
     channel = 1
     tx = ["TX1_A", "TX1_B"]
@@ -31,6 +35,10 @@ length. Example (rev C, abridged)::
     [run]
     stop = "auto"                            # or seconds
     record = "all"
+    bench = "prbs_loopback"                  # the bench a test uses when it names none
+
+Benches (see :mod:`quirket.bench`) also drive nets (DC, PWL, clock, bits, UART) and set part
+parameters for the run; every app test picks one.
 
     [layout]                                 # optional, off without it (M5 stage C)
     nets = ["TX*", "RX*"]                    # routed traces as RLC cells; "all" = every signal net
@@ -61,7 +69,8 @@ from quirket.library import (
 from quirket.parts.ti import AM26C31, AM26C32
 
 # ---------------------------------------------------------------------------------------------
-# fixtures: what plugs into a connector
+# fixtures: what plugs into a connector. These two are library fixtures; a project defines its
+# own as a function in its folder (``type = "fixtures.py:my_fixture"``), called the same way.
 
 
 def rs422_far_end(board, channel: int, tx, rx, baud=115_200, cable_m=10.0,
@@ -305,6 +314,12 @@ class Project:
     stop_auto: float = 0.0
     layout: object = None  # LayoutReport when routed traces were inserted (M5 stage C)
     layout_override: object = None  # dict replacing [layout] (CLI --layout), {} turns it off
+    bench_name: str | None = None  # the test bench to build with (blank: [run] bench, else none)
+    bench: object = None  # the Bench the last build used
+    fixture_types: object = None  # keep only these fixture types (a system's links replace the rest)
+    fixtures: list = field(default_factory=list)  # the fixtures the last build attached
+    stimulus: dict = field(default_factory=dict)  # the stimulus the last build used
+    bench_blocks: list = field(default_factory=list)  # the drive blocks the bench added
 
     @property
     def root(self) -> Path:
@@ -329,10 +344,30 @@ class Project:
         cfg = self.config
         self.netlist = self.read_netlist()
         params = {ref: dict(p) for ref, p in cfg.get("params", {}).items()}
+        from quirket.bench import apply_drives, pick
+
+        self.bench = bench = pick(cfg, self.bench_name)
+        self.bench_blocks = []
+        if bench is not None:
+            for ref, p in bench.params.items():
+                params.setdefault(ref, {}).update(p)
+        self.stimulus = stimulus = {**cfg.get("stimulus", {}), **(bench.stimulus if bench else {})}
+        fixtures = [*cfg.get("fixture", []), *(bench.fixture if bench else [])]
+        if self.fixture_types is not None:
+            fixtures = [f for f in fixtures if f["type"] in self.fixture_types]
+        self.fixtures = fixtures
         start_end = 0.0
-        for ref, st in cfg.get("stimulus", {}).items():
-            if st.get("type") != "uart_prbs":
-                raise ValueError(f"stimulus for {ref}: unknown type {st.get('type')!r}")
+        for ref, st in stimulus.items():
+            kind = str(st.get("type"))
+            if ":" in kind:  # the project's own: f(project=..., **table) -> the part's params
+                kw = {k: v for k, v in st.items() if k != "type"}
+                got = load_block_class(self.root, kind)(project=self, **kw) or {}
+                params.setdefault(ref, {}).update(got)
+                start_end = max(start_end, float(got.get("stop_after", 0.0)))
+                continue
+            if kind != "uart_prbs":
+                raise ValueError(f"stimulus for {ref}: unknown type {kind!r}; give uart_prbs "
+                                 "or a function of the project's ('file.py:function')")
             n_bytes, start = int(st.get("bytes", 4)), float(st.get("start", 20e-6))
             channels = st.get("channels", list(range(1, 9)))
             self.data = {ch: prbs_bytes(n_bytes, seed=0x11 * ch) for ch in channels}
@@ -379,21 +414,31 @@ class Project:
         for s in cfg.get("supply", []):
             circuit.add(VSource(s["name"], p=s["net"], n=s.get("ref", "GND"),
                                 dc=float(s["volts"])))
-        for fx in cfg.get("fixture", []):
+        for fx in fixtures:
             kw = dict(fx)
             kind = kw.pop("type")
-            if kind not in FIXTURES:
-                raise ValueError(f"unknown fixture type {kind!r}; known: {sorted(FIXTURES)}")
+            if ":" in kind:  # the project's own fixture: f(circuit, project=, params=, **table)
+                fn = load_block_class(self.root, kind)
+            elif kind in FIXTURES:
+                fn = FIXTURES[kind]
+            else:
+                raise ValueError(f"unknown fixture type {kind!r}; library: {sorted(FIXTURES)}, "
+                                 "or a function of the project's ('file.py:function')")
             if "channel" in kw:
                 kw.setdefault("data", self.data.get(int(kw["channel"])))
             kw.setdefault("baud", self.baud)
-            FIXTURES[kind](circuit, project=self, params=params, **kw)
-        for fx in cfg.get("fixture", []):
+            fn(circuit, project=self, params=params, **kw)
+        for fx in fixtures:
             ref = fx.get("part")
             for row in self.rows:
                 if ref and row.ref == ref and not row.blocks:
                     row.rule = "fixture"
                     row.flag = f"header for the {fx['type']} fixture, which attaches here"
+        if bench is not None:
+            start_end = max(start_end, bench.last_event())
+            run_stop = cfg.get("run", {}).get("stop", "auto")
+            until = bench.stop or (start_end + 20e-6 if run_stop == "auto" else float(run_stop))
+            self.bench_blocks = apply_drives(circuit, bench, until)
         rails = ("GND", *(s["net"] for s in cfg.get("supply", [])))
         if self.layout is not None:  # a power net's pin nodes are rails too
             rails = (*rails, *sorted(self.layout.power_nodes - set(rails)))
@@ -489,6 +534,8 @@ class Project:
         circuit = self.build()
         rcfg = self.config.get("run", {})
         stop = rcfg.get("stop", "auto")
+        if stop == "auto" and self.bench is not None and self.bench.stop:
+            stop = self.bench.stop
         stop = self.stop_auto if stop == "auto" else float(stop)
         record = rcfg.get("record", "all")
         from quirket.system import solver_options

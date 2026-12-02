@@ -78,7 +78,9 @@ class Workspace:
             return {"kind": "empty", "name": self.root.name, "path": str(self.path),
                     "root": str(self.root), "boards": [], "links": [], "classes": {}}
         try:
-            return project_model(self.path)
+            m = project_model(self.path)
+            m["benches"] = self.benches()
+            return m
         except Exception as e:  # noqa: BLE001 - shown in the app; the files stay editable
             cfg = self.config()
             specs = cfg.get("board", []) if k == "system" else [cfg.get("board", {})]
@@ -88,6 +90,63 @@ class Workspace:
                       for b in specs]
             return {"kind": k, "name": self.root.name, "path": str(self.path), "root": str(self.root),
                     "boards": boards, "links": [], "classes": {}, "error": f"{type(e).__name__}: {e}"}
+
+    def benches(self) -> dict:
+        """{name: {doc, drives, settle, stop}} of the project's test benches, and the default."""
+        from quirket.bench import benches
+
+        cfg = self.config()
+        return {"default": cfg.get("run", {}).get("bench", ""),
+                "list": {k: {"doc": b.doc, "drive": b.drive, "settle": b.settle, "stop": b.stop,
+                             "params": b.params, "fixtures": len(b.fixture),
+                             "stimulus": sorted(b.stimulus)}
+                         for k, b in benches(cfg).items()}}
+
+    def set_bench(self, name: str, values: dict, drive: dict, default: bool | None = None) -> dict:
+        """Write test bench ``name`` to quirket.toml: ``values`` (doc, settle, stop) and its
+        ``drive`` table, {net: TOML value text, e.g. "3.3" or "{ clock = 1e6, high = 3.3 }"};
+        an empty text removes that drive. ``default`` makes it (or stops it being) the bench a
+        test uses when it names none. The file is checked by building the bench's drives."""
+        from quirket.bench import Bench
+
+        name = name.strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+            raise ValueError("bench name: letters, digits, '_' and '-' only")
+        parsed = {}
+        for net, txt in drive.items():
+            txt = str(txt).strip()
+            if not txt:
+                parsed[net] = None
+                continue
+            try:
+                parsed[net] = tomllib.loads(f"x = {txt}")["x"]
+            except tomllib.TOMLDecodeError:
+                raise ValueError(f"drive {net}: {txt!r} is not a TOML value (volts, or a table "
+                                 "like {{ clock = 1e6, high = 3.3 }})") from None
+        cur = self.config().get("bench", {}).get(name, {})
+        Bench.from_config(name, {**{k: v for k, v in cur.items() if k != "drive"},
+                                 **{k: v for k, v in values.items() if v not in (None, "")},
+                                 "drive": {**cur.get("drive", {}),
+                                           **{k: v for k, v in parsed.items() if v is not None}}})
+        keep = {k: values[k] for k in ("doc", "settle", "stop") if k in values}
+        for k in ("settle", "stop"):
+            if keep.get(k) not in (None, ""):
+                keep[k] = float(keep[k])
+        text = self._text()
+        if re.search(r"(?m)^\s*drive\s*=", "".join(
+                text[s0:e0] for s0, e0, h in _tables(text) if h == f"[bench.{name}]")):
+            keep["drive"] = None  # an inline drive table moves to [bench.NAME.drive]
+            parsed = {**cur.get("drive", {}), **parsed}
+        self.set_table(f"[bench.{name}]", keep)
+        if any(v is not None for v in parsed.values()) or f"[bench.{name}.drive]" in self._text():
+            self.set_table(f"[bench.{name}.drive]", parsed)
+        if default is not None:
+            cur_default = self.config().get("run", {}).get("bench")
+            if default:
+                self.set_table("[run]", {"bench": name})
+            elif cur_default == name:
+                self.set_table("[run]", {"bench": None})
+        return {"file": str(self.path), "bench": name}
 
     # editing -------------------------------------------------------------------------------
     def _text(self) -> str:

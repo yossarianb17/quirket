@@ -651,31 +651,41 @@ SW_NET = """(export (version "E")
 """
 
 
-def test_sparams_in_a_state_the_conditions_set(tmp_path):
-    """S-parameter tests can set nets first (a connector's control pins): the board settles in
-    time, the Schmitt buffers drive the switch's controls, and the switch keeps that state.
-    Reference: QPC6044 Rev. J insertion loss at 450 MHz (0.87 dB) on the throw the truth table
-    picks, isolation (66 dB) on another with the rest in 50 ohm; tolerance 0.01 dB."""
+def test_sparams_in_the_state_a_test_bench_sets(tmp_path):
+    """A frequency-domain test picks a test bench: the board runs in time under the bench's
+    drives until it settles, the Schmitt buffers drive the switch's controls, and the switch
+    keeps that state. Reference: QPC6044 Rev. J insertion loss at 450 MHz (0.87 dB) on the throw
+    the truth table picks, isolation (66 dB) on another with the rest in 50 ohm; tolerance
+    0.01 dB."""
     from quirket.app.runs import run_sparams
 
     (tmp_path / "sw.net").write_text(SW_NET)
-    (tmp_path / "quirket.toml").write_text('[board]\nname = "sw"\nnetlist = "sw.net"\n\n'
-                                           '[[supply]]\nname = "V"\nnet = "+3V3"\nvolts = 3.3\n')
+    (tmp_path / "quirket.toml").write_text(
+        '[board]\nname = "sw"\nnetlist = "sw.net"\n\n'
+        '[[supply]]\nname = "V"\nnet = "+3V3"\nvolts = 3.3\n\n'
+        '[bench.rf1]\nsettle = 2e-6\ndrive = {BAND0 = 3.3, BAND1 = 0}\n\n'
+        '[bench.rf2]\nsettle = 2e-6\n[bench.rf2.drive]\nBAND0 = 0\n'
+        'BAND1 = {pwl = [[0, 0], [0.5e-6, 0], [0.6e-6, 3.3]]}\n')
 
-    def s21(cond, port):
-        out = tmp_path / f"o{abs(hash(cond))}{port}"
+    def s21(bench, port):
+        out = tmp_path / f"o{bench}{port}"
         out.mkdir(exist_ok=True)
         r = run_sparams(tmp_path / "quirket.toml", out, {
             "ports": f"RFC, {port}", "f_start": "4.5e8", "f_stop": "4.6e8", "points": "2",
-            "conditions": cond, "settle": "2e-6"})["summary"]
+            "bench": bench})["summary"]
         return r["db"]["S21"][0], r.get("state", {})
 
-    il, state = s21("BAND0=3.3, BAND1=0", "A1")  # (V1, V2) = (1, 0): RF1
+    il, state = s21("rf1", "A1")  # (V1, V2) = (1, 0): RF1
     assert abs(il + 0.87) < 0.01 and state["U1"] == "(1, 1, 1.0)"
-    iso, _ = s21("BAND0=0, BAND1=3.3", "A1")  # RF2 on: A1 isolated
+    iso, _ = s21("rf2", "A1")  # RF2 on (its control rises at 0.6 us): A1 isolated
     assert abs(iso + 66) < 0.01
-    off, state = s21("", "A1")  # no conditions: power-on, all off
+    off, state = s21("", "A1")  # no bench: power-on, all off
     assert off < -60 and state == {}
+    with pytest.raises(ValueError, match="no bench 'rf3'"):
+        s21("rf3", "A1")
+    with pytest.raises(ValueError, match="test benches"):
+        run_sparams(tmp_path / "quirket.toml", tmp_path, {"ports": "RFC, A1",
+                                                          "conditions": "BAND0=3.3"})
 
 
 def test_ports_on_modelled_copper_go_on_the_connector_pin():
@@ -694,3 +704,34 @@ def test_ports_on_modelled_copper_go_on_the_connector_pin():
     nl = Netlist("x", {"R1": Component("R1", "0R", pins={"1": "/IN", "2": "/A/B"})}, {})
     assert zero_ohm_merges(nl) == {"/A/B": "/IN"}
     assert zero_ohm_merges(nl, apart={"IN"}) == {}
+
+
+def test_benches_are_edited_from_the_app(tmp_path):
+    """The Tests tab writes test benches to quirket.toml: drives as TOML values, removal by an
+    empty value, an inline drive table moved to its own table, and the default bench."""
+    import tomllib
+
+    from quirket.app.workspace import Workspace
+
+    (tmp_path / "sw.net").write_text(SW_NET)
+    (tmp_path / "quirket.toml").write_text(
+        '[board]\nname = "sw"\nnetlist = "sw.net"\n\n'
+        '[[supply]]\nname = "V"\nnet = "+3V3"\nvolts = 3.3\n\n'
+        '[bench.a]\ndrive = {BAND0 = 3.3}\n')
+    ws = Workspace(tmp_path / "quirket.toml")
+    ws.set_bench("a", {"settle": "1e-6"}, {"BAND1": "{ clock = 1e6, high = 3.3 }"}, default=True)
+    cfg = tomllib.loads((tmp_path / "quirket.toml").read_text())
+    assert cfg["bench"]["a"]["drive"] == {"BAND0": 3.3, "BAND1": {"clock": 1e6, "high": 3.3}}
+    assert cfg["bench"]["a"]["settle"] == 1e-6 and cfg["run"]["bench"] == "a"
+    ws.set_bench("a", {}, {"BAND0": ""}, default=False)
+    cfg = tomllib.loads((tmp_path / "quirket.toml").read_text())
+    assert cfg["bench"]["a"]["drive"] == {"BAND1": {"clock": 1e6, "high": 3.3}}
+    assert "bench" not in cfg.get("run", {})
+    ws.set_bench("b", {"doc": "RF2"}, {"BAND1": "3.3"})
+    m = ws.model()
+    assert sorted(m["benches"]["list"]) == ["a", "b"] and m["benches"]["list"]["b"]["doc"] == "RF2"
+    for bad in ({"BAND1": "{ clock = 0 }"}, {"BAND1": "3.3 V"}):
+        with pytest.raises(ValueError):
+            ws.set_bench("c", {}, bad)
+    with pytest.raises(ValueError, match="bench name"):
+        ws.set_bench("a.b", {}, {})

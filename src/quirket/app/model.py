@@ -314,17 +314,18 @@ def _board_from_project(name, pr, circuit, classes, prefix=""):
                       "pcb": pos_pcb.get(row.ref), "footprint_ref": row.ref if row.ref in pos_pcb else "",
                       "sch": pos_sch.get(row.ref)})
     in_parts = {s["name"] for p in parts for s in p["blocks"]}
-    on_part = {f["name"]: f["part"] for f in pr.config.get("fixture", []) if "name" in f and "part" in f}
+    on_part = {f["name"]: f["part"] for f in pr.fixtures if "name" in f and "part" in f}
     for bname, blk in circuit.blocks.items():  # blocks the project's fixtures add (the Mega, far ends)
         local = bname[len(prefix):]
-        if bname.startswith(prefix) and local not in in_parts:
+        if bname.startswith(prefix) and local not in in_parts and local not in pr.bench_blocks:
             parts.append(block_component(local, blk, prefix, "fixture", pos_pcb, classes, on_part.get(local)))
-    fixtures = [dict(f) for f in pr.config.get("fixture", [])]
+    fixtures = [dict(f) for f in pr.fixtures]
     return {"name": name, "kind": "project", "source": str(pr.path), "pcb": str(pcb or ""),
             "sch": str(sch or ""), "parts": parts, "fixtures": fixtures,
             "supplies": pr.config.get("supply", []), "overrides": pr.config.get("params", {}),
             "models": dict(pr.config.get("blocks", {})),
-            "stimulus": pr.config.get("stimulus", {}), "stop_auto": pr.stop_auto}
+            "stimulus": pr.stimulus, "stop_auto": pr.stop_auto,
+            "bench": pr.bench.name if pr.bench else None}
 
 
 def touchstone_summary(net, n: int = 48) -> dict:

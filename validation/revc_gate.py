@@ -133,7 +133,7 @@ def main(argv=None):
                       "baud_error": u.baud_error, "tx": f"{e_out}/{n_out}", "rx": f"{e_in}/{n_in}",
                       "framing_errors": fe})
         ok_ch &= e_out == 0 and e_in == 0 and fe == 0
-    t0 = float(pr.config["stimulus"]["MEGA"]["start"])
+    t0 = float(pr.config["bench"]["prbs_loopback"]["stimulus"]["MEGA"]["start"])
     t_end = max(max(t for t, _ in u.bits) for u in mcu.channels()) + 1 / pr.baud
     i_idle = r.supply_current("V5", 2e-6, t0 - 1e-6)
     i_traffic = r.supply_current("V5", t0, t_end)

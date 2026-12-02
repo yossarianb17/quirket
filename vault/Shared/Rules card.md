@@ -12,3 +12,5 @@
 10. Code changes go through PRs; main stays green.
 11. No board design files (KiCad, Gerbers, layouts) in the repo; rev C is the one example board.
 12. The app is the goal: tools are general (any board, any stackup); example boards only validate them.
+13. Generic app: any test the engine can run, any board it can import. Board-specific behaviour
+    (stimulus, states, fixtures, checks) is user-defined in the project, never coded in `src/`.
