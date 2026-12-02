@@ -581,7 +581,11 @@ class ACLine(TLine):
             G.add(self.br[0], self.br[0], -self.model.r_dc() * self.length)
 
     def _ac_line(self, w):
-        f = np.array([max(w, 1e-3) / (2 * np.pi)])
+        f = max(w, 1e-3) / (2 * np.pi)
+        if hasattr(self.model, "at"):  # memoised per frequency (quirket.rf.board.SolvedLine)
+            zc, g = self.model.at(f)
+            return zc, np.exp(-g * self.length)
+        f = np.array([f])
         zc = complex(self.model.zc(f)[0])
         gl = complex(self.model.gamma(f)[0]) * self.length
         return zc, np.exp(-gl)
