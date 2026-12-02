@@ -83,12 +83,52 @@ def _grid(poly, h):
     return gx, gy, _in_polygon(poly, gx, gy), hx, hy
 
 
+@dataclass
+class _System:
+    """A power net's full conductance network before reduction (also used by `plane_map`)."""
+
+    G: object  # scipy CSR, n x n
+    ports: list[int]
+    port_name: dict[int, str]
+    keep: np.ndarray
+    pin_nodes: dict[tuple[str, str], str]
+    notes: list[str]
+    n_cells: int
+    cell_to: np.ndarray  # cell -> system node
+    cells: np.ndarray  # per cell: x, y, w, h (mm)
+    cell_layer: list[str]  # per cell
+
+
 def extract_power(pcb, st, graph, net: str, pins: list[tuple[str, str]],
                   home: tuple[str, str], h: float = 0.25) -> PowerModel:
     """Reduce ``graph`` (a power net's `NetGraph`) to resistors between its pin nodes."""
+    from scipy.sparse.linalg import splu
+
+    sy = _assemble(pcb, st, graph, net, pins, home, h)
+    G, ports, port_name, keep, n = sy.G, sy.ports, sy.port_name, sy.keep, sy.G.shape[0]
+    pset = set(ports)
+    internal = [i for i in range(n) if keep[i] and i not in pset]
+    Gpp = G[ports][:, ports].toarray()
+    if internal:
+        Gii = G[internal][:, internal].tocsc()
+        Gip = G[internal][:, ports].toarray()
+        X = splu(Gii).solve(Gip)
+        Gr = Gpp - G[ports][:, internal] @ X
+    else:
+        Gr = Gpp
+    resistors = []
+    gmax = float(np.max(-Gr[~np.eye(len(ports), dtype=bool)])) if len(ports) > 1 else 0.0
+    for i in range(len(ports)):
+        for j in range(i + 1, len(ports)):
+            g = -Gr[i, j]
+            if g > G_REL_DROP * gmax:
+                resistors.append((port_name[ports[i]], port_name[ports[j]], 1.0 / g))
+    return PowerModel(net, sy.pin_nodes, resistors, sy.notes, sy.n_cells)
+
+
+def _assemble(pcb, st, graph, net, pins, home, h) -> _System:
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
-    from scipy.sparse.linalg import splu
 
     notes: list[str] = []
     uf = _UF()
@@ -114,6 +154,7 @@ def extract_power(pcb, st, graph, net: str, pins: list[tuple[str, str]],
     vias = [v for v in pcb.vias if v.net == graph.net]
     polys = [(z, poly) for z in pcb.zones if z.net == graph.net for poly in z.polygons]
     cell_a, cell_b, cell_g = [], [], []
+    geo, geo_layer = [], []
     tied: list[tuple[str, int]] = []  # (graph node, global cell index)
     edge_cells: set[int] = set()  # cells whose centre lies inside pad or via copper
     n_cells = 0
@@ -150,6 +191,8 @@ def extract_power(pcb, st, graph, net: str, pins: list[tuple[str, str]],
             aspect = hy / hx if di else hx / hy  # link across a cell face
             cell_g.append(g_sheet * aspect * fr[m])
         cx, cy = gx[inside], gy[inside]
+        geo.append(np.column_stack([cx, cy, np.full(len(cx), hx), np.full(len(cx), hy)]))
+        geo_layer += [z.layer] * len(cx)
         for node in zone_links[zid]:
             nd = graph.nodes[node]
             if nd.kind == "pad":
@@ -254,21 +297,63 @@ def extract_power(pcb, st, graph, net: str, pins: list[tuple[str, str]],
         notes.append(f"{int((~keep).sum())} copper node(s) with no pin left out")
     if pieces > 1:
         notes.append(f"not connected in copper: {pieces} pieces (each reduced on its own)")
-    pset = set(ports)
-    internal = [i for i in range(n) if keep[i] and i not in pset]
-    Gpp = G[ports][:, ports].toarray()
-    if internal:
-        Gii = G[internal][:, internal].tocsc()
-        Gip = G[internal][:, ports].toarray()
-        X = splu(Gii).solve(Gip)
-        Gr = Gpp - G[ports][:, internal] @ X
-    else:
-        Gr = Gpp
-    resistors = []
-    gmax = float(np.max(-Gr[~np.eye(len(ports), dtype=bool)])) if len(ports) > 1 else 0.0
-    for i in range(len(ports)):
-        for j in range(i + 1, len(ports)):
-            g = -Gr[i, j]
-            if g > G_REL_DROP * gmax:
-                resistors.append((port_name[ports[i]], port_name[ports[j]], 1.0 / g))
-    return PowerModel(net, pin_nodes, resistors, notes, n_cells)
+    cells = np.concatenate(geo) if geo else np.zeros((0, 4))
+    return _System(G, ports, port_name, keep, pin_nodes, notes, n_cells, cell_to, cells,
+                   geo_layer)
+
+
+_MAP_CACHE: dict = {}
+
+
+def plane_map(pcb, model: PowerModel, pin_volts: dict[str, float], h: float = 0.25,
+              stackup=None) -> dict:
+    """Voltage of every plane cell of ``model.net`` with its pin nodes held at ``pin_volts``.
+
+    For drawing a drop map: ``pin_volts`` maps the names in ``model.pin_nodes`` (and the net's
+    own name, the supply entry) to volts, for example read from a result at one time. Pin nodes
+    left out float (no current in or out). Returns ``{"net", "h", "layers", "cells": [[x, y, w,
+    h, V, layer index], ...]}`` in board mm, y down. The grid and its factorisation are cached
+    per (board, net, h, held pins), so repeated calls at new times only back-substitute.
+    """
+    from scipy.sparse.linalg import splu
+
+    from quirket.layout.graph import build_graph
+    from quirket.layout.stackup import Stackup
+
+    held = tuple(sorted(n for n in pin_volts if n in set(model.pin_nodes.values()) | {model.net}))
+    key = (id(pcb), model.net, float(h), held)
+    hit = _MAP_CACHE.get(key)
+    if hit is None:
+        st = stackup or Stackup.from_pcb(pcb)
+        raw = next((n for n in pcb.nets.values() if n and n.lstrip("/") == model.net),
+                   model.net)
+        g = build_graph(pcb, raw)
+        pins = list(model.pin_nodes)
+        home = next((p for p, n in model.pin_nodes.items() if n == model.net), pins[0])
+        sy = _assemble(pcb, st, g, model.net, pins, home, h)
+        name_to = {nm: i for i, nm in sy.port_name.items()}
+        fixed = [name_to[n] for n in held if n in name_to]
+        fset = set(fixed)
+        from scipy.sparse.csgraph import connected_components
+
+        _n, lab = connected_components(sy.G != 0, directed=False)
+        live = {lab[i] for i in fixed}  # copper with no held pin floats: left out
+        free = [i for i in range(sy.G.shape[0]) if lab[i] in live and i not in fset]
+        lu = splu(sy.G[free][:, free].tocsc()) if free else None
+        hit = (sy, name_to, fixed, free, lu, sy.G[free][:, fixed].tocsc() if free else None)
+        if len(_MAP_CACHE) > 8:
+            _MAP_CACHE.pop(next(iter(_MAP_CACHE)))
+        _MAP_CACHE[key] = hit
+    sy, name_to, fixed, free, lu, Gfx = hit
+    v = np.full(sy.G.shape[0], np.nan)
+    vf = np.array([pin_volts[n] for n in held if n in name_to], float)
+    v[fixed] = vf
+    if free:
+        v[free] = lu.solve(-(Gfx @ vf)) if len(vf) else 0.0
+    layers = sorted(set(sy.cell_layer))
+    li = {x: i for i, x in enumerate(layers)}
+    vc = v[sy.cell_to]
+    cells = [[float(x), float(y), float(w), float(hh), float(val), li[ly]]
+             for (x, y, w, hh), val, ly in zip(sy.cells, vc, sy.cell_layer, strict=True)
+             if not math.isnan(val)]
+    return {"net": model.net, "h": h, "layers": layers, "cells": cells}

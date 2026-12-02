@@ -25,7 +25,7 @@ Off by default; existing runs and gates do not change.
 | A | `quirket.layout`: per-net graph, routed lengths | G1: DRC 0 unconnected; `build/pair_skew.txt`, 0.01 mm | pass ([[Run 20261201-m5a-checks]]) |
 | B | Cross-sections: Z0, delay, L, C per metre for any stackup; DC R per metre | G2: Cohn stripline 0.5 %, M6 microstrip 1 %, openEMS ([[Validation - field reference]]) Z0 2 % / delay 1 % | pass ([[Run 20261202-m5b-checks]]) |
 | C | Pins split per net, lumped RLC cells, `[layout]` option, power-net resistance (plane grid reduced to pins), rev C report | G5: ngspice on the same extracted netlist, 1 % / 50 ps, and exact lines 2 %; G3: plane R vs rho L/(wt) and mesh convergence, 1 % | pass ([[Run 20261202-m5c-checks]]) |
-| D | Coupling (new mutual element), vias, return-path findings | G4: via closed forms vs EM, 20 %; G6: measured 5 V at a VCC pin, 10 mV (if a board exists) | not started |
+| D | Coupled inductors, coupled cross-sections and extraction, via R/L/C, return-path findings ([[Layout - stage D plan]]) | G7a ngspice 1 %; G7b exact coupled lines 2 %; G4a Cohn coupled 1 %; G4b openEMS pair 3 %; G4c via vs openEMS 20 %; G6 measured 5 V (if a board exists) | in progress (approved by Sam 2026-12-02) |
 
 Plan: [[Layout - plan and first target]], plan doc
 https://claude.ai/artifact/EeiYoCmdPocSQP5zq2AH12.

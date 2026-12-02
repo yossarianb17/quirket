@@ -101,6 +101,7 @@ class Section:
     c: float
     segments: int
     layers: tuple[str, ...]
+    path: list[dict] = field(default_factory=list)  # the segments in order from a to b
 
     @property
     def td(self) -> float:
@@ -128,6 +129,22 @@ class TraceModel:
     @property
     def c_total(self) -> float:
         return sum(s.c for s in self.sections)
+
+    def cell_nodes(self, k: int, cell_delay: float) -> list[str]:
+        """Circuit nodes along section ``k`` in order a to b, as `TraceNetwork` makes them."""
+        s = self.sections[k]
+        n = max(1, math.ceil(s.td / cell_delay)) if s.c > 0 else 1
+        return [s.a, *(f"{self.net}~s{k}.{i}" for i in range(1, n)), s.b]
+
+    def to_dict(self, cell_delay: float = 50e-12) -> dict:
+        return {"net": self.net,
+                "pin_nodes": {f"{r}.{p}": n for (r, p), n in self.pin_nodes.items()},
+                "ties": [list(t) for t in self.ties], "notes": list(self.notes),
+                "sections": [{"a": s.a, "b": s.b, "length_mm": s.length, "r_ohm": s.r,
+                              "l_h": s.l, "c_f": s.c, "z0_ohm": None if s.c <= 0 else s.z0,
+                              "delay_s": s.td, "layers": list(s.layers),
+                              "nodes": self.cell_nodes(k, cell_delay), "segments": s.path}
+                             for k, s in enumerate(self.sections)]}
 
 
 def _natural(s):
@@ -200,12 +217,16 @@ def extract(graph, net: str, pins: list[tuple[str, str]], home: tuple[str, str],
             continue  # a track wholly inside one pad or zone island
         lp = params(s)
         m = s.length * 1e-3
+        seg = {"layer": s.layer, "width_mm": s.width, "x1": s.x1, "y1": s.y1, "x2": s.x2,
+               "y2": s.y2, "mid": list(s.mid) if s.mid else None, "length_mm": s.length}
         if lp is None:
             no_plane += 1
-            edges.append([ga, gb, s.length, m * _r_dc(s), 0.0, 0.0, 1, (s.layer,), None])
+            seg.update(z0_ohm=None, delay_s_per_m=None, r_ohm_per_m=_r_dc(s))
+            edges.append([ga, gb, s.length, m * _r_dc(s), 0.0, 0.0, 1, (s.layer,), None, [seg]])
         else:
+            seg.update(z0_ohm=lp.z0, delay_s_per_m=lp.delay, r_ohm_per_m=lp.r_dc)
             edges.append([ga, gb, s.length, m * lp.r_dc, m * lp.l, m * lp.c, 1, (s.layer,),
-                          lp.z0])
+                          lp.z0, [seg]])
     if no_plane:
         notes.append(f"{no_plane} segment(s) without a reference plane: R only")
 
@@ -294,14 +315,22 @@ def _collapse(edges, fixed, name, z_tol) -> list[Section]:
         oj = ej[1] if ej[0] == g else ej[0]
         if oi == oj or oi == g or oj == g or not close(ei[8], ej[8]):
             continue  # loops stay as they are; an impedance step keeps its node
+        pi = ei[9] if ei[1] == g else _reverse(ei[9])  # oi -> g
+        pj = ej[9] if ej[0] == g else _reverse(ej[9])  # g -> oj
         alive[i] = [oi, oj, ei[2] + ej[2], ei[3] + ej[3], ei[4] + ej[4], ei[5] + ej[5],
-                    ei[6] + ej[6], tuple(dict.fromkeys(ei[7] + ej[7])), ei[8]]
+                    ei[6] + ej[6], tuple(dict.fromkeys(ei[7] + ej[7])), ei[8], pi + pj]
         del alive[j]
         at[oj].discard(j)
         at[oj].add(i)
         at[g] = set()
-    return [Section(name[a], name[b], length, r, ind, c, nseg, layers)
-            for a, b, length, r, ind, c, nseg, layers, _z in alive.values()]
+    return [Section(name[a], name[b], length, r, ind, c, nseg, layers, path)
+            for a, b, length, r, ind, c, nseg, layers, _z, path in alive.values()]
+
+
+def _reverse(path: list[dict]) -> list[dict]:
+    """The same segments walked the other way (ends swapped)."""
+    return [{**d, "x1": d["x2"], "y1": d["y2"], "x2": d["x1"], "y2": d["y1"]}
+            for d in reversed(path)]
 
 
 # netlist splitting and insertion ----------------------------------------------------------------------
@@ -333,8 +362,8 @@ class TraceNetwork(Block):
         for a, c in m.ties:
             b.resistor(a, c, TIE_R)
         for k, s in enumerate(m.sections):
-            n = self.cells(s)
-            nodes = [s.a, *(f"{m.net}~s{k}.{i}" for i in range(1, n)), s.b]
+            nodes = m.cell_nodes(k, self.cell_delay)
+            n = len(nodes) - 1
             for i in range(n):
                 x, y = nodes[i], nodes[i + 1]
                 if s.l > 0:
@@ -355,6 +384,23 @@ class LayoutReport:
     models: dict[str, TraceModel] = field(default_factory=dict)
     power: dict = field(default_factory=dict)  # net -> PowerModel
     skipped: dict[str, str] = field(default_factory=dict)  # net -> reason
+    cell_delay: float = 50e-12
+
+    def to_dict(self) -> dict:
+        """Plain JSON for viewers: signal sections with ordered geometry and circuit nodes,
+        power nets' pin nodes and resistors, and the nets left out with the reason.
+
+        Each section's ``segments`` run from node ``a`` to node ``b`` (x1, y1 at the a end; board
+        mm, y down; ``mid`` for arcs), and ``nodes`` are the circuit nodes along it in the same
+        order, so a viewer can place each node's voltage along the copper.
+        """
+        return {"version": 1, "cell_delay_s": self.cell_delay,
+                "nets": {n: m.to_dict(self.cell_delay) for n, m in self.models.items()},
+                "power": {n: {"net": m.net,
+                              "pin_nodes": {f"{r}.{p}": x for (r, p), x in m.pin_nodes.items()},
+                              "resistors": [list(r) for r in m.resistors], "cells": m.cells,
+                              "notes": list(m.notes)} for n, m in self.power.items()},
+                "skipped": dict(self.skipped)}
 
     @property
     def power_nodes(self) -> set[str]:
@@ -404,7 +450,7 @@ def apply_layout(circuit, rows, nl: Netlist, pcb, chosen: list[str],
 
     st = stackup or Stackup.from_pcb(pcb)
     cache = {} if cache is None else cache
-    report = LayoutReport()
+    report = LayoutReport(cell_delay=opts.cell_delay)
     blockless = {r.ref for r in rows if not r.blocks}
     raw = {net_name(n): n for n in nl.nets}
 

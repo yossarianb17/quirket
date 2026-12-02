@@ -49,3 +49,23 @@ def test_strip_matches_rho_l_over_wt(tmp_path, ang):
     assert m.resistance("P", "P@J2.1") == pytest.approx(ref, rel=0.01)
     assert m.pin_nodes == {("J1", "1"): "P", ("J2", "1"): "P@J2.1"}
     assert len(m.resistors) == 1
+
+
+def test_plane_map_is_linear_along_a_strip(tmp_path):
+    from quirket.layout.plane import plane_map
+
+    p = tmp_path / "strip.kicad_pcb"
+    p.write_text(strip_board(0))
+    pcb = read_pcb(p)
+    st, g = Stackup.from_pcb(pcb), build_graph(pcb, "P")
+    m = extract_power(pcb, st, g, "P", [("J1", "1"), ("J2", "1")], ("J1", "1"), h=0.1)
+    out = plane_map(pcb, m, {"P": 1.0, "P@J2.1": 0.0}, h=0.25)
+    assert out["layers"] == ["F.Cu"]
+    cells = out["cells"]
+    assert len(cells) == 80 * 8
+    for x, _y, w, hh, v, li in cells:
+        assert (w, hh, li) == (0.25, 0.25, 0)
+        if 7.25 < x < 22.75:  # between the pads (the strip starts at x = 5): linear in x
+            assert v == pytest.approx(1 - (x - 7) / 16, abs=0.01)
+    again = plane_map(pcb, m, {"P": 2.0, "P@J2.1": 0.0}, h=0.25)  # cached factorisation
+    assert again["cells"][300][4] == pytest.approx(2 * cells[300][4])
