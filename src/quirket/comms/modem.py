@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import ClassVar
 
 import numpy as np
+from scipy.signal import fftconvolve
 
 # ITU-T O.150 polynomials x^a + x^b + 1
 PRBS_TAPS = {7: (7, 6), 9: (9, 5), 11: (11, 9), 15: (15, 14), 20: (20, 3), 23: (23, 18),
@@ -104,7 +105,7 @@ class Modem:
         ``len(sym) * sps + len(h) - 1``. Symbol k peaks at sample ``k * sps + (len(h)-1)/2``."""
         up = np.zeros(len(sym) * self.sps, dtype=complex)
         up[:: self.sps] = sym
-        return np.convolve(up, self.h)
+        return fftconvolve(up, self.h)
 
     def matched(self, y) -> np.ndarray:
-        return np.convolve(y, self.h[::-1].conj())
+        return fftconvolve(y, self.h[::-1].conj())

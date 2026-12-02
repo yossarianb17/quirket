@@ -1,5 +1,18 @@
 # Decisions: RF / stage plan
 
+## 2026-12-02: order after E1: C1, then B3, E2, D
+
+- **What:** C1 (amplifier compression and a limiter from datasheet numbers, BER through a chain
+  with interferers, [[RF - nonlinear]]) first, then B3 (envelope dynamics), E2 (phase noise,
+  real sync loops), D (microstrip from PCB geometry, coordinated with the layout work).
+  Mixers stay in C, later.
+- **Why:** the front-end BER study showed band leakage that only compression can turn into
+  errors; B3, E2 and D do not change that answer.
+- **Evidence:** [[Run 20261202-m6c1-checks-2]].
+- **Who decided:** Sam ("lets queue all these tasks", approving this order as proposed);
+  details: Claude, confirmed: no.
+- **Supersedes:** none (refines the order below)
+
 ## 2026-12-01: stage E1 (linear BER) starts before B3 and C
 
 - **What:** E1 now: BER vs Eb/N0 through linear channels taken from S21 over the signal band,
