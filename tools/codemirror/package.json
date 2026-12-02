@@ -1,0 +1,15 @@
+{
+  "name": "quirket-codemirror",
+  "private": true,
+  "description": "Builds src/quirket/viewer/static/codemirror.js, the app's code editor (one file, no CDN).",
+  "license": "MIT",
+  "scripts": {
+    "build": "esbuild entry.js --bundle --minify --format=iife --legal-comments=none --outfile=../../src/quirket/viewer/static/codemirror.js"
+  },
+  "dependencies": {
+    "@codemirror/lang-python": "6.1.6",
+    "@codemirror/theme-one-dark": "6.1.2",
+    "codemirror": "6.0.1",
+    "esbuild": "0.24.0"
+  }
+}

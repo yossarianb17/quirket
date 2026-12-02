@@ -1,0 +1,45 @@
+{
+ "commit": "0e4e791e1a",
+ "checks": [
+  {
+   "check": "E1 tube error vs M1, 4 nets, max abs difference (percentage points) (worst: RXB)",
+   "worst": 0.0,
+   "tol": 0.0001,
+   "pass": true
+  },
+  {
+   "check": "E1 reference p-p vs M1, 4 nets, max abs difference (V)",
+   "worst": 0.0,
+   "tol": 1e-09,
+   "pass": true
+  },
+  {
+   "check": "E2 app Verify verdict at 1 % / 50 ps (worst net, % of p-p)",
+   "worst": 0.5911986213603897,
+   "tol": 1.0,
+   "pass": true
+  },
+  {
+   "check": "E3 Compare: Verify run vs Transient run, 4 nets, max abs dV (V)",
+   "worst": 0.0,
+   "tol": 0.0,
+   "pass": true
+  },
+  {
+   "check": "M1 / app tube error, % of p-p",
+   "worst": 0.0,
+   "tol": null,
+   "pass": true,
+   "note": "TXA 0.5158 / 0.5158; TXB 0.5087 / 0.5087; RXA 0.5912 / 0.5912; RXB 0.5912 / 0.5912"
+  },
+  {
+   "check": "reference",
+   "worst": 0.0,
+   "tol": null,
+   "pass": true,
+   "note": "ngspice-42 (reltol=1e-5 abstol=1e-12 vntol=1e-8 rshunt=1e12, max step 1e-09 s)"
+  }
+ ],
+ "pass": true,
+ "m1_run": "20261201-m1-gate"
+}

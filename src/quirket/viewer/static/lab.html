@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quirket</title>
+<link rel="stylesheet" href="lab.css">
+</head>
+<body>
+<header>
+  <b>Quirket</b>
+  <span id="pname" class="sub"></span>
+  <nav class="steps" id="steps"></nav>
+  <span id="status" role="status"></span>
+  <span class="hist"><button class="btn" id="undo" disabled title="Nothing to undo">↶ Undo</button><button class="btn" id="redo" disabled title="Nothing to redo">↷ Redo</button><button class="btn" id="tomlbtn" hidden title="Edit the project's quirket.toml files directly (stimulus, fixtures, anything)">quirket.toml</button></span>
+</header>
+<div class="app">
+  <main class="view" id="view"></main>
+  <aside class="insp" id="insp"></aside>
+</div>
+<div id="modal" hidden></div>
+<div id="toast" role="alert" hidden></div>
+<script src="codemirror.js"></script>
+<script src="lab.js"></script>
+</body>
+</html>

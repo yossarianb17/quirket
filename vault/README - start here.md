@@ -20,6 +20,7 @@ is a **release of record** (git tag + commit hash).
 | [[M4-viewer]] | 4 | Waveform viewer linked to a board view with net highlighting | gate passed | Highlight exact per PCB file; values match results |
 | [[M5-layout]] | 5 | Layout-aware simulation: PCB copper as R, L, C, delay, vias and coupling between pins | stage B gate passed | Each stage vs a stated reference (pair skews, Cohn stripline, ngspice, a measurement) |
 | [[M6-rf]] | RF bridge | S-parameters, lines, AC analysis; then transient and nonlinear RF | stage B gate passed | Each stage vs scikit-rf / ngspice / datasheet at stated tolerances |
+| [[M7-app]] | 7 | General app: import, parts, system of boards, tests, results | stages A to E done; follow-ups in PR #14 | Each stage vs its stated check ([[App - plan]]) |
 
 Layout-aware simulation (M5) follows M4 ([[Roadmap - priorities after M2]]), rev C first ([[Layout - plan and first target]]); the RF bridge started early as M6 ([[RF - stage plan]]). Source: the project scope doc
 (https://claude.ai/artifact/8LnsaTsQhJNTqCQaPp7thB).

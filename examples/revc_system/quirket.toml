@@ -1,0 +1,96 @@
+# Rev C as a system of boards (M7 stage A): the rev C shield with its Arduino Mega, and eight
+# far-end boards, each its own board, joined to J1..J8 by 10 m twisted-pair cables.
+# The same circuit as boards/rs422_uart_revC/quirket.toml, where the far ends are fixtures;
+# validation/m7a_checks.py runs both and compares them.
+
+[system]
+name = "revc_system"
+
+[[board]]
+name = "shield"
+project = "../../boards/rs422_uart_revC"
+fixtures = ["arduino_mega"]   # the far ends come from the boards and links below
+
+[[board]]
+name = "far1"
+block = "quirket.boards.rs422_far:far_end"
+params = { channel = 1 }
+
+[[board]]
+name = "far2"
+block = "quirket.boards.rs422_far:far_end"
+params = { channel = 2 }
+
+[[board]]
+name = "far3"
+block = "quirket.boards.rs422_far:far_end"
+params = { channel = 3 }
+
+[[board]]
+name = "far4"
+block = "quirket.boards.rs422_far:far_end"
+params = { channel = 4 }
+
+[[board]]
+name = "far5"
+block = "quirket.boards.rs422_far:far_end"
+params = { channel = 5 }
+
+[[board]]
+name = "far6"
+block = "quirket.boards.rs422_far:far_end"
+params = { channel = 6 }
+
+[[board]]
+name = "far7"
+block = "quirket.boards.rs422_far:far_end"
+params = { channel = 7 }
+
+[[board]]
+name = "far8"
+block = "quirket.boards.rs422_far:far_end"
+params = { channel = 8 }
+
+[[link]]
+from = "shield.J1"
+to = "far1.J1"
+via = { block = "TwistedPair", pairs = [["1", "2"], ["3", "4"]], length = 10.0 }
+
+[[link]]
+from = "shield.J2"
+to = "far2.J1"
+via = { block = "TwistedPair", pairs = [["1", "2"], ["3", "4"]], length = 10.0 }
+
+[[link]]
+from = "shield.J3"
+to = "far3.J1"
+via = { block = "TwistedPair", pairs = [["1", "2"], ["3", "4"]], length = 10.0 }
+
+[[link]]
+from = "shield.J4"
+to = "far4.J1"
+via = { block = "TwistedPair", pairs = [["1", "2"], ["3", "4"]], length = 10.0 }
+
+[[link]]
+from = "shield.J5"
+to = "far5.J1"
+via = { block = "TwistedPair", pairs = [["1", "2"], ["3", "4"]], length = 10.0 }
+
+[[link]]
+from = "shield.J6"
+to = "far6.J1"
+via = { block = "TwistedPair", pairs = [["1", "2"], ["3", "4"]], length = 10.0 }
+
+[[link]]
+from = "shield.J7"
+to = "far7.J1"
+via = { block = "TwistedPair", pairs = [["1", "2"], ["3", "4"]], length = 10.0 }
+
+[[link]]
+from = "shield.J8"
+to = "far8.J1"
+via = { block = "TwistedPair", pairs = [["1", "2"], ["3", "4"]], length = 10.0 }
+
+[run]
+stop = "auto"
+record = "all"

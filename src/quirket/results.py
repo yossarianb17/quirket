@@ -58,6 +58,9 @@ def save(result, path, meta: dict | None = None, rf_freqs=None, series=None) -> 
             "stats": {k: (float(v) if isinstance(v, (int, float)) else str(v))
                       for k, v in result.stats.items()},
             "blocks": blocks, "meta": meta or {}}
+    hier = getattr(result.circuit, "hierarchy", None)
+    if hier:
+        info["hierarchy"] = hier
     rf = getattr(result, "rf", None)
     if rf is not None and rf.fc is not None:
         info["rf"] = _save_rf(rf, arrays, rf_freqs)

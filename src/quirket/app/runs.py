@@ -1,0 +1,475 @@
+"""Tests the app can run, and the run library (M7 stage D).
+
+A run lives in ``<project>/runs/<id>/``: ``manifest.json`` (what was run, on which project
+and Quirket commit, when, how long, its status and a summary) plus what the test made
+(``result.qres`` for a transient, ``sparams.sNp`` for S-parameters). The app lists runs by
+reading the manifests, so a run started anywhere else that writes one shows up too.
+
+Tests:
+
+- ``transient``: runs the project as ``quirket run`` does (``[run] stop``, or a stop given in
+  the app) and saves the result. Summary: steps, every source's average and peak current,
+  bytes each UART sender sent and each receiver got.
+- ``sparams``: S-parameters between two or more nets of the built circuit (each port
+  terminated in z0), over a log or linear sweep; saved as Touchstone.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import subprocess
+import sys
+import threading
+import time
+import traceback
+from pathlib import Path
+
+import numpy as np
+
+TESTS = {
+    "transient": {"title": "Transient run",
+                  "doc": "Run the project in time (digital, analog and RF on one timeline) and "
+                         "save every signal. Reports supply currents and UART bytes.",
+                  "params": {"stop": {"label": "Stop time (s)", "default": "auto"}}},
+    "sparams": {"title": "S-parameters",
+                "doc": "Small-signal S-parameters between nets you pick, each terminated in "
+                       "z0 (needs analog or RF blocks between them).",
+                "params": {"ports": {"label": "Port nets, comma separated", "default": ""},
+                           "f_start": {"label": "Start (Hz; blank: data range)", "default": ""},
+                           "f_stop": {"label": "Stop (Hz; blank: data range)", "default": ""},
+                           "points": {"label": "Points", "default": "201"},
+                           "z0": {"label": "z0 (ohm)", "default": "50"}}},
+    "verify": {"title": "Verify against a reference",
+               "doc": "Run the project and compare nets with a reference: ngspice on the same "
+                      "netlist, or a CSV file (time column, then one column per net, e.g. a "
+                      "measurement). Pass when every net is within the tolerance.",
+               "params": {"nets": {"label": "Nets, comma separated", "default": ""},
+                          "reference": {"label": "Reference: ngspice or a .csv path", "default": "ngspice"},
+                          "tol_pct": {"label": "Tolerance (% of reference p-p)", "default": "1"},
+                          "slide_ps": {"label": "Time slide (ps)", "default": "50"},
+                          "maxstep_ns": {"label": "ngspice max step (ns)", "default": "1"}}},
+    "verify_sparams": {"title": "Verify S-parameters",
+                       "doc": "Compare the S-parameters between nets with a Touchstone file "
+                              "(a measurement or a vendor model), at the file's frequencies.",
+                       "params": {"ports": {"label": "Port nets, comma separated", "default": ""},
+                                  "reference": {"label": "Reference .sNp path", "default": ""},
+                                  "tol_db": {"label": "Tolerance (dB, every Sij; floor -100 dB)", "default": "0.5"}}},
+    "compare": {"title": "Compare two runs",
+                "doc": "Overlay the same nets from two saved transient runs and report the "
+                       "largest difference (for example before and after a model change).",
+                "params": {"run_a": {"label": "Run A (id)", "default": ""},
+                           "run_b": {"label": "Run B (id)", "default": ""},
+                           "nets": {"label": "Nets, comma separated", "default": ""},
+                           "slide_ps": {"label": "Time slide (ps)", "default": "50"}}},
+}
+
+
+def quirket_commit() -> str:
+    root = Path(__file__).resolve().parents[3]
+    try:
+        out = subprocess.run(["git", "rev-parse", "--short=10", "HEAD"], cwd=root,
+                             capture_output=True, text=True, check=False, timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        out = ""
+    if out:
+        dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no", "src"], cwd=root,
+                               capture_output=True, text=True, check=False, timeout=5).stdout.strip()
+        return out + ("+dirty" if dirty else "")
+    if not out:
+        from importlib.metadata import PackageNotFoundError, version
+
+        try:
+            return "quirket " + version("quirket")
+        except PackageNotFoundError:
+            return "unknown"
+    return out
+
+
+def _num(v, name, cast=float):
+    try:
+        return cast(v)
+    except (TypeError, ValueError):
+        raise ValueError(f"{name}: expected a number, got {v!r}") from None
+
+
+def run_transient(project_path: Path, out: Path, params: dict) -> dict:
+    from quirket import project as qp
+
+    pr = qp.load(project_path)
+    stop = params.get("stop", "auto")
+    if stop not in ("", "auto", None):
+        pr.config = {**pr.config, "run": {**pr.config.get("run", {}), "stop": _num(stop, "stop")}}
+    circuit, r = pr.run(save_to=out / "result.qres")
+    sources = []
+    for name, blk in circuit.blocks.items():
+        if type(blk).__name__ == "VSource" and f"#i:{name}" in r._col:
+            i = -r.i(name).y  # current out of the + terminal
+            sources.append({"name": name, "avg_a": float(r.supply_current(name)),
+                            "peak_a": float(np.max(np.abs(i))) if len(i) else 0.0})
+    sent, got = [], []
+    for name, blk in circuit.blocks.items():
+        data = getattr(blk, "_params", {}).get("data")
+        if isinstance(data, (bytes, bytearray)) and hasattr(blk, "process"):
+            sent.append({"name": name, "bytes": len(data), "hex": bytes(data[:32]).hex(" ")})
+        rx = getattr(blk, "received", None)
+        if isinstance(rx, (bytes, bytearray)):
+            got.append({"name": name, "bytes": len(rx), "hex": bytes(rx[:32]).hex(" ")})
+        if hasattr(blk, "channels"):
+            for k, ch in enumerate(blk.channels()):
+                rx = getattr(ch, "received", None)
+                if isinstance(rx, (bytes, bytearray)):
+                    got.append({"name": f"{name} UART{k}", "bytes": len(rx), "hex": bytes(rx[:32]).hex(" ")})
+    return {"files": ["result.qres"], "summary": {
+        "stop_s": r.stop, "steps": int(r.stats["steps"]), "nets": len(r._col),
+        "sources": sources, "uart_sent": sent, "uart_received": got}}
+
+
+def run_sparams(project_path: Path, out: Path, params: dict) -> dict:
+    from quirket import project as qp
+    from quirket.rf import touchstone
+
+    ports = [p.strip() for p in str(params.get("ports", "")).split(",") if p.strip()]
+    if len(ports) < 1:
+        raise ValueError("ports: give at least one net (two for S21)")
+    c = qp.load(project_path).build()
+    # blank limits: where every S-parameter file in the circuit has data, else 1 MHz to 6 GHz
+    lo, hi = 1e6, 6e9
+    nets = [b.network for b in c.blocks.values() if getattr(b, "network", None) is not None]
+    if nets:
+        lo, hi = max(float(x.f[0]) for x in nets), min(float(x.f[-1]) for x in nets)
+    f0 = _num(params.get("f_start") or lo, "f_start")
+    f1 = _num(params.get("f_stop") or hi, "f_stop")
+    n = _num(params.get("points") or 201, "points", int)
+    z0 = _num(params.get("z0") or 50, "z0")
+    if not (0 < f0 < f1) or n < 2:
+        raise ValueError(f"sweep: need 0 < start < stop and at least 2 points (got {f0:g} to {f1:g} Hz)")
+    known = set()
+    for b in c.blocks.values():
+        known.update(b._nets.values())
+    bad = [p for p in ports if p not in known]
+    if bad:
+        raise ValueError(f"no net {bad[0]!r} in the circuit")
+    freqs = np.geomspace(f0, f1, n) if f1 / f0 > 20 else np.linspace(f0, f1, n)
+    net = c.sparams(freqs, ports, z0=z0)
+    name = f"sparams.s{len(ports)}p"
+    touchstone.write(net, out / name, comments=f"Quirket S-parameters, ports {', '.join(ports)}")
+    s = np.asarray(net.s)
+    curves = {f"S{i + 1}{j + 1}": [float(x) for x in 20 * np.log10(np.maximum(np.abs(s[:, i, j]), 1e-15))]
+              for i in range(len(ports)) for j in range(len(ports))}
+    return {"files": [name], "summary": {"ports": ports, "z0": z0, "freqs": [float(f) for f in freqs],
+                                         "db": curves}}
+
+
+def _nets(params, key="nets"):
+    nets = [n.strip() for n in str(params.get(key, "")).split(",") if n.strip()]
+    if not nets:
+        raise ValueError(f"{key}: give at least one net")
+    return nets
+
+
+def _trace(w, n=1500):
+    """A short copy of a waveform for the page's chart (min/max per bucket keeps the edges)."""
+    t, y = np.asarray(w.t), np.asarray(w.y)
+    if len(t) <= 2 * n:
+        return [[float(a), float(b)] for a, b in zip(t, y)]
+    edges = np.linspace(t[0], t[-1], n + 1)
+    idx = np.searchsorted(t, edges)
+    out = []
+    for i in range(n):
+        lo, hi = idx[i], max(idx[i + 1], idx[i] + 1)
+        seg = y[lo:hi]
+        k1, k2 = lo + int(np.argmin(seg)), lo + int(np.argmax(seg))
+        for k in sorted({k1, k2}):
+            out.append([float(t[k]), float(y[k])])
+    return out
+
+
+def read_csv_reference(path: Path) -> dict:
+    """``time, net1, net2, ...`` with a header row (comma or whitespace separated)."""
+    from quirket.core.waveform import Waveform
+
+    lines = [ln for ln in path.read_text().splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+    sep = "," if "," in lines[0] else None
+    head = [h.strip() for h in lines[0].split(sep)]
+    data = np.array([[float(x) for x in ln.split(sep)] for ln in lines[1:]])
+    if data.ndim != 2 or data.shape[1] != len(head) or len(data) < 2:
+        raise ValueError(f"{path.name}: expected a header and rows of {len(head)} numbers")
+    return {h: Waveform(data[:, 0], data[:, k], h) for k, h in enumerate(head) if k}
+
+
+def run_verify(project_path: Path, out: Path, params: dict) -> dict:
+    from quirket import project as qp
+    from quirket.compare import tube_error
+
+    nets = _nets(params)
+    tol = _num(params.get("tol_pct") or 1, "tol_pct") / 100
+    slide = _num(params.get("slide_ps") or 50, "slide_ps") * 1e-12
+    ref_kind = str(params.get("reference") or "ngspice").strip()
+    pr = qp.load(project_path)
+    circuit, r = pr.run(save_to=out / "result.qres")
+    missing = [n for n in nets if n not in r._col]
+    if missing:
+        raise ValueError(f"no recorded net {missing[0]!r}")
+    files = ["result.qres"]
+    if ref_kind.lower() == "ngspice":
+        from quirket.io import ngspice
+
+        if not ngspice.available():
+            raise ValueError("ngspice is not installed (install ngspice and InSpice, or give a CSV reference)")
+        stop = r.stop
+        ms = _num(params.get("maxstep_ns") or 1, "maxstep_ns") * 1e-9
+        opts = "reltol=1e-5 abstol=1e-12 vntol=1e-8 rshunt=1e12"
+        netlist = circuit.spice(title=f"{circuit.name} (Quirket app verify)", stop=stop, options=opts,
+                                maxstep=ms, save=nets)
+        (out / "reference.cir").write_text(netlist)
+        files.append("reference.cir")
+        import re
+
+        raw = ngspice.run(netlist)
+        ref = {n: raw[re.sub(r"[^A-Za-z0-9_]", "_", n).lower()] for n in nets}
+        ref_name = ngspice.version() + f" ({opts}, max step {ms:g} s)"
+    else:
+        f = Path(ref_kind).expanduser()
+        f = f if f.is_absolute() else Path(project_path).parent / f
+        table = read_csv_reference(f)
+        bad = [n for n in nets if n not in table]
+        if bad:
+            raise ValueError(f"{f.name} has no column {bad[0]!r}; columns: {sorted(table)}")
+        ref = {n: table[n] for n in nets}
+        ref_name = str(f)
+    rows, ok = [], True
+    for n in nets:
+        q, g = r.v(n), ref[n]
+        pp = float(g.max - g.min) or 1.0
+        te = tube_error(q, g, slide)
+        rows.append({"net": n, "pp_V": pp, "tube_err_V": te, "tube_err_rel": te / pp, "pass": te / pp <= tol})
+        ok &= te / pp <= tol
+    show = nets[0]
+    return {"files": files, "summary": {
+        "reference": ref_name, "tol_rel": tol, "slide_s": slide, "nets": rows, "pass": bool(ok),
+        "chart": {"net": show, "series": {"Quirket": _trace(r.v(show)), "reference": _trace(ref[show])}}}}
+
+
+def run_verify_sparams(project_path: Path, out: Path, params: dict) -> dict:
+    from quirket import project as qp
+    from quirket.rf import touchstone
+
+    ports = _nets(params, "ports")
+    f = Path(str(params.get("reference") or "")).expanduser()
+    f = f if f.is_absolute() else Path(project_path).parent / f
+    if not f.is_file():
+        raise ValueError(f"reference: no file {f}")
+    ref = touchstone.read(f)
+    if ref.n_ports != len(ports):
+        raise ValueError(f"{f.name} has {ref.n_ports} ports; {len(ports)} nets given")
+    tol = _num(params.get("tol_db") or 0.5, "tol_db")
+    c = qp.load(project_path).build()
+    net = c.sparams(np.asarray(ref.f), ports, z0=float(np.atleast_1d(ref.z0)[0]))
+    def db(x):  # below -100 dB both are "nothing": a match next to 1e-12 is not a 200 dB error
+        return 20 * np.log10(np.maximum(np.abs(x), 1e-5))
+
+    rows, worst = [], 0.0
+    for i in range(len(ports)):
+        for j in range(len(ports)):
+            d = float(np.max(np.abs(db(net.s[:, i, j]) - db(ref.s[:, i, j]))))
+            rows.append({"s": f"S{i + 1}{j + 1}", "max_db": d, "pass": d <= tol})
+            worst = max(worst, d)
+    name = f"sparams.s{len(ports)}p"
+    lbl = "S21" if len(ports) > 1 else "S11"
+    touchstone.write(net, out / name, comments=f"Quirket S-parameters at {f.name}'s frequencies")
+    return {"files": [name], "summary": {
+        "reference": str(f), "tol_db": tol, "rows": rows, "worst_db": worst, "pass": worst <= tol,
+        "freqs": [float(x) for x in ref.f],
+        "db": {f"{lbl} Quirket": [float(x) for x in db(net.s[:, -1, 0])],
+               f"{lbl} reference": [float(x) for x in db(ref.s[:, -1, 0])]}}}
+
+
+def run_compare(project_path: Path, out: Path, params: dict) -> dict:
+    from quirket.compare import tube_error
+    from quirket.results import load
+
+    runs = Path(project_path).parent / "runs"
+    res = {}
+    for k in ("run_a", "run_b"):
+        rid = str(params.get(k) or "").strip()
+        f = (runs / rid / "result.qres").resolve()
+        if not rid or f.parent.parent != runs.resolve() or not f.exists():
+            raise ValueError(f"{k}: no transient run {rid!r} in this project")
+        res[k] = load(f)
+    nets = _nets(params)
+    slide = _num(params.get("slide_ps") or 50, "slide_ps") * 1e-12
+    rows = []
+    for n in nets:
+        if n not in res["run_a"]._col or n not in res["run_b"]._col:
+            raise ValueError(f"net {n!r} is not in both runs")
+        a, b = res["run_a"].v(n), res["run_b"].v(n)
+        t = np.union1d(a.t, b.t)
+        rows.append({"net": n, "max_abs_V": float(np.max(np.abs(a.at(t) - b.at(t)))),
+                     "tube_err_V": tube_error(b, a, slide)})
+    show = nets[0]
+    return {"files": [], "summary": {"run_a": params["run_a"], "run_b": params["run_b"], "slide_s": slide,
+                                     "nets": rows, "chart": {"net": show, "series": {
+                                         "A": _trace(res["run_a"].v(show)), "B": _trace(res["run_b"].v(show))}}}}
+
+
+RUNNERS = {"transient": run_transient, "sparams": run_sparams, "verify": run_verify,
+           "verify_sparams": run_verify_sparams, "compare": run_compare}
+
+
+class Runs:
+    """Runs of one project: start one on a thread, list the library."""
+
+    def __init__(self):
+        self.active: dict[str, dict] = {}
+        self._lock = threading.Lock()
+        self._procs: dict[str, subprocess.Popen] = {}
+        self._cancelled: set[str] = set()
+
+    def cancel(self, rid: str) -> dict:
+        """Stop a run in progress; its folder keeps a manifest with status "cancelled"."""
+        man = self.active.get(rid)
+        if man is None or man["status"] != "running":
+            raise ValueError(f"run {rid!r} is not running")
+        self._cancelled.add(rid)
+        p = self._procs.get(rid)
+        if p is not None:
+            p.terminate()
+            try:
+                p.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                p.kill()
+        return {"id": rid, "status": "cancelling"}
+
+    def start(self, project_path: Path, test: str, params: dict) -> dict:
+        if test not in RUNNERS:
+            raise ValueError(f"unknown test {test!r}; tests: {sorted(RUNNERS)}")
+        with self._lock:
+            if any(j["status"] == "running" for j in self.active.values()):
+                raise ValueError("a run is already in progress")
+            rid = dt.datetime.now().astimezone().strftime("%Y%m%d-%H%M%S") + "-" + test
+            out = Path(project_path).parent / "runs" / rid
+            k = 2
+            while out.exists():
+                out, k = out.with_name(f"{rid}-{k}"), k + 1
+            out.mkdir(parents=True)
+            man = {"id": out.name, "test": test, "title": TESTS[test]["title"], "params": params,
+                   "project": str(project_path), "quirket": quirket_commit(),
+                   "started": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+                   "t0": time.time(), "status": "running"}
+            self.active[out.name] = man
+            _write(out, man)
+        threading.Thread(target=self._work, args=(project_path, out, man), daemon=True).start()
+        return man
+
+    def _work(self, project_path, out, man):
+        # each run is its own Python process, so it is exactly what `quirket run` gives
+        # whatever the app has imported, and the app stays responsive while it runs
+        t = time.time()
+        try:
+            p = subprocess.Popen([sys.executable, "-m", "quirket.app.runs", str(project_path), str(out),
+                                  man["test"], json.dumps(man["params"])],
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            self._procs[man["id"]] = p
+            if man["id"] in self._cancelled:  # cancelled before the process started
+                p.terminate()
+            _stdout, stderr = p.communicate()
+            res = json.loads((out / "_result.json").read_text()) if (out / "_result.json").exists() else None
+            if man["id"] in self._cancelled:
+                man.update(status="cancelled", error="cancelled from the app")
+            elif p.returncode != 0 or res is None or "error" in res:
+                err = (res or {}).get("error") or (stderr.strip().splitlines() or ["the run stopped"])[-1]
+                man.update(status="failed", error=err)
+            else:
+                man.update(res, status="done")
+        except Exception as e:  # noqa: BLE001 - reported in the run's manifest and the app
+            traceback.print_exc()
+            man.update(status="failed", error=f"{type(e).__name__}: {e}")
+        self._procs.pop(man["id"], None)
+        (out / "_result.json").unlink(missing_ok=True)
+        (out / "_progress.json").unlink(missing_ok=True)
+        man["seconds"] = round(time.time() - t, 2)
+        _write(out, man)
+
+    def library(self, project_path: Path) -> list[dict]:
+        base = Path(project_path).parent / "runs"
+        out = []
+        for m in base.glob("*/manifest.json"):
+            try:
+                man = json.loads(m.read_text())
+            except (OSError, ValueError):
+                continue
+            man["dir"] = str(m.parent)
+            if man.get("status") == "running" and man.get("id") not in self.active:
+                man["status"] = "interrupted"  # started by an app that has since stopped
+            out.append(man)
+        return sorted(out, key=lambda x: (x.get("t0", 0.0), x.get("id", "")), reverse=True)
+
+    def get(self, project_path: Path, rid: str) -> dict:
+        d = (Path(project_path).parent / "runs" / rid).resolve()
+        if d.parent != (Path(project_path).parent / "runs").resolve() or not (d / "manifest.json").exists():
+            raise ValueError(f"no run {rid!r}")
+        man = json.loads((d / "manifest.json").read_text())
+        man["dir"] = str(d)
+        if man.get("status") == "running":
+            if rid not in self.active:
+                man["status"] = "interrupted"
+            else:
+                man["progress"] = progress(d)
+                man["elapsed"] = round(time.time() - man.get("t0", time.time()), 1)
+        return man
+
+
+def worker(argv=None) -> int:
+    """``python -m quirket.app.runs PROJECT OUT TEST PARAMS_JSON``: one run, in its own process."""
+    a = argv if argv is not None else sys.argv[1:]
+    project_path, out, test, params = Path(a[0]), Path(a[1]), a[2], json.loads(a[3])
+    _report_progress(out)
+    try:
+        res = RUNNERS[test](project_path, out, params)
+    except Exception as e:  # noqa: BLE001 - handed back to the app as the run's error
+        traceback.print_exc()
+        res = {"error": f"{type(e).__name__}: {e}"}
+    (out / "_result.json").write_text(json.dumps(res, default=str))
+    return 1 if "error" in res else 0
+
+
+def _report_progress(out: Path, every: float = 0.5):
+    """Write ``_progress.json`` (simulated time over stop time) while a transient runs, so the
+    app can show how far a run is. It only watches accepted steps; the results are unchanged."""
+    from quirket.core.engine import Engine
+
+    orig = Engine.run
+    last = [0.0]
+
+    def run(self, stop, record_idx, on_accept=None):
+        def hook(t, x):
+            now = time.time()
+            if now - last[0] >= every:
+                last[0] = now
+                tmp = out / "_progress.json.tmp"
+                tmp.write_text(json.dumps({"t": t, "stop": stop, "steps": self.stats["steps"]}))
+                tmp.replace(out / "_progress.json")
+            if on_accept:
+                on_accept(t, x)
+
+        return orig(self, stop, record_idx, hook)
+
+    Engine.run = run
+
+
+def progress(out: Path) -> dict | None:
+    try:
+        return json.loads((Path(out) / "_progress.json").read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def _write(out: Path, man: dict):
+    tmp = out / "manifest.json.tmp"
+    tmp.write_text(json.dumps(man, indent=1, default=str))
+    tmp.replace(out / "manifest.json")
+
+
+if __name__ == "__main__":
+    raise SystemExit(worker())

@@ -1,0 +1,325 @@
+"""Systems of boards (M7 stage A): boards are blocks that contain blocks, joined port to port.
+
+A system is a ``quirket.toml`` with ``[[board]]`` and ``[[link]]`` tables instead of a single
+``[board]``. Each board is built on its own, its block and net names are prefixed with
+``<board>/``, and links join the nets of two connectors pin by pin (directly, or through a
+cable or an S-parameter block). Ground nets (``GND``, ``0``) are shared by every board.
+Decision: vault/Milestones/M7-app/Decisions/App - system.md. Example::
+
+    [system]
+    name = "revc_with_far_ends"
+
+    [[board]]                       # a Quirket project (KiCad board plus its quirket.toml)
+    name = "shield"
+    project = "../../boards/rs422_uart_revC"
+    fixtures = ["arduino_mega"]     # keep only these fixture types (links replace the rest)
+
+    [[board]]                       # a Python board: module:function(circuit, **params) -> ports
+    name = "far1"
+    block = "quirket.boards.rs422_far:far_end"
+    params = { channel = 1 }
+
+    [[board]]                       # a bare KiCad board, or a Touchstone file
+    name = "lna"
+    touchstone = "lna.s2p"          # ports P1..Pn, one pin "1" each
+
+    [[link]]
+    from = "shield.J1"
+    to = "far1.J1"
+    pins = { "1" = "1" }            # optional; default pairs pins with the same number
+    via = { block = "TwistedPair", pairs = [["1", "2"], ["3", "4"]], length = 10.0 }
+
+    [run]
+    stop = "auto"                   # the longest of the boards' own stop times, or seconds
+
+A board's ports: a project or KiCad board's connectors (parts the mapping rules call
+connectors), what a Python board returns, or a Touchstone file's ports. The built circuit
+carries ``hierarchy`` (boards, their blocks and ports, links), which
+:func:`quirket.results.save` stores with the run.
+"""
+
+from __future__ import annotations
+
+import importlib
+import tomllib
+from pathlib import Path
+
+from quirket.core.circuit import Circuit
+from quirket.core.elements import GROUND
+
+SEP = "/"
+
+
+def _resolve(spec: str):
+    mod, _, attr = spec.partition(":")
+    if not attr:
+        raise ValueError(f"{spec!r}: expected 'module:name'")
+    return getattr(importlib.import_module(mod), attr)
+
+
+def _via_class(name: str):
+    if ":" in name:
+        return _resolve(name)
+    from quirket import blocks, bridges, rf
+
+    for mod in (bridges, blocks, rf):
+        if hasattr(mod, name):
+            return getattr(mod, name)
+    raise ValueError(f"via block {name!r} not found (give 'module:Class')")
+
+
+class _Union:
+    def __init__(self):
+        self.p: dict[str, str] = {}
+
+    def find(self, x):
+        self.p.setdefault(x, x)
+        while self.p[x] != x:
+            self.p[x] = self.p[self.p[x]]
+            x = self.p[x]
+        return x
+
+    def join(self, a, b):
+        ra, rb = self.find(a), self.find(b)
+        if ra == rb:
+            return
+        if rb in GROUND and ra not in GROUND:  # ground names win, then the 'from' side
+            ra, rb = rb, ra
+        self.p[rb] = ra
+
+
+class System:
+    def __init__(self, path: Path, config: dict):
+        self.path = Path(path)
+        self.config = config
+        self.rows: list = []
+        self.boards: dict[str, dict] = {}
+
+    @property
+    def root(self) -> Path:
+        return self.path.parent
+
+    @property
+    def name(self) -> str:
+        return self.config.get("system", {}).get("name", self.root.name)
+
+    def file(self, key: str):
+        """The PCB of the first board that has one (what the single-board viewer shows)."""
+        for b in self.boards.values():
+            if b.get(key):
+                return Path(b[key])
+        return None
+
+    # boards ------------------------------------------------------------------------------------
+    def board_project(self, spec: dict):
+        """The Project behind a project or KiCad board, with this system's changes applied
+        (fixture types kept, parts given blocks in the app)."""
+        from quirket import project as qp
+
+        if "project" in spec:
+            pr = qp.load(self.root / spec["project"])
+            if "blocks" in spec:  # parts given blocks in the app, for this board only
+                pr.config = dict(pr.config)
+                pr.config["blocks"] = {**pr.config.get("blocks", {}),
+                                       **{k: _rel(v, self.root, pr.root) for k, v in spec["blocks"].items()}}
+            if "fixtures" in spec:
+                keep = set(spec["fixtures"])
+                pr.config = dict(pr.config)
+                pr.config["fixture"] = [f for f in pr.config.get("fixture", []) if f["type"] in keep]
+            return pr
+        cfg = {"board": {k: spec[k] for k in ("kicad", "netlist", "pcb") if k in spec}}
+        for k in ("supply", "params", "fixture", "stimulus", "blocks"):
+            if k in spec:
+                cfg[k] = spec[k]
+        return qp.Project(self.root / f"{spec['name']}.board", cfg)
+
+    def _build_board(self, spec: dict):
+
+        name = spec["name"]
+        if SEP in name or "." in name:
+            raise ValueError(f"board name {name!r}: no '{SEP}' or '.'")
+        info = {"name": name, "params": spec.get("params", {})}
+        if "project" in spec or "kicad" in spec or "netlist" in spec:
+            pr = self.board_project(spec)
+            info["kind"] = "project" if "project" in spec else "kicad"
+            info["source"] = str(pr.path) if "project" in spec else str(self.root / spec.get("kicad", spec.get("netlist")))
+            c = pr.build()
+            ports = {}
+            for row in pr.rows:
+                if row.rule == "connector":
+                    comp = pr.netlist.components[row.ref]
+                    from quirket.io.kicad import net_name
+
+                    ports[row.ref] = {pin: net_name(n) for pin, n in comp.pins.items() if n}
+            info["pcb"] = str(pr.file("pcb") or "")
+            info["stop"] = pr.stop_auto
+            self.rows += [(name, r) for r in pr.rows]
+            return c, ports, info
+        if "block" in spec:
+            c = Circuit(name)
+            ports = _resolve(spec["block"])(c, **spec.get("params", {}))
+            info["kind"], info["source"] = "python", spec["block"]
+            return c, ports, info
+        if "touchstone" in spec:
+            from quirket.rf import SParams
+
+            f = self.root / spec["touchstone"]
+            c = Circuit(name)
+            blk = SParams("S", f, **{f"port{k}": f"P{k}" for k in range(1, _n_ports(f) + 1)})
+            c.add(blk)
+            ports = {f"P{k}": {"1": f"P{k}"} for k in range(1, blk.network.n_ports + 1)}
+            info["kind"], info["source"] = "touchstone", str(f)
+            return c, ports, info
+        raise ValueError(f"board {name!r}: give project, kicad, netlist, block or touchstone")
+
+    def build(self) -> Circuit:
+        specs = self.config.get("board", [])
+        if not specs:
+            raise ValueError(f"{self.path}: no [[board]] tables")
+        sysc = Circuit(self.name)
+        hier = {"boards": {}, "links": []}
+        self.rows, self.boards = [], {}
+        port_nets: dict[str, dict[str, dict[str, str]]] = {}
+
+        def pre(board, net):
+            return net if net in GROUND else f"{board}{SEP}{net}"
+
+        for spec in specs:
+            c, ports, info = self._build_board(spec)
+            name = info["name"]
+            if name in self.boards:
+                raise ValueError(f"duplicate board name {name!r}")
+            names = []
+            for blk in list(c.blocks.values()):
+                blk._nets = {p: pre(name, n) for p, n in blk._nets.items()}
+                blk.name = f"{name}{SEP}{blk.name}"
+                blk._bound = {}
+                sysc.add(blk)
+                names.append(blk.name)
+            port_nets[name] = {p: {pin: pre(name, n) for pin, n in pins.items()}
+                               for p, pins in ports.items()}
+            for k in ("data",):
+                if hasattr(c, k):
+                    setattr(sysc, f"{name}_{k}", getattr(c, k))
+            info.update(blocks=names, ports=port_nets[name])
+            self.boards[name] = info
+            hier["boards"][name] = info
+
+        uf = _Union()
+        for i, ln in enumerate(self.config.get("link", [])):
+            hier["links"].append(self._link(i, ln, port_nets, uf, sysc))
+        for blk in sysc.blocks.values():
+            blk._nets = {p: uf.find(n) for p, n in blk._nets.items()}
+        for b in hier["boards"].values():
+            b["ports"] = {p: {pin: uf.find(n) for pin, n in pins.items()} for p, pins in b["ports"].items()}
+
+        rcfg = self.config.get("run", {})
+        stop = rcfg.get("stop", "auto")
+        stops = [b["stop"] for b in self.boards.values() if b.get("stop")]
+        self.stop = (max(stops) if stops else None) if stop == "auto" else float(stop)
+        sysc.hierarchy = hier
+        return sysc
+
+    def _link(self, i, ln, port_nets, uf, sysc) -> dict:
+        def side(ref):
+            board, _, port = ref.partition(".")
+            if board not in port_nets:
+                raise ValueError(f"link {ref!r}: no board {board!r}")
+            if port not in port_nets[board]:
+                raise ValueError(f"link {ref!r}: board {board!r} has no port {port!r}; "
+                                 f"ports: {sorted(port_nets[board])}")
+            return port_nets[board][port]
+
+        a, b = side(ln["from"]), side(ln["to"])
+        pins = {str(k): str(v) for k, v in ln.get("pins", {}).items()}
+        if not pins:
+            pins = {p: p for p in a if p in b}
+        bad = [p for p in pins if p not in a] + [q for q in pins.values() if q not in b]
+        if bad:
+            raise ValueError(f"link {ln['from']} -> {ln['to']}: unknown pins {bad}")
+        rec = {"from": ln["from"], "to": ln["to"], "pins": pins,
+               "unmatched": {"from": sorted(set(a) - set(pins)), "to": sorted(set(b) - set(pins.values()))},
+               "via": None, "blocks": []}
+        via = dict(ln.get("via", {}))
+        tag = f"link{i + 1}"
+        direct = dict(pins)
+        if "block" in via:
+            cls = _via_class(via.pop("block"))
+            pairs = via.pop("pairs", None)
+            if not pairs:
+                raise ValueError(f"{tag}: a via block needs pairs = [[p, n], ...]")
+            rec["via"] = {"block": cls.__name__, "pairs": pairs, **via}
+            for k, (p, n) in enumerate(pairs):
+                p, n = str(p), str(n)
+                blk = cls(f"{tag}{SEP}W{k + 1}", a1=a[p], b1=a[n], a2=b[pins[p]], b2=b[pins[n]], **via)
+                sysc.add(blk)
+                rec["blocks"].append(blk.name)
+                direct.pop(p), direct.pop(n)
+        elif "touchstone" in via:
+            from quirket.rf import SParams
+
+            f = self.root / via["touchstone"]
+            rec["via"] = {"touchstone": str(f)}
+            for k, (p, q) in enumerate(list(direct.items())):
+                blk = SParams(f"{tag}{SEP}S{k + 1}", f, port1=a[p], port2=b[q])
+                sysc.add(blk)
+                rec["blocks"].append(blk.name)
+            direct = {}
+        for p, q in direct.items():
+            uf.join(a[p], b[q])
+        return rec
+
+    def run(self, save_to=None, **kw):
+        circuit = self.build()
+        if self.stop is None:
+            raise ValueError("no stop time: set [run] stop = <seconds>")
+        rcfg = self.config.get("run", {})
+        record = rcfg.get("record", "all")
+        result = circuit.run(self.stop, record=record, **{**solver_options(rcfg), **kw})
+        if save_to is not None:
+            from quirket.results import save
+
+            save(result, save_to, {"project": str(self.path), "system": True,
+                                   "pcb": str(self.file("pcb") or "")})
+        return circuit, result
+
+
+SOLVER_KEYS = ("method", "reltol", "abstol_v", "abstol_i", "max_step", "first_step")
+
+
+def solver_options(rcfg: dict) -> dict:
+    """Solver settings a ``[run]`` table may give (``reltol = 1e-5`` ...); the rest default."""
+    return {k: rcfg[k] for k in SOLVER_KEYS if k in rcfg}
+
+
+def _rel(entry, sys_root: Path, proj_root: Path):
+    """A [blocks] entry written relative to the system file, made relative to the project."""
+    import os
+
+    def fix(spec):
+        where, _, cls = spec.rpartition(":")
+        if where.endswith(".py"):
+            where = os.path.relpath((sys_root / where).resolve(), proj_root)
+        return f"{where}:{cls}"
+
+    if isinstance(entry, str):
+        return fix(entry)
+    return {**entry, "block": fix(entry["block"])}
+
+
+def _n_ports(f: Path) -> int:
+    from quirket.rf import touchstone
+
+    return touchstone.read(f).n_ports
+
+
+def is_system(config: dict) -> bool:
+    return isinstance(config.get("board"), list)
+
+
+def load(path) -> System:
+    p = Path(path)
+    if p.is_dir():
+        p = p / "quirket.toml"
+    with open(p, "rb") as f:
+        return System(p.resolve(), tomllib.load(f))

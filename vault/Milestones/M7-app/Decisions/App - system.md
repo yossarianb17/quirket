@@ -1,0 +1,31 @@
+# Decisions: App / system of boards
+
+## 2026-12-01: boards are blocks that contain blocks; [[board]] and [[link]] tables join them
+
+- **What:**
+  - A `quirket.toml` with `[[board]]` tables (instead of one `[board]`) is a system
+    (`quirket.system.System`; `quirket.project.load` returns one). A board is a Quirket project
+    (optionally keeping only some fixture types), a bare KiCad board, a Python board
+    (`module:function(circuit, **params) -> ports`) or a Touchstone file.
+  - Each board is built on its own; its block and net names get the prefix `<board>/`.
+    Ground nets (`GND`, `0`) are shared by all boards; supplies stay per board unless linked.
+  - Ports: a KiCad board's connectors (parts the mapping rules call connectors, pin number ->
+    net), what a Python board returns, or `P1..Pn` of a Touchstone file.
+  - `[[link]]` joins two ports pin by pin: by the same pin number unless `pins` maps them;
+    directly (nets merged, the `from` side names the net), or `via` a block per pin pair
+    (`block = "TwistedPair", pairs = [[p, n], ...]` plus its parameters) or a Touchstone
+    two-port per pin. Unmatched pins are left open and listed.
+  - The circuit carries `hierarchy` (boards with kind, source, blocks, ports; links with pins,
+    unmatched pins, via, blocks); `quirket.results.save` stores it in the `.qres` info, for the
+    app's System view.
+  - Stop time `auto` is the longest of the boards' own auto stop times.
+- **Why:** Sam: "the user would likely import boards one at a time and then connect
+  manually". The front-end BER test chained two boards inside a script, so the viewer never
+  saw the first board. Flattening into one circuit keeps the solver and results unchanged.
+- **Evidence:** [[Run 20261202-m7a-checks]]; `tests/test_system.py`; `examples/revc_system`.
+- **Who decided:** Sam asked for manual board linking; design: Claude, confirmed: no.
+- **Supersedes:** none
+
+## History
+| date | decision | replaced because | who |
+|---|---|---|---|

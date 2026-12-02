@@ -13,13 +13,17 @@ _TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=
           ".css": "text/css; charset=utf-8"}
 
 
-STATIC_FILES = ("index.html", "app.js", "style.css")
+STATIC_FILES = ("index.html", "app.js", "style.css", "lab.html", "lab.js", "lab.css", "codemirror.js")
 EMPTY_INFO = {"empty": True, "title": "", "t0": 0.0, "t1": 1.0, "nets": [], "currents": [],
               "has_pcb": False, "board_to_sim": {}, "meta": {}, "pcb_name": ""}
 
 
-def make_handler(session):
-    """``session`` is a Session (or, for older callers, a ViewerData)."""
+def make_handler(session, app=None):
+    """``session`` is a Session (or, for older callers, a ViewerData); ``app`` an AppState
+    (the project the app has open), made empty when not given."""
+    from quirket.app.api import AppState
+
+    app = app if app is not None else AppState()
     from quirket.viewer.session import Session
 
     if not isinstance(session, Session):
@@ -55,13 +59,16 @@ def make_handler(session):
         def do_POST(self):
             # a custom header forces a CORS preflight, which this server never grants, so
             # other web pages cannot make it load or run anything
-            if urlparse(self.path).path != "/api/load" or not self._local():
+            path = urlparse(self.path).path
+            if path != "/api/load" and not path.startswith("/api/app/") or not self._local():
                 return self._send(b"not found", "text/plain", 404)
             try:
-                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+                if path.startswith("/api/app/"):
+                    return self._json(app.post(path[len("/api/app/"):], body))
                 return self._json(session.load(str(body["path"])))
-            except (KeyError, ValueError, TypeError) as e:
-                return self._json({"error": str(e)}, 400)
+            except (KeyError, ValueError, TypeError, SyntaxError, OSError) as e:
+                return self._json({"error": _msg(e)}, 400)
 
         def do_GET(self):
             u = urlparse(self.path)
@@ -78,6 +85,10 @@ def make_handler(session):
                     from quirket.viewer.session import list_dir
 
                     return self._json(list_dir(q.get("path", "")))
+                if u.path.startswith("/api/app/"):  # the project the app has open: page only
+                    if not self._local():
+                        return self._send(b"not found", "text/plain", 404)
+                    return self._json(app.get(u.path[len("/api/app/"):], q))
                 if u.path.startswith("/api/") and data is None:
                     return self._json(EMPTY_INFO if u.path == "/api/info" else {"error": "nothing loaded"})
                 if u.path == "/api/info":
@@ -95,8 +106,8 @@ def make_handler(session):
                                                       separators=(",", ":")).encode()
                         board_cache["v"] = session.version
                     return self._send(board_cache["b"], "application/json")
-            except (KeyError, ValueError) as e:
-                return self._json({"error": str(e)}, 400)
+            except (KeyError, ValueError, TypeError, OSError) as e:
+                return self._json({"error": _msg(e)}, 400)
             name = "index.html" if u.path in ("/", "") else u.path.lstrip("/")
             if name not in STATIC_FILES:  # a fixed list: no paths, so no way out of static/
                 return self._send(b"not found", "text/plain", 404)
@@ -107,17 +118,27 @@ def make_handler(session):
     return Handler
 
 
-def serve(data=None, port: int = 0, open_browser: bool = True, block: bool = True, path=""):
+def _msg(e) -> str:
+    if isinstance(e, KeyError):
+        return f"missing {e.args[0]!r}"
+    if isinstance(e, SyntaxError):
+        return f"syntax error, line {e.lineno}: {e.msg}"
+    return str(e)
+
+
+def serve(data=None, port: int = 0, open_browser: bool = True, block: bool = True, path="",
+          app=None, page=""):
     """Serve ``data`` (a ViewerData, or None to start empty) on 127.0.0.1; returns the server
-    and its URL. The page can open another project or result (``/api/load``)."""
+    and its URL. The page can open another project or result (``/api/load``). ``app`` is the
+    app's open project (an AppState) and ``page`` the page to open (``lab.html`` for the app)."""
     from quirket.viewer.session import Session
 
-    srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(Session(data, str(path or ""))))
-    url = f"http://127.0.0.1:{srv.server_address[1]}/"
+    srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(Session(data, str(path or "")), app))
+    url = f"http://127.0.0.1:{srv.server_address[1]}/{page}"
     if open_browser:
         threading.Timer(0.3, lambda: webbrowser.open(url)).start()
     if block:
-        print(f"Quirket viewer at {url}  (Ctrl+C to stop)")
+        print(f"Quirket at {url}  (Ctrl+C to stop)")
         try:
             srv.serve_forever()
         except KeyboardInterrupt:

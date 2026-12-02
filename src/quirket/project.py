@@ -121,6 +121,48 @@ def arduino_mega(board, part: str, channels, project=None, params=None, name="ME
 FIXTURES = {"rs422_far_end": rs422_far_end, "arduino_mega": arduino_mega}
 
 
+def load_block_class(root: Path, spec: str):
+    """``"blocks/thing.py:Thing"`` (a file under the project, relative to ``root``) or
+    ``"package.module:Thing"``: the block class it names."""
+    import importlib
+    import importlib.util
+
+    where, _, cls = spec.rpartition(":")
+    if not where or not cls:
+        raise ValueError(f"{spec!r}: expected 'file.py:Class' or 'module:Class'")
+    if where.endswith(".py"):
+        f = (Path(root) / where).resolve()
+        mod_name = "quirket_project_" + "_".join(f.with_suffix("").parts[-3:]).replace("-", "_")
+        spec_ = importlib.util.spec_from_file_location(mod_name, f)
+        if spec_ is None or spec_.loader is None:
+            raise ValueError(f"cannot load {f}")
+        mod = importlib.util.module_from_spec(spec_)
+        import sys
+
+        sys.modules[mod_name] = mod  # so inspect (the app's code view) finds its source
+        spec_.loader.exec_module(mod)
+    else:
+        mod = importlib.import_module(where)
+    return getattr(mod, cls)
+
+
+def project_block_rule(root: Path, table: dict, params: dict):
+    """Mapping rule for ``[blocks]`` in quirket.toml: a part reference -> the block that models
+    it (``U5 = "blocks/u5.py:MyPart"`` or ``U5 = { block = "...", params = {...} }``); pins are
+    wired by the number each pin declares. Checked before every other rule (M7)."""
+    from quirket.io.kicad import Rule
+    from quirket.library import bind_by_number
+
+    def make(comp, pins):
+        ent = table[comp.ref]
+        spec, extra = (ent, {}) if isinstance(ent, str) else (ent["block"], dict(ent.get("params", {})))
+        cls = load_block_class(root, spec)
+        extra.update(params.get(comp.ref, {}))
+        return bind_by_number(cls, comp.ref, pins, **extra)
+
+    return Rule("project block", lambda c: c.ref in table, make)
+
+
 def uart_prbs_firmware(data: dict[int, bytes], start: float):
     """MCU firmware: after ``start`` seconds, write ``data[ch]`` on each of its channels."""
 
@@ -173,7 +215,10 @@ class Project:
             self.baud = float(params[ref].get("baud", self.baud))
             start_end = max(start_end, start + (n_bytes * 10 + 4) / self.baud * 1.03)
         name = cfg.get("board", {}).get("name", self.root.name)
-        circuit, self.rows = build_circuit(self.netlist, default_rules(params=params), name=name)
+        rules = default_rules(params=params)
+        if self.config.get("blocks"):
+            rules = [project_block_rule(self.root, self.config["blocks"], params)] + rules
+        circuit, self.rows = build_circuit(self.netlist, rules, name=name)
         for s in cfg.get("supply", []):
             circuit.add(VSource(s["name"], p=s["net"], n=s.get("ref", "GND"),
                                 dc=float(s["volts"])))
@@ -208,7 +253,9 @@ class Project:
         stop = rcfg.get("stop", "auto")
         stop = self.stop_auto if stop == "auto" else float(stop)
         record = rcfg.get("record", "all")
-        result = circuit.run(stop, record=record, **kw)
+        from quirket.system import solver_options
+
+        result = circuit.run(stop, record=record, **{**solver_options(rcfg), **kw})
         if save_to is not None:
             from quirket.results import save
 
@@ -222,4 +269,9 @@ def load(path) -> Project:
     if p.is_dir():
         p = p / "quirket.toml"
     with open(p, "rb") as f:
-        return Project(p.resolve(), tomllib.load(f))
+        cfg = tomllib.load(f)
+    if isinstance(cfg.get("board"), list):  # [[board]] tables: a system of boards (M7)
+        from quirket.system import System
+
+        return System(p.resolve(), cfg)
+    return Project(p.resolve(), cfg)

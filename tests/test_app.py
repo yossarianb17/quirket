@@ -1,0 +1,367 @@
+"""The app (M7 stages B and C): workspace edits, the /api/app/* endpoints and their guards."""
+
+from __future__ import annotations
+
+import base64
+import json
+import shutil
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+REVC = ROOT / "boards" / "rs422_uart_revC"
+
+
+@pytest.fixture
+def app(tmp_path, monkeypatch):
+    from quirket.app.api import AppState
+
+    monkeypatch.setenv("QUIRKET_HOME", str(tmp_path / "home"))  # the recent-workspaces list
+    from quirket.viewer import serve
+
+    state = AppState()
+    srv, url = serve(None, open_browser=False, block=False, app=state, page="lab.html")
+    base = url.rsplit("/", 1)[0]
+
+    def call(path, body=None, header=True, host=None):
+        h = {"X-Quirket": "1"} if header else {}
+        if host:
+            h["Host"] = host
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode()
+            h["Content-Type"] = "application/json"
+        req = urllib.request.Request(base + path, data=data, headers=h)
+        try:
+            with urllib.request.urlopen(req) as r:
+                raw = r.read()
+                return json.loads(raw) if r.headers["Content-Type"] == "application/json" else raw
+        except urllib.error.HTTPError as e:
+            return json.loads(e.read()) if e.code == 400 else e.code
+
+    yield call, tmp_path, state
+    srv.shutdown()
+
+
+def test_page_files_are_served(app):
+    call, _, _ = app
+    for f in ("lab.html", "lab.js", "lab.css", "codemirror.js"):
+        assert len(call("/" + f)) > 100
+    assert call("/../pyproject.toml") == 404
+
+
+def test_app_endpoints_need_the_page_header_and_host(app):
+    call, tmp, _ = app
+    assert call("/api/app/model", header=False) == 404
+    assert call("/api/app/open", {"path": str(tmp)}, header=False) == 404
+    assert call("/api/app/model", host="evil.example") == 404
+    assert call("/api/app/model")["kind"] == "none"
+
+
+def test_import_a_kicad_board_and_give_its_flagged_part_a_block(app):
+    """A fresh import of rev C (no quirket.toml) flags the Mega header; a saved block maps it."""
+    call, tmp, _ = app
+    ws = tmp / "ws"
+    assert call("/api/app/open", {"path": str(ws), "create": True})["kind"] == "empty"
+    r = call("/api/app/add_board", {"source": str(REVC / "kicad" / "rs422_uart.kicad_pro")})
+    assert r["name"] == "rs422_uart"
+    m = call("/api/app/model")
+    assert m["kind"] == "system" and len(m["boards"]) == 1
+    b = m["boards"][0]
+    assert b["kind"] == "kicad" and len(b["parts"]) == 53
+    assert [p["ref"] for p in b["parts"] if p["kind"] == "needs"] == ["A1"]
+    assert sorted(b["ports"]) == [f"J{n}" for n in range(1, 9)]
+    assert b["parts"][0]["pcb"] and b["parts"][0]["sch"]  # placed as on the board and schematic
+    t = call("/api/app/template?board=rs422_uart&ref=A1")
+    assert t["file"] == "blocks/a1.py" and f"class {t['cls']}(Block)" in t["code"]
+    r = call("/api/app/save_block", {"board": "rs422_uart", "ref": "A1", **{k: t[k] for k in ("file", "cls", "code")}})
+    assert r["spec"] == f"blocks/a1.py:{t['cls']}"
+    a1 = next(p for p in call("/api/app/model")["boards"][0]["parts"] if p["ref"] == "A1")
+    assert a1["kind"] == "project" and a1["blocks"][0]["cls"] == t["cls"]
+    cls = call("/api/app/model")["classes"][t["cls"]]
+    assert cls["editable"] and cls["file"] == "blocks/a1.py"
+    assert "syntax error" in call("/api/app/save_source", {"file": "blocks/a1.py", "code": "def (:"})["error"]
+    assert "inside the project" in call("/api/app/save_source", {"file": "../x.py", "code": "x = 1"})["error"]
+
+
+def test_link_two_boards_and_remove_it(app):
+    call, tmp, _ = app
+    for n in ("a", "b"):
+        d = tmp / n
+        d.mkdir()
+        (d / "thru.s2p").write_text("# GHz S RI R 50\n1 0 0 1 0 1 0 0 0\n2 0 0 1 0 1 0 0 0\n")
+    call("/api/app/open", {"path": str(tmp / "ws"), "create": True})
+    call("/api/app/add_board", {"source": str(tmp / "a" / "thru.s2p"), "name": "a"})
+    call("/api/app/add_board", {"source": str(tmp / "b" / "thru.s2p"), "name": "b"})
+    assert "no port 'P9'" in call("/api/app/add_link", {"from": "a.P9", "to": "b.P1"})["error"]
+    call("/api/app/add_link", {"from": "a.P2", "to": "b.P1"})
+    m = call("/api/app/model")
+    assert [(ln["from"], ln["to"]) for ln in m["links"]] == [("a.P2", "b.P1")]
+    assert "still has links" in call("/api/app/remove_board", {"name": "a"})["error"]
+    call("/api/app/remove_link", {"index": 0})
+    call("/api/app/remove_board", {"name": "a"})
+    assert [b["name"] for b in call("/api/app/model")["boards"]] == ["b"]
+
+
+def test_dropped_files_are_copied_under_imports_only(app):
+    call, tmp, _ = app
+    call("/api/app/open", {"path": str(tmp / "ws"), "create": True})
+    enc = base64.b64encode(b"x").decode()
+    assert "not a file name" in call("/api/app/upload", {"folder": "x", "files": [{"path": "../../evil", "data": enc}]})["error"]
+    r = call("/api/app/upload", {"folder": "../brd", "files": [{"path": "kicad/a.net", "data": enc}]})
+    assert Path(r["dir"]) == (tmp / "ws" / "imports" / "brd").resolve()
+    assert (tmp / "ws" / "imports" / "brd" / "kicad" / "a.net").read_bytes() == b"x"
+
+
+def test_app_shows_the_same_rule_as_the_mapping_report():
+    """Stage B gate: each rev C part shows the rule the importer gives it."""
+    from quirket import project
+    from quirket.app.model import project_model
+
+    pr = project.load(REVC)
+    pr.build()
+    want = {r.ref: r.rule for r in pr.rows}
+    got = {p["ref"]: p["rule"] for p in project_model(REVC)["boards"][0]["parts"]}
+    assert got == want and len(got) == 53
+
+
+def test_system_view_data_for_revc_system():
+    """Stage C data: every link once, ports on both ends, far-end blocks inside their boards."""
+    from quirket.app.model import project_model
+
+    m = project_model(ROOT / "examples" / "revc_system")
+    assert [b["name"] for b in m["boards"]] == ["shield"] + [f"far{n}" for n in range(1, 9)]
+    assert len(m["links"]) == 8 and len({(ln["from"], ln["to"]) for ln in m["links"]}) == 8
+    ports = {f"{b['name']}.{p}" for b in m["boards"] for p in b["ports"]}
+    assert all(ln["from"] in ports and ln["to"] in ports for ln in m["links"])
+    far = m["boards"][1]
+    assert {a["name"] for a in far["attached"]} >= {"U1", "U2", "RX", "TX"}
+    assert "TwistedPair" in m["classes"] and m["classes"]["AM26C31"]["source"].startswith("class")
+
+
+def test_board_project_folder_is_refused_as_a_workspace_target(tmp_path):
+    from quirket.app.workspace import Workspace
+
+    shutil.copytree(REVC, tmp_path / "revc", ignore=shutil.ignore_patterns("runs", "review", "fab_*"))
+    with pytest.raises(ValueError, match="describes one board"):
+        Workspace(tmp_path / "revc").add_board(tmp_path / "revc")
+
+
+def _wait(call, rid):
+    import time
+
+    for _ in range(600):
+        m = call("/api/app/run?id=" + rid)
+        if m["status"] != "running":
+            return m
+        time.sleep(0.1)
+    raise AssertionError("run did not finish")
+
+
+def test_tests_step_runs_and_lists_results(app):
+    """Stage D: transient and S-parameter runs from the app, each with a manifest."""
+    call, tmp, _ = app
+    ws = tmp / "ws"
+    ws.mkdir()
+    (ws / "thru.s2p").write_text("# GHz S RI R 50\n1 0 0 1 0 1 0 0 0\n2 0 0 1 0 1 0 0 0\n")
+    (ws / "quirket.toml").write_text(
+        '[[board]]\nname = "far"\nblock = "quirket.boards.rs422_far:far_end"\n\n'
+        '[[board]]\nname = "a"\ntouchstone = "thru.s2p"\n\n[[board]]\nname = "b"\ntouchstone = "thru.s2p"\n\n'
+        '[[link]]\nfrom = "a.P2"\nto = "b.P1"\n\n[run]\nstop = 2e-6\n')
+    call("/api/app/open", {"path": str(ws)})
+    assert {"transient", "sparams", "verify", "verify_sparams", "compare"} == set(call("/api/app/tests"))
+    m = _wait(call, call("/api/app/run", {"test": "transient", "params": {"stop": "auto"}})["id"])
+    assert m["status"] == "done", m.get("error")
+    assert m["files"] == ["result.qres"] and (Path(m["dir"]) / "result.qres").exists()
+    assert any(s["name"] == "far/V" for s in m["summary"]["sources"])
+    assert m["summary"]["stop_s"] == pytest.approx(2e-6)
+    s = _wait(call, call("/api/app/run", {"test": "sparams", "params": {"ports": "a/P1, b/P2"}})["id"])
+    assert s["status"] == "done", s.get("error")
+    assert s["summary"]["freqs"][0] == pytest.approx(1e9)  # blank sweep: the files' data range
+    assert max(abs(x) for x in s["summary"]["db"]["S21"]) < 1e-6  # two thrus in cascade
+    bad = _wait(call, call("/api/app/run", {"test": "sparams", "params": {"ports": "nope"}})["id"])
+    assert bad["status"] == "failed" and "no net 'nope'" in bad["error"]
+    assert [r["id"] for r in call("/api/app/runs")["runs"]][:3] == [bad["id"], s["id"], m["id"]]
+    assert "unknown test" in call("/api/app/run", {"test": "x"})["error"]
+
+
+def _ws_channel(tmp, n_bytes=1):
+    ws = tmp / "ch"
+    ws.mkdir()
+    (ws / "quirket.toml").write_text(
+        f'[[board]]\nname = "ch"\nblock = "quirket.boards.rs422:channel_board"\n'
+        f'params = {{ length = 1.0, baud = 1000000, n_bytes = {n_bytes} }}\n\n[run]\nstop = 1.6e-5\n')
+    return ws
+
+
+def test_verify_against_a_csv_and_compare_two_runs(app):
+    """Stage E: a CSV reference (here the run itself, then offset by 10 mV) and run vs run."""
+    from quirket.results import load
+
+    call, tmp, _ = app
+    ws = _ws_channel(tmp)
+    call("/api/app/open", {"path": str(ws)})
+    a = _wait(call, call("/api/app/run", {"test": "transient"})["id"])
+    r = load(Path(a["dir"]) / "result.qres")
+    t, y = r.v("ch/RXA").t, r.v("ch/RXA").y
+    (ws / "same.csv").write_text("t,ch/RXA\n" + "\n".join(f"{x:.17g},{v:.17g}" for x, v in zip(t, y)))
+    (ws / "off.csv").write_text("t ch/RXA\n" + "\n".join(f"{x:.17g} {v + 0.01:.17g}" for x, v in zip(t, y)))
+    ok = _wait(call, call("/api/app/run", {"test": "verify", "params": {"nets": "ch/RXA", "reference": "same.csv"}})["id"])
+    assert ok["status"] == "done", ok.get("error")
+    assert ok["summary"]["pass"] and ok["summary"]["nets"][0]["tube_err_V"] == 0.0
+    off = _wait(call, call("/api/app/run", {"test": "verify", "params": {"nets": "ch/RXA", "reference": "off.csv",
+                                                                         "tol_pct": "0.1"}})["id"])
+    assert off["summary"]["nets"][0]["tube_err_V"] == pytest.approx(0.01, abs=1e-9)
+    assert not off["summary"]["pass"]
+    cmp_ = _wait(call, call("/api/app/run", {"test": "compare", "params": {
+        "run_a": a["id"], "run_b": ok["id"], "nets": "ch/RXA, ch/TXA"}})["id"])
+    assert cmp_["status"] == "done", cmp_.get("error")
+    assert all(x["max_abs_V"] == 0.0 for x in cmp_["summary"]["nets"])  # the same project, run twice
+    bad = _wait(call, call("/api/app/run", {"test": "verify", "params": {"nets": "ch/RXA", "reference": "nope.csv"}})["id"])
+    assert bad["status"] == "failed"
+
+
+def test_verify_sparams_of_two_linked_boards(app):
+    """Two 2-ports with S21 = 0.5 (matched) in cascade against a file with S21 = 0.25."""
+    call, tmp, _ = app
+    ws = tmp / "rf"
+    ws.mkdir()
+    (ws / "half.s2p").write_text("# GHz S RI R 50\n1 0 0 0.5 0 0.5 0 0 0\n2 0 0 0.5 0 0.5 0 0 0\n")
+    (ws / "quarter.s2p").write_text("# GHz S RI R 50\n1 0 0 0.25 0 0.25 0 0 0\n2 0 0 0.25 0 0.25 0 0 0\n")
+    (ws / "quirket.toml").write_text(
+        '[[board]]\nname = "lna"\ntouchstone = "half.s2p"\n\n[[board]]\nname = "sw"\ntouchstone = "half.s2p"\n\n'
+        '[[link]]\nfrom = "lna.P2"\nto = "sw.P1"\n')
+    call("/api/app/open", {"path": str(ws)})
+    m = _wait(call, call("/api/app/run", {"test": "verify_sparams", "params": {
+        "ports": "lna/P1, sw/P2", "reference": "quarter.s2p", "tol_db": "0.01"}})["id"])
+    assert m["status"] == "done", m.get("error")
+    assert m["summary"]["pass"] and m["summary"]["worst_db"] < 1e-6
+
+
+@pytest.mark.reference
+def test_verify_against_ngspice(app):
+    from quirket.io import ngspice
+
+    if not ngspice.available():
+        pytest.skip("ngspice not installed")
+    call, tmp, _ = app
+    call("/api/app/open", {"path": str(_ws_channel(tmp))})
+    m = _wait(call, call("/api/app/run", {"test": "verify", "params": {"nets": "ch/TXA, ch/RXA"}})["id"])
+    assert m["status"] == "done", m.get("error")
+    assert m["summary"]["pass"] and "reference.cir" in m["files"]
+
+
+# ---- follow-ups: settings, undo, cancel, start page -------------------------------------------
+def test_set_table_keeps_comments_and_places_keys_in_the_table(tmp_path):
+    import tomllib
+
+    from quirket.app.workspace import Workspace
+
+    f = tmp_path / "quirket.toml"
+    f.write_text('[board]\nnetlist = "x.net"\n\n[run]  # how long\nstop = 2e-05\n\n[[supply]]\nname = "V5"\n'
+                 'net = "+5V"\nvolts = 5.0\n')
+    ws = Workspace(tmp_path)
+    ws.set_table("[run]", {"reltol": 1e-4, "stop": None})
+    text = f.read_text()
+    assert "[run]  # how long\nreltol = 0.0001\n\n[[supply]]" in text
+    ws.set_table("[params.U1]", {"baud": 9600})
+    cfg = tomllib.loads(f.read_text())
+    assert cfg["run"] == {"reltol": 1e-4} and cfg["params"] == {"U1": {"baud": 9600}}
+    assert cfg["supply"][0]["volts"] == 5.0
+    ws.set_supplies(None, [{"name": "V5", "net": "+5V", "volts": "5.1"}, {"name": "V3", "net": "+3V3", "volts": 3.3}])
+    cfg = tomllib.loads(f.read_text())
+    assert [s["volts"] for s in cfg["supply"]] == [5.1, 3.3] and cfg["run"] == {"reltol": 1e-4}
+    with pytest.raises(ValueError, match="volts"):
+        ws.set_supplies(None, [{"name": "V5", "net": "+5V", "volts": "five"}])
+
+
+def test_settings_undo_and_redo(app, tmp_path):
+    call, tmp, _ = app
+    ws = _ws_channel(tmp)
+    before = (ws / "quirket.toml").read_text()
+    call("/api/app/open", {"path": str(ws)})
+    assert call("/api/app/history") == {"undo": None, "redo": None}
+    r = call("/api/app/set_run", {"values": {"reltol": "1e-4", "method": "gear2"}})
+    assert r["history"]["undo"] == "run settings"
+    assert call("/api/app/model")["run"] == {"stop": 1.6e-5, "reltol": 1e-4, "method": "gear2"}
+    assert "positive number" in call("/api/app/set_run", {"values": {"reltol": "-1"}})["error"]
+    assert "trap or gear2" in call("/api/app/set_run", {"values": {"method": "euler"}})["error"]
+    r = call("/api/app/set_board_params", {"board": "ch", "params": {"length": "2.0", "baud": "1000000",
+                                                                      "n_bytes": "1", "model": '"lossless"'}})
+    assert call("/api/app/model")["boards"][0]["params"]["length"] == 2.0
+    assert "would not build" in call("/api/app/set_board_params", {"board": "ch", "params": {"nope": "1"}})["error"]
+    assert call("/api/app/undo", {})["label"] == "parameters of ch"
+    assert call("/api/app/undo", {})["label"] == "run settings"
+    assert (ws / "quirket.toml").read_text() == before
+    assert "nothing to undo" in call("/api/app/undo", {})["error"]
+    assert call("/api/app/redo", {})["redo"] == "parameters of ch"
+    (ws / "quirket.toml").write_text((ws / "quirket.toml").read_text() + "# edited elsewhere\n")
+    assert "has changed since" in call("/api/app/undo", {})["error"]  # never overwrite someone else's edit
+
+
+def test_part_parameters_and_raw_toml_from_the_app(app):
+    import tomllib
+
+    call, tmp, _ = app
+    ws = tmp / "revc"
+    shutil.copytree(REVC, ws, ignore=shutil.ignore_patterns("runs"))
+    call("/api/app/open", {"path": str(ws)})
+    r = call("/api/app/set_part_params", {"ref": "U1", "values": {"t_pd": "2e-8"}})
+    assert "error" not in r, r
+    assert tomllib.loads((ws / "quirket.toml").read_text())["params"]["U1"] == {"t_pd": 2e-8}
+    b = call("/api/app/model")["boards"][0]
+    assert b["overrides"]["U1"] == {"t_pd": 2e-8}
+    assert all(x["params"]["t_pd"] == 2e-8 for x in next(p for p in b["parts"] if p["ref"] == "U1")["blocks"])
+    assert "not saved" in call("/api/app/set_part_params", {"ref": "U1", "values": {"nope": "1"}})["error"]
+    assert tomllib.loads((ws / "quirket.toml").read_text())["params"]["U1"] == {"t_pd": 2e-8}  # put back
+    files = call("/api/app/toml")["files"]
+    assert [Path(f["path"]).name for f in files] == ["quirket.toml"]
+    assert "TOML" in call("/api/app/save_toml", {"file": files[0]["path"], "text": "[run\n"})["error"]
+    assert "not a quirket.toml" in call("/api/app/save_toml", {"file": str(tmp / "x.toml"), "text": ""})["error"]
+    call("/api/app/save_toml", {"file": files[0]["path"], "text": files[0]["text"] + "\n# note\n"})
+    assert call("/api/app/undo", {})["label"] == "edit quirket.toml"
+    assert call("/api/app/undo", {})["label"] == "parameters of U1"
+    assert (ws / "quirket.toml").read_text() == (REVC / "quirket.toml").read_text()
+
+
+def test_cancel_a_run_in_progress(app):
+    import time
+
+    call, tmp, _ = app
+    ws = _ws_channel(tmp, n_bytes=16)
+    (ws / "quirket.toml").write_text((ws / "quirket.toml").read_text().replace("stop = 1.6e-5", "stop = 1e-3"))
+    call("/api/app/open", {"path": str(ws)})
+    rid = call("/api/app/run", {"test": "transient"})["id"]
+    for _ in range(100):  # until the run reports how far it is
+        m = call("/api/app/run?id=" + rid)
+        if m.get("progress"):
+            break
+        time.sleep(0.1)
+    assert m["status"] == "running" and 0 < m["progress"]["t"] < m["progress"]["stop"] == pytest.approx(1e-3)
+    assert call("/api/app/cancel", {"id": rid})["status"] == "cancelling"
+    m = _wait(call, rid)
+    assert m["status"] == "cancelled" and not (Path(m["dir"]) / "_progress.json").exists()
+    assert "not running" in call("/api/app/cancel", {"id": rid})["error"]
+    assert call("/api/app/runs")["runs"][0]["status"] == "cancelled"
+
+
+def test_start_page_lists_recent_workspaces_and_examples(app):
+    call, tmp, _ = app
+    ws = _ws_channel(tmp)
+    call("/api/app/open", {"path": str(ws)})
+    st = call("/api/app/start")
+    assert st["recent"][0]["path"] == str(ws.resolve())
+    assert {"revc_system", "rs422_uart_revC", "m1_channel"} <= {e["name"] for e in st["examples"]}
+
+
+def test_touchstone_board_summary_for_the_system_view(tmp_path):
+    from quirket.app.workspace import Workspace
+
+    (tmp_path / "half.s2p").write_text("# GHz S RI R 50\n1 0 0 0.5 0 0.5 0 0 0\n3 0 0 0.5 0 0.5 0 0 0\n")
+    (tmp_path / "quirket.toml").write_text('[[board]]\nname = "a"\ntouchstone = "half.s2p"\n')
+    t = Workspace(tmp_path).model()["boards"][0]["touchstone"]
+    assert (t["fmin"], t["fmax"], t["ports"], t["trace"]) == (1e9, 3e9, 2, "S21")
+    assert t["db"] == [pytest.approx(-6.0206, abs=1e-3)] * 2
