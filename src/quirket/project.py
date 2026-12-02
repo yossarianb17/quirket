@@ -38,6 +38,9 @@ length. Example (rev C, abridged)::
     coupling = true                          # side-by-side traces as coupled cells (stage D)
     vias = true                              # vias as barrel R, L and pad capacitance (stage D)
 
+    [rf]                                     # optional (M6 stage D)
+    board_lines = true                       # RF-only [layout] nets as distributed lines
+
 ``load(path)`` returns a :class:`Project`; ``Project.build()`` the circuit, ``Project.run()`` the
 result (and saves it with ``quirket.results.save`` when given a path).
 """
@@ -295,6 +298,10 @@ class Project:
                                        lay_opts, power=lay_power, cache=cache)
             if len(cache) > n0:
                 self._save_line_cache(cache)
+            if (cfg.get("rf") or {}).get("board_lines", False):
+                from quirket.rf.board import distribute  # M6 stage D: RF nets as lines
+
+                distribute(circuit, self.layout, pcb, cache=cache)
         for s in cfg.get("supply", []):
             circuit.add(VSource(s["name"], p=s["net"], n=s.get("ref", "GND"),
                                 dc=float(s["volts"])))
