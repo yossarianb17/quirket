@@ -25,7 +25,7 @@ analysis, RF as a complex envelope on the shared timeline, comms figures of meri
 | A | Network algebra, Touchstone, `Circuit.ac` / `sparams`, ideal / RLGC / microstrip lines | scikit-rf, ngspice .ac, closed forms, Pozar Ex. 3.7; tolerances in [[Run 20261201-m6a-checks]] | pass |
 | B1 | Circuit envelope, quasi-static (RF re-solved as switch / bias states change); snapshots | demodulated ngspice transient (steady state) and stage A AC; tolerances in [[Run 20261201-m6b1-checks-2]] | pass |
 | B2 | Viewer RF mode (envelope traces, snapshots at the cursor) | page vs saved result, [[Run 20261201-m6b2-checks]], [[Run 20261201-m6b3-checks]] | pass |
-| B3 | Envelope dynamics (`rf.dynamic`, fitted blocks) | ngspice transients, [[Run 20261202-m6b3-dynamics]] | pass |
+| B3 | Envelope dynamics (`rf.dynamic`, fitted blocks) | ngspice transients, [[Run 20261202-m6b3-dynamics-2]] | pass |
 | C1 | Memoryless nonlinear blocks (compression, limiter), BER chain with interferers | ngspice two-tone, datasheet points, Monte Carlo; [[Run 20261202-m6c1-checks-2]] | pass |
 | D | Microstrip from `.kicad_pcb` geometry (with M5) | field-solver or measured line | not started |
 | E1 | BER vs Eb/N0 through linear paths (S21), noise from NF, BPSK / QPSK | theory curves and Monte Carlo, [[Run 20261201-m6e1-checks]] | pass |
@@ -51,5 +51,5 @@ Plan and order: [[RF - stage plan]].
 - [ ] Mixers; amplifier memory (bias, thermal); limiter recovery time
 
 ## Links
-- Runs: [[Run 20261201-m6a-checks]], [[Run 20261201-m6b1-checks-2]], [[Run 20261201-m6b2-checks]], [[Run 20261201-m6b3-checks]], [[Run 20261202-m6c1-checks-2]], [[Run 20261202-m6b3-dynamics]]
+- Runs: [[Run 20261201-m6a-checks]], [[Run 20261201-m6b1-checks-2]], [[Run 20261201-m6b2-checks]], [[Run 20261201-m6b3-checks]], [[Run 20261202-m6c1-checks-2]], [[Run 20261202-m6b3-dynamics-2]]
 - Lessons applied: [[ngspice T line needs a small max step]] (AC has no step; noted for B)
