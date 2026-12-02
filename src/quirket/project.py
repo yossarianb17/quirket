@@ -237,6 +237,8 @@ class Project:
     data: dict = field(default_factory=dict)
     baud: float = 115_200
     stop_auto: float = 0.0
+    layout: object = None  # LayoutReport when routed traces were inserted (M5 stage C)
+    layout_override: object = None  # dict replacing [layout] (CLI --layout), {} turns it off
 
     @property
     def root(self) -> Path:
@@ -270,7 +272,19 @@ class Project:
         rules = default_rules(params=params)
         if self.config.get("blocks"):
             rules = project_block_rules(self.root, self.config["blocks"], params) + rules
-        circuit, self.rows = build_circuit(self.netlist, rules, name=name)
+        lay_nets, lay_opts, pcb = self._layout_plan()
+        netlist = self.netlist
+        if lay_nets:
+            from quirket.layout.netlist import split_netlist
+
+            netlist = split_netlist(self.netlist, set(lay_nets))
+        circuit, self.rows = build_circuit(netlist, rules, name=name)
+        self.layout = None
+        if lay_nets:
+            from quirket.layout.netlist import apply_layout
+
+            self.layout = apply_layout(circuit, self.rows, self.netlist, pcb, lay_nets,
+                                       lay_opts)
         for s in cfg.get("supply", []):
             circuit.add(VSource(s["name"], p=s["net"], n=s.get("ref", "GND"),
                                 dc=float(s["volts"])))
@@ -298,6 +312,30 @@ class Project:
         self.stop_auto = start_end + 20e-6
         circuit.data = self.data
         return circuit
+
+    def _layout_plan(self):
+        """Nets to model with their routed traces: ([quirket nets], options, pcb) or Nones.
+
+        Off unless the project has a ``[layout]`` table (or ``layout_override``) and a PCB.
+        Decision: vault/Milestones/M5-layout/Decisions/Layout - traces in the netlist.md.
+        """
+        from quirket.layout.netlist import LayoutOptions
+
+        cfg = self.layout_override if self.layout_override is not None else \
+            self.config.get("layout")
+        opts = LayoutOptions.from_config(cfg)
+        if opts is None:
+            return None, None, None
+        pcb_path = self.file("pcb")
+        if pcb_path is None:
+            raise ValueError(f"{self.path}: [layout] needs [board] pcb = ...")
+        from quirket.io.kicad import net_name
+        from quirket.io.kicad_pcb import read_pcb
+
+        pcb = read_pcb(pcb_path)
+        routed = sorted({net_name(t.net) for t in pcb.tracks if t.net})
+        supplies = {s["net"] for s in self.config.get("supply", [])}
+        return opts.select(routed, supplies), opts, pcb
 
     def run(self, save_to=None, **kw):
         circuit = self.build()
