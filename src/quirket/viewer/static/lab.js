@@ -477,7 +477,7 @@ function inspector(){
     } else {
       const b = board(level.b) || M.boards[0];
       h = boardSummary(b) + boardSettings(b) + '<p class="note">Click a part or block to inspect it.</p>';
-      el.innerHTML = h; mountBoardSettings(b);
+      el.innerHTML = h; mountBoardSettings(b); bindLayoutButtons(el);
       return;
     }
     el.innerHTML = h;
@@ -495,7 +495,8 @@ function inspector(){
       ${p.datasheet && p.datasheet !== "~" ? `<tr><td class="sub">Datasheet</td><td class="mono" style="word-break:break-all">${esc(p.datasheet)}</td></tr>` : ""}
       <tr><td class="sub">Mapping rule</td><td>${esc(p.rule || "none")}</td></tr>
       ${p.flag ? `<tr><td class="sub">Note</td><td>${esc(p.flag)}</td></tr>` : ""}
-      ${p.blocks.length ? `<tr><td class="sub">Blocks</td><td>${p.blocks.map(b => esc(b.name) + " (" + esc(b.cls) + ")").join(", ")}</td></tr>` : ""}</table>`;
+      ${p.blocks.length ? `<tr><td class="sub">Blocks</td><td>${p.blocks.map(b => esc(b.name) + " (" + esc(b.cls) + ")").join(", ")}</td></tr>` : ""}</table>
+      ${board(sel.b)?.pcb && p.pcb ? `<div class="row"><button class="btn" data-layout="${esc(sel.b)}" data-ref="${esc(p.ref)}">Show ${esc(p.ref)} on the board</button></div>` : ""}`;
     const mapped = (board(sel.b)?.models || {})[p.ref] !== undefined;
     if (p.kind === "needs" || p.kind === "fixture" || mapped || modelOpen === sel.b + "." + p.ref){ h += needsPanel(p); mounts.push(() => mountNeeds(p)); }
     else if (p.kind !== "port") h += `<p class="note"><button class="btn" id="chmodel">Give ${esc(p.ref)} a different model</button></p>`;
@@ -528,6 +529,7 @@ function inspector(){
     if (l.blocks.length){ const c = M.via_classes?.[l.blocks[0]] || l.via?.block; if (c && M.classes[c]){ h += classSection(c, null); mounts.push(() => mountClass(c)); } }
   }
   el.innerHTML = h;
+  bindLayoutButtons(el);
   if ($("chmodel")) $("chmodel").onclick = () => { modelOpen = sel.b + "." + sel.ref; inspector(); };
   if ($("goin")) $("goin").onclick = () => { level = {k: "board", b: sel.b}; sel = null; tab = "System"; render(); };
   if ($("unlink")) $("unlink").onclick = async () => { try { await api("remove_link", {index: sel.i}); sel = null; toast("Link removed", true); await reload(); } catch (e) { toast(e.message); } };
@@ -596,7 +598,33 @@ function boardSummary(b){
     ${b.parts.length ? `<h3>Parts by how they were filled</h3><table>${Object.entries(cnt).map(([k, v]) => `<tr><td>${chip(k)}</td><td class="num">${v}</td></tr>`).join("")}</table>` : ""}
     ${b.attached.length ? `<details${b.attached.length <= 8 ? " open" : ""}><summary><h3 style="display:inline">Blocks the project adds (${b.attached.length})</h3></summary><table>${b.attached.map(a => `<tr><td>${esc(a.name)}</td><td class="sub">${esc(a.cls)}</td></tr>`).join("")}</table></details>` : ""}
     <h3>Ports</h3>${Object.keys(b.ports || {}).length ? `<table>${Object.entries(b.ports).sort((a, c) => nat(a[0], c[0])).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="sub">${plural(Object.keys(v).length, "pin")}</td></tr>`).join("")}</table>` : '<p class="note">None.</p>'}
-    ${b.pcb ? `<h3>Files</h3><p class="mono">${esc(shortPath(b.pcb))}</p>${b.sch ? `<p class="mono">${esc(shortPath(b.sch))}</p>` : ""}` : ""}`;
+    ${b.pcb ? `<h3>Files</h3><p class="mono">${esc(shortPath(b.pcb))}</p>${b.sch ? `<p class="mono">${esc(shortPath(b.sch))}</p>` : ""}
+      <div class="row"><button class="btn" data-layout="${esc(b.name)}">Open the board layout</button><span class="note">The copper from the PCB file: hover a track for its impedance, delay and resistance.</span></div>` : ""}`;
+}
+/* the real board (its .kicad_pcb) in the viewer, before or without a run (M7 stage H) */
+async function boardView(bname, ref){
+  const b = board(bname);
+  if (!b || !b.pcb) { toast("This board has no PCB file"); return; }
+  const m = $("modal");
+  m.innerHTML = `<div class="dlg board"><div class="pad row"><b>${esc(bname)}</b><span class="note">${ref ? `${esc(ref)} is outlined. ` : ""}Board: pick Trace impedance, delay or resistance to colour the tracks. The first time, each track's cross-section is solved (a few minutes on a large board) and saved for later.</span><span class="grow"></span><button class="btn" id="bvclose">Close</button></div><div class="pad sub" id="bvwait">Reading ${esc(shortPath(b.pcb))}…</div></div>`;
+  m.hidden = false;
+  $("bvclose").onclick = () => { m.hidden = true; m.innerHTML = ""; };
+  try {
+    const res = await fetch("/api/load", {method: "POST", headers: {...H, "Content-Type": "application/json"}, body: JSON.stringify({path: b.pcb, board: true})});
+    const j = await res.json(); if (j.error) throw new Error(j.error);
+    for (let i = 0; i < 240; i++){
+      const st = await (await fetch("/api/status")).json();
+      if (st.state === "ready") break;
+      if (st.state === "error") throw new Error(st.message);
+      await new Promise(ok => setTimeout(ok, 250));
+    }
+    viewerRun = null;  // the viewer now shows this board, not a run
+    if (m.hidden || !$("bvwait")) return;
+    $("bvwait").outerHTML = `<iframe src="/?${ref ? "focus=" + encodeURIComponent(ref) : ""}" title="Board layout of ${esc(bname)}"></iframe>`;
+  } catch (e) { if ($("bvwait")) $("bvwait").textContent = e.message; }
+}
+function bindLayoutButtons(el){
+  el.querySelectorAll("[data-layout]").forEach(e => e.onclick = () => boardView(e.dataset.layout, e.dataset.ref || ""));
 }
 
 /* ---------------------------------------------------------------- give a part a model */
@@ -972,7 +1000,7 @@ function testsPage(){
     ${M.error ? `<p class="err">The project does not build: ${esc(M.error)}</p>` : ""}
     <div class="cards" style="margin-top:10px">${testOrder().map(([k, t, why]) => `<div class="card"${why ? ' style="opacity:.55"' : ""}><b>${esc(t.title)}</b><p class="note">${esc(t.doc)}</p>
       ${why ? `<p class="note" style="color:var(--k-needs)">${esc(why)}</p>` : ""}
-      <table>${Object.entries(t.params).map(([pk, p]) => `<tr><td class="sub">${esc(p.label)}</td><td><div class="row" style="margin:0;flex-wrap:nowrap"><input class="txt" id="tp-${k}-${pk}" data-tp="${k}.${pk}" value="${esc(testVals[k + "." + pk] ?? testDefault(k, pk, p))}" size="18"${pk === "ports" || pk === "nets" ? ` list="netlist" placeholder="${esc(netHint())}"` : pk.startsWith("run_") ? ' list="runlist" placeholder="a transient run id"' : ""}>${pk === "reference" ? `<button class="btn" data-browse="tp-${k}-${pk}">Browse…</button>` : ""}</div></td></tr>`).join("")}</table>
+      <table>${Object.entries(t.params).map(([pk, p]) => `<tr><td class="sub">${esc(p.label)}</td><td><div class="row" style="margin:0;flex-wrap:nowrap">${p.choices ? `<select class="txt" id="tp-${k}-${pk}" data-tp="${k}.${pk}">${Object.entries(p.choices).map(([v, l]) => `<option value="${esc(v)}"${(testVals[k + "." + pk] ?? testDefault(k, pk, p)) === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>` : `<input class="txt" id="tp-${k}-${pk}" data-tp="${k}.${pk}" value="${esc(testVals[k + "." + pk] ?? testDefault(k, pk, p))}" size="18"${pk === "ports" || pk === "nets" ? ` list="netlist" placeholder="${esc(netHint())}"` : pk.startsWith("run_") ? ' list="runlist" placeholder="a transient run id"' : ""}>`}${pk === "reference" ? `<button class="btn" data-browse="tp-${k}-${pk}">Browse…</button>` : ""}</div></td></tr>`).join("")}</table>
       <div class="row"><button class="btn pri" data-run="${k}"${busy || M.error || why ? " disabled" : ""}${busy ? ' title="One run at a time: wait for the run in progress or cancel it"' : ""}>Run</button></div></div>`).join("")}
       ${runSettings()}</div>
     <datalist id="runlist">${RUNS.filter(r => (r.files || []).includes("result.qres")).map(r => `<option value="${esc(r.id)}">`).join("")}</datalist>
@@ -989,7 +1017,7 @@ function allNets(){
 }
 function netHint(){ const n = allNets().filter(x => !isRail(x.split("/").pop())); return n.length > 1 ? `e.g. ${n[0]}, ${n[1]}` : "net names"; }
 function mountTests(){
-  document.querySelectorAll("[data-tp]").forEach(i => i.oninput = () => testVals[i.dataset.tp] = i.value);
+  document.querySelectorAll("[data-tp]").forEach(i => i.oninput = i.onchange = () => testVals[i.dataset.tp] = i.value);
   if ($("cancelrun")) $("cancelrun").onclick = cancelRun;
   document.querySelectorAll("#view [data-browse]").forEach(b => b.onclick = () => browse(b.dataset.browse, false));
   if ($("tomlopen2")) $("tomlopen2").onclick = () => tomlEditor();
@@ -1040,6 +1068,7 @@ function runSummary(r){
   if (r.status === "cancelled") return `<p class="note">Cancelled after ${r.seconds} s; nothing was saved.</p>`;
   const s = r.summary || {};
   if (r.test === "transient") return `<p class="sub">${s.steps} steps to ${fmt(s.stop_s)}s, ${s.nets} signals saved, ${r.seconds} s to run.</p>
+    ${s.layout ? `<p class="note">Board copper in the circuit: ${plural(s.layout.nets, "signal net")} as routed traces, ${plural(s.layout.power, "power net")} as plane resistance, ${plural(s.layout.skipped, "net")} left as single nodes. In the board view, pick <b>Signals along the routes</b> or <b>Plane voltage drop</b>.</p>` : ""}
     <div class="row"><button class="btn pri" id="openview">Open waveforms and board</button><span class="note">Signals, the board coloured by net, analysis and export.</span></div><div id="viewer"></div>
     ${s.sources.length ? `<h3>Sources</h3><table><tr><th>Source</th><th>Average</th><th>Peak</th></tr>${s.sources.map(x => `<tr><td>${esc(x.name)}</td><td class="num">${fmtA(x.avg_a)}</td><td class="num">${fmtA(x.peak_a)}</td></tr>`).join("")}</table>` : ""}
     ${s.uart_received.length ? `<h3>UART bytes received</h3><table><tr><th>Receiver</th><th>Bytes</th><th>First bytes</th></tr>${s.uart_received.map(x => `<tr><td>${esc(x.name)}</td><td class="num">${x.bytes}</td><td class="mono">${esc(x.hex)}</td></tr>`).join("")}</table>` : ""}
@@ -1062,6 +1091,15 @@ function runSummary(r){
     <table style="max-width:1100px"><tr><th>Rate</th><th>Carrier</th><th>fc</th><th>|S21|</th><th>EVM, no noise</th><th>Eb/N0</th><th>Filtering (ISI) loss</th><th>Noise-figure loss</th><th>Total loss</th><th></th></tr>${s.rows.map(x => `<tr><td class="num">${fmt(x.rate)}sym/s</td><td>${esc(x.position)}</td><td class="num">${fmt(x.fc)}Hz</td><td class="num">${db(x.gain_db)}</td><td class="num">${x.evm_db.toFixed(1)} dB</td><td class="num"><b>${Number.isFinite(x.ebn0_db) ? db(x.ebn0_db) : "not reached"}</b></td><td class="num">${db(x.isi_loss_db)}</td><td class="num">${db(x.nf_loss_db)}</td><td class="num">${db(x.total_loss_db)}</td><td class="sub"${x.unknown_data ? ' title="The signal reaches past the S-parameter data, where the files are held flat; this row depends on that"' : ""}>${x.unknown_data ? "past the data" : ""}</td></tr>`).join("")}</table>
     ${s.rows.some(x => x.unknown_data) ? '<p class="note">Rows marked "past the data" use frequencies outside an S-parameter file; there the file is held at its edge value, so treat those rows as estimates.</p>' : ""}
     ${berChart(s)}`;
+  }
+  if (r.test === "layout_effect"){
+    const top = s.pins.slice(0, 12), skippedN = Object.keys(s.skipped || {}).length;
+    return `<p class="sub">${esc({traces: "Signal traces", "traces+power": "Signal traces and power planes"}[s.layout] || s.layout)}: ${plural(s.modelled.length, "net")} with routed traces${s.power_nets.length ? `, power ${s.power_nets.map(esc).join(", ")} as plane resistance` : ""}; ${plural(skippedN, "net")} left as single nodes. Ideal wires took ${s.seconds_off.toFixed(0)} s (${s.steps_off} steps), board copper ${s.seconds_on.toFixed(0)} s (${s.steps_on} steps).</p>
+    <h3>Signal pins, largest change first</h3>
+    ${top.length ? `<table><tr><th>Pin</th><th>Net</th><th>Largest difference</th><th>After the trace delay</th><th>Net p-p</th></tr>${top.map(x => `<tr><td>${esc(x.pin)}</td><td>${esc(x.net)}</td><td class="num">${fmt(x.max_dV)}V</td><td class="num" title="Difference left after letting the copper run slide up to ±${fmt(x.slide_s)}s, the net's trace delay">${fmt(x.tube_dV)}V</td><td class="num">${fmt(x.pp_V)}V</td></tr>`).join("")}</table>${s.pins.length > top.length ? `<p class="note">${s.pins.length - top.length} more pins in the report.</p>` : ""}` : '<p class="note">No pin of a modelled net to compare.</p>'}
+    ${s.power.length ? `<h3>Supply at the power pins</h3><table><tr><th>Pin</th><th>Net</th><th>Copper resistance</th><th>Lowest</th><th>Average</th><th>Largest drop</th></tr>${s.power.slice(0, 12).map(x => `<tr><td>${esc(x.pin)}</td><td>${esc(x.net)}</td><td class="num">${(x.R_ohm * 1e3).toFixed(2)} mΩ</td><td class="num">${x.min_V.toFixed(4)} V</td><td class="num">${x.mean_V.toFixed(4)} V</td><td class="num">${x.drop_max_V === null ? "–" : (x.drop_max_V * 1e3).toFixed(2) + " mV"}</td></tr>`).join("")}</table>` : ""}
+    ${s.chart ? `<h3>${esc(s.chart.net)}</h3>${timeChart(s.chart.series)}` : ""}
+    <div class="row" style="margin-top:10px"><button class="btn pri" id="openview">Open the board-copper run</button><span class="note">Waveforms and the board; pick Signals along the routes or Plane voltage drop in Board.</span></div><div id="viewer"></div>`;
   }
   if (r.test === "sparams") return `<p class="sub">Ports ${s.ports.map(esc).join(", ")}, z0 ${s.z0} Ω, ${s.freqs.length} points; saved as <span class="mono">${esc(r.files[0])}</span>.</p>${dbChart(s)}`;
   return "";

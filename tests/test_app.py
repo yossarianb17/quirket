@@ -172,7 +172,7 @@ def test_tests_step_runs_and_lists_results(app):
         '[[board]]\nname = "a"\ntouchstone = "thru.s2p"\n\n[[board]]\nname = "b"\ntouchstone = "thru.s2p"\n\n'
         '[[link]]\nfrom = "a.P2"\nto = "b.P1"\n\n[run]\nstop = 2e-6\n')
     call("/api/app/open", {"path": str(ws)})
-    assert {"transient", "sparams", "verify", "verify_sparams", "ber", "compare"} == set(call("/api/app/tests"))
+    assert {"transient", "sparams", "verify", "verify_sparams", "ber", "compare", "layout_effect"} == set(call("/api/app/tests"))
     m = _wait(call, call("/api/app/run", {"test": "transient", "params": {"stop": "auto"}})["id"])
     assert m["status"] == "done", m.get("error")
     assert m["files"] == ["result.qres"] and (Path(m["dir"]) / "result.qres").exists()
@@ -444,3 +444,94 @@ def test_ber_through_two_thrus_is_the_ideal_curve_and_its_report(app):
     bad = _wait(call, call("/api/app/run", {"test": "ber", "params": {"ports": "a/P1", "rates": "1e6"}})["id"])
     assert "input net and the output net" in bad["error"]
     assert "Status failed" in call("/api/app/report", {"id": bad["id"]})["html"]
+
+
+MINI = ROOT / "tests" / "fixtures" / "kicad_mini"
+
+
+def _mini_ws(tmp):
+    ws = tmp / "mini"
+    (ws / "kicad").mkdir(parents=True)
+    for f in ("mini.kicad_pcb", "mini.net"):
+        shutil.copy(MINI / f, ws / "kicad" / f)
+    (ws / "quirket.toml").write_text('[board]\nnetlist = "kicad/mini.net"\npcb = "kicad/mini.kicad_pcb"\n\n'
+                                     '[[supply]]\nname = "V5"\nnet = "+5V"\nvolts = 5.0\n\n[run]\nstop = 20e-9\n')
+    return ws
+
+
+def test_board_copper_in_a_run_and_its_effect(app):
+    """Stage H: the transient's Board copper option, and the on/off comparison test."""
+    call, tmp, _ = app
+    ws = _mini_ws(tmp)
+    call("/api/app/open", {"path": str(ws)})
+    t = call("/api/app/tests")
+    assert set(t["transient"]["params"]["layout"]["choices"]) == {"project", "off", "traces", "traces+power"}
+    m = _wait(call, call("/api/app/run", {"test": "transient", "params": {"layout": "traces"}})["id"])
+    assert m["status"] == "done", m.get("error")
+    assert m["summary"]["layout"]["nets"] >= 1 and "layout.json" in m["files"]
+    lay = json.loads((Path(m["dir"]) / "layout.json").read_text())
+    sec = lay["nets"]["SIG"]["sections"]
+    assert sec and all(s["nodes"][0] == s["a"] and s["nodes"][-1] == s["b"] for s in sec)
+    assert lay["nets"]["SIG"]["pins"]["R2.1"] == "SIG@R2.1"
+    off = _wait(call, call("/api/app/run", {"test": "transient", "params": {"layout": "off"}})["id"])
+    assert off["summary"]["layout"] is None
+    e = _wait(call, call("/api/app/run", {"test": "layout_effect", "params": {"layout": "traces+power"}})["id"])
+    assert e["status"] == "done", e.get("error")
+    s = e["summary"]
+    assert "SIG" in s["modelled"] and s["pins"] and s["pins"][0]["net"] == "SIG"
+    # a 2:1 divider held at DC: a few mm of copper moves it by microvolts
+    assert all(p["max_dV"] < 1e-3 for p in s["pins"])
+    assert s["chart"]["series"].keys() == {"ideal wires", "board copper"}
+    r = call("/api/app/report", {"id": e["id"]})
+    assert "Signal pins" in r["html"] and "SIG" in r["html"]
+    bad = _wait(call, call("/api/app/run", {"test": "transient", "params": {"layout": "sideways"}})["id"])
+    assert "choose project, off, traces" in bad["error"]
+
+
+def test_board_view_before_a_run_and_trace_map(app):
+    """Stage H: a board shown on its own, and each track's Z0, delay and resistance."""
+    import time
+
+    from quirket.io.kicad_pcb import read_pcb
+    from quirket.layout.stackup import Stackup, cross_section, line_params
+    from quirket.viewer.layoutview import load_lines, track_row
+
+    call, tmp, _ = app
+    ws = _mini_ws(tmp)
+    pcb_path = ws / "kicad" / "mini.kicad_pcb"
+    assert "not a .kicad_pcb" in call("/api/load", {"path": str(ws / "quirket.toml"), "board": True})["error"]
+    call("/api/load", {"path": str(pcb_path), "board": True})
+    for _ in range(100):
+        if call("/api/status")["state"] == "ready":
+            break
+        time.sleep(0.05)
+    info = call("/api/info")
+    assert info["meta"]["board_only"] and info["has_pcb"] and {n["name"] for n in info["nets"]} <= {"GND"}
+    board = call("/api/board")
+    for _ in range(600):
+        m = call("/api/tracemap")
+        if m["state"] != "running":
+            break
+        time.sleep(0.1)
+    assert m["state"] == "done", m
+    assert len(m["tracks"]) == len(board["tracks"])
+    pcb = read_pcb(pcb_path)
+    st = Stackup.from_pcb(pcb)
+    cache = load_lines(ws, st)  # solved cross-sections land in the project's line cache
+    assert cache
+    # the page's numbers are the solver's, unit for unit (ps/mm, mohm/mm)
+    for i, t in enumerate(pcb.tracks):
+        row = m["tracks"][i]
+        if not t.net:
+            assert row is None
+            continue
+        from quirket.layout.graph import Segment
+
+        lp = line_params(st, cross_section(pcb, st, Segment(t.net, t.layer, t.width, "", "", t.length,
+                                                            t.x1, t.y1, t.x2, t.y2, t.mid)), cache)
+        assert row == track_row(pcb, st, t, cache)
+        if lp is not None:
+            assert row["z0"] == pytest.approx(lp.z0, abs=0.006)
+            assert row["td"] == pytest.approx(lp.delay * 1e9, abs=6e-4)
+            assert row["r"] == pytest.approx(lp.r_dc, abs=6e-4)
+    assert m["range"]["z0"] is not None

@@ -209,6 +209,24 @@ class ViewerData:
                 "zones": zones, "outline": outline, "bbox": bbox,
                 "board_to_sim": self.board_to_sim, "layout": self.layout()}
 
+    layout_run = None  # what the layout step put in this run's circuit (layout.json), if anything
+
+    def routes(self) -> dict:
+        """The run's board copper: per net its sections (circuit nodes in order along the copper,
+        and the copper itself when the layout step gives it), power nets and skipped nets."""
+        return self.layout_run or {}
+
+    def trace_map(self, start: bool = True) -> dict:
+        """Per-track Z0, delay and resistance (`quirket.viewer.layoutview.TraceMap`), with
+        progress while the cross-sections are being solved."""
+        if self.pcb is None:
+            return {"state": "error", "error": "no PCB with this result"}
+        if getattr(self, "_trace_map", None) is None:
+            from quirket.viewer.layoutview import TraceMap, project_root_of
+
+            self._trace_map = TraceMap(self.pcb, project_root_of(self.pcb.source))
+        return self._trace_map.get(start)
+
     def layout(self) -> dict:
         """Per-net routed copper from the M5 net graph (lengths in mm), and pair skews."""
         if self.pcb is None:

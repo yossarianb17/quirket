@@ -30,8 +30,25 @@ import numpy as np
 TESTS = {
     "transient": {"title": "Transient run",
                   "doc": "Run the project in time (digital, analog and RF on one timeline) and "
-                         "save every signal. Reports supply currents and UART bytes.",
-                  "params": {"stop": {"label": "Stop time (s)", "default": "auto"}}},
+                         "save every signal. Reports supply currents and UART bytes. Board "
+                         "copper puts the routed traces (and power planes) of the PCB into the "
+                         "circuit; the board view then shows signals along the routes.",
+                  "params": {"stop": {"label": "Stop time (s)", "default": "auto"},
+                             "layout": {"label": "Board copper", "default": "project",
+                                        "choices": {"project": "As quirket.toml says",
+                                                    "off": "Off (ideal wires)",
+                                                    "traces": "Signal traces",
+                                                    "traces+power": "Signal traces and power planes"}}}},
+    "layout_effect": {"title": "Board copper effect",
+                      "doc": "Run the board twice, with ideal wires and with its routed copper "
+                             "(traces, and power planes if chosen), and report what the copper "
+                             "changes: at every pin of a modelled net the largest difference and "
+                             "the difference left after allowing the trace delay, and the supply "
+                             "drop at each power pin. Single-board projects with a PCB file.",
+                      "params": {"layout": {"label": "Board copper", "default": "traces+power",
+                                            "choices": {"traces": "Signal traces",
+                                                        "traces+power": "Signal traces and power planes"}},
+                                 "stop": {"label": "Stop time (s)", "default": "auto"}}},
     "sparams": {"title": "S-parameters",
                 "doc": "Small-signal S-parameters between nets you pick, each terminated in "
                        "z0 (needs analog or RF blocks between them).",
@@ -104,6 +121,58 @@ def _num(v, name, cast=float):
         raise ValueError(f"{name}: expected a number, got {v!r}") from None
 
 
+def _set_layout(pr, choice):
+    """Board copper for this run: "project" leaves quirket.toml's [layout] as it is."""
+    choice = str(choice or "project").strip()
+    if choice == "project":
+        return
+    if choice not in ("off", "traces", "traces+power"):
+        raise ValueError(f"layout: {choice!r}; choose project, off, traces or traces+power")
+    if not hasattr(pr, "layout_override"):
+        raise ValueError("Board copper works on a single-board project with a PCB file; this is a "
+                         "system of boards (set [layout] in each board's own project instead)")
+    if choice == "off":
+        pr.layout_override = {}
+        return
+    if pr.file("pcb") is None:
+        raise ValueError("Board copper needs the board's PCB file ([board] pcb = ...)")
+    base = {k: v for k, v in (pr.config.get("layout") or {}).items() if k not in ("nets", "power", "enabled")}
+    pr.layout_override = {**base, "nets": "all", "power": "all" if choice == "traces+power" else []}
+
+
+def layout_json(pr) -> dict | None:
+    """What the layout step put in the circuit, for the board view (signals along routes, plane
+    drop) and the run summary. None when the run had no board copper."""
+    rep = getattr(pr, "layout", None)
+    if rep is None:
+        return None
+    if hasattr(rep, "to_dict"):  # M5 stage D: sections with their segment geometry
+        return rep.to_dict()
+    from quirket.layout.netlist import TraceNetwork
+
+    nets = {}
+    for q, m in rep.models.items():
+        tn = TraceNetwork("x", m)
+        nets[q] = {"pins": {f"{r}.{p}": n for (r, p), n in m.pin_nodes.items()},
+                   "sections": [{"a": s.a, "b": s.b, "length_mm": s.length, "r": s.r, "l": s.l,
+                                 "c": s.c, "z0": s.z0 if s.c > 0 else None, "td": s.td,
+                                 "layers": list(s.layers), "cells": tn.cells(s),
+                                 "nodes": [s.a, *(f"{q}~s{k}.{i}" for i in range(1, tn.cells(s))), s.b]}
+                                for k, s in enumerate(m.sections)],
+                   "notes": list(m.notes)}
+    power = {q: {"pins": {f"{r}.{p}": n for (r, p), n in pm.pin_nodes.items()},
+                 "resistors": [[a, b, r] for a, b, r in pm.resistors], "cells": pm.cells,
+                 "notes": list(pm.notes)} for q, pm in rep.power.items()}
+    return {"nets": nets, "power": power, "skipped": dict(rep.skipped)}
+
+
+def _layout_counts(lay):
+    if not lay:
+        return None
+    return {"nets": len(lay.get("nets", {})), "power": len(lay.get("power", {})),
+            "skipped": len(lay.get("skipped", {}))}
+
+
 def run_transient(project_path: Path, out: Path, params: dict) -> dict:
     from quirket import project as qp
 
@@ -111,7 +180,13 @@ def run_transient(project_path: Path, out: Path, params: dict) -> dict:
     stop = params.get("stop", "auto")
     if stop not in ("", "auto", None):
         pr.config = {**pr.config, "run": {**pr.config.get("run", {}), "stop": _num(stop, "stop")}}
+    _set_layout(pr, params.get("layout"))
     circuit, r = pr.run(save_to=out / "result.qres")
+    lay = layout_json(pr)
+    files = ["result.qres"]
+    if lay is not None:
+        (out / "layout.json").write_text(json.dumps(lay))
+        files.append("layout.json")
     sources = []
     for name, blk in circuit.blocks.items():
         if type(blk).__name__ == "VSource" and f"#i:{name}" in r._col:
@@ -131,9 +206,71 @@ def run_transient(project_path: Path, out: Path, params: dict) -> dict:
                 rx = getattr(ch, "received", None)
                 if isinstance(rx, (bytes, bytearray)):
                     got.append({"name": f"{name} UART{k}", "bytes": len(rx), "hex": bytes(rx[:32]).hex(" ")})
-    return {"files": ["result.qres"], "summary": {
+    return {"files": files, "summary": {
         "stop_s": r.stop, "steps": int(r.stats["steps"]), "nets": len(r._col),
-        "sources": sources, "uart_sent": sent, "uart_received": got}}
+        "sources": sources, "uart_sent": sent, "uart_received": got,
+        "layout": _layout_counts(lay)}}
+
+
+def run_layout_effect(project_path: Path, out: Path, params: dict) -> dict:
+    """The project with ideal wires and with its board copper; what the copper changes."""
+    from quirket import project as qp
+    from quirket.compare import tube_error
+
+    choice = str(params.get("layout") or "traces+power")
+    if choice not in ("traces", "traces+power"):
+        raise ValueError("layout: choose traces or traces+power")
+    stop = params.get("stop", "auto")
+    runs = {}
+    for tag, how, name in (("off", "off", "layout_off.qres"), ("on", choice, "result.qres")):
+        pr = qp.load(project_path)
+        if stop not in ("", "auto", None):
+            pr.config = {**pr.config, "run": {**pr.config.get("run", {}), "stop": _num(stop, "stop")}}
+        _set_layout(pr, how)
+        t0 = time.time()
+        _c, r = pr.run(save_to=out / name)
+        runs[tag] = (pr, r, time.time() - t0)
+    pr_on, r_on, s_on = runs["on"]
+    _pr_off, r_off, s_off = runs["off"]
+    lay = layout_json(pr_on) or {"nets": {}, "power": {}, "skipped": {}}
+    (out / "layout.json").write_text(json.dumps(lay))
+    pins = []
+    for q, m in pr_on.layout.models.items():
+        if q not in r_off._col:
+            continue
+        b = r_off.v(q)
+        slide = max(sum(s.td for s in m.sections), 50e-12)  # at most the whole net's delay
+        for (ref, pin), node in sorted(m.pin_nodes.items()):
+            if node not in r_on._col:
+                continue
+            a = r_on.v(node)
+            t = np.union1d(a.t, b.t)
+            pins.append({"pin": f"{ref}.{pin}", "net": q, "node": node,
+                         "max_dV": float(np.max(np.abs(a.at(t) - b.at(t)))),
+                         "tube_dV": float(tube_error(a, b, slide)), "slide_s": slide,
+                         "pp_V": float(b.max - b.min)})
+    pins.sort(key=lambda x: -x["max_dV"])
+    power = []
+    for q, pm in pr_on.layout.power.items():
+        nom = r_off.v(q) if q in r_off._col else None
+        for (ref, pin), node in sorted(pm.pin_nodes.items()):
+            if node == q or node not in r_on._col:
+                continue
+            w = r_on.v(node)
+            power.append({"pin": f"{ref}.{pin}", "net": q, "node": node, "R_ohm": pm.resistance(q, node),
+                          "min_V": float(w.y.min()), "mean_V": float(w.y.mean()),
+                          "drop_max_V": float(np.max(nom.at(w.t) - w.y)) if nom is not None else None})
+    power.sort(key=lambda x: -(x["drop_max_V"] or 0))
+    chart = None
+    if pins:
+        w = pins[0]
+        chart = {"net": f"{w['pin']} ({w['net']})",
+                 "series": {"ideal wires": _trace(r_off.v(w["net"])), "board copper": _trace(r_on.v(w["node"]))}}
+    return {"files": ["result.qres", "layout_off.qres", "layout.json"], "summary": {
+        "layout": choice, "modelled": sorted(lay["nets"]), "power_nets": sorted(lay["power"]),
+        "skipped": lay["skipped"], "pins": pins, "power": power, "chart": chart,
+        "seconds_off": s_off, "seconds_on": s_on,
+        "steps_off": int(r_off.stats["steps"]), "steps_on": int(r_on.stats["steps"])}}
 
 
 def run_sparams(project_path: Path, out: Path, params: dict) -> dict:
@@ -384,7 +521,7 @@ def run_compare(project_path: Path, out: Path, params: dict) -> dict:
                                          "A": _trace(res["run_a"].v(show)), "B": _trace(res["run_b"].v(show))}}}}
 
 
-RUNNERS = {"ber": run_ber, "transient": run_transient, "sparams": run_sparams, "verify": run_verify,
+RUNNERS = {"layout_effect": run_layout_effect, "ber": run_ber, "transient": run_transient, "sparams": run_sparams, "verify": run_verify,
            "verify_sparams": run_verify_sparams, "compare": run_compare}
 
 

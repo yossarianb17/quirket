@@ -92,6 +92,11 @@ def _summary(m: dict) -> str:
         return f"<p class='bad'>Status {esc(m.get('status'))}: {esc(m.get('error', ''))}</p>"
     if t == "transient":
         out = f"<p>{s['steps']} steps to {si(s['stop_s'], 's')}, {s['nets']} signals saved in result.qres.</p>"
+        if s.get("layout"):
+            lc = s["layout"]
+            out += (f"<p>Board copper in the circuit: {lc['nets']} signal nets as routed traces, "
+                    f"{lc['power']} power nets as plane resistance, {lc['skipped']} nets left as "
+                    "single nodes (layout.json).</p>")
         if s.get("sources"):
             out += "<h2>Sources</h2>" + table(["Source", "Average", "Peak"], [
                 [esc(x["name"]), si(x["avg_a"], "A"), si(x["peak_a"], "A")] for x in s["sources"]])
@@ -126,6 +131,30 @@ def _summary(m: dict) -> str:
             out += f"<p>Run A {esc(s['run_a'])}, run B {esc(s['run_b'])}.</p>"
             out += table(["Net", "Largest difference", f"With ±{si(s['slide_s'], 's')} slide"], [
                 [esc(x["net"]), si(x["max_abs_V"], "V"), si(x["tube_err_V"], "V")] for x in s["nets"]])
+        ch = s.get("chart")
+        if ch:
+            out += f"<h2>{esc(ch['net'])}</h2>" + chart(
+                {k: ([p[0] for p in v], [p[1] for p in v]) for k, v in ch["series"].items()}, "time (s)", "V")
+        return out
+    if t == "layout_effect":
+        out = (f"<p>{esc(s['layout'])}: {len(s['modelled'])} nets with routed traces"
+               + (f", power {esc(', '.join(s['power_nets']))} as plane resistance" if s["power_nets"] else "")
+               + f"; {len(s['skipped'])} nets left as single nodes. Ideal wires {s['seconds_off']:.0f} s "
+               f"({s['steps_off']} steps), board copper {s['seconds_on']:.0f} s ({s['steps_on']} steps).</p>")
+        if s["pins"]:
+            out += "<h2>Signal pins</h2>" + table(
+                ["Pin", "Net", "Largest difference", "After the trace delay", "Slide", "Net p-p"], [
+                    [esc(x["pin"]), esc(x["net"]), si(x["max_dV"], "V"), si(x["tube_dV"], "V"),
+                     si(x["slide_s"], "s"), si(x["pp_V"], "V")] for x in s["pins"]])
+        if s["power"]:
+            out += "<h2>Supply at the power pins</h2>" + table(
+                ["Pin", "Net", "Copper resistance", "Lowest", "Average", "Largest drop"], [
+                    [esc(x["pin"]), esc(x["net"]), si(x["R_ohm"], "Ω"), f"{x['min_V']:.5f} V",
+                     f"{x['mean_V']:.5f} V", "–" if x["drop_max_V"] is None else si(x["drop_max_V"], "V")]
+                    for x in s["power"]])
+        if s.get("skipped"):
+            out += "<h2>Nets left as single nodes</h2>" + table(["Net", "Why"], [
+                [esc(k), esc(v)] for k, v in sorted(s["skipped"].items())])
         ch = s.get("chart")
         if ch:
             out += f"<h2>{esc(ch['net'])}</h2>" + chart(

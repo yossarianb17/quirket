@@ -11,6 +11,7 @@ const S = {
   colorIdx: 0, board: null, values: null, vcolor: false, vsel: false, onlySel: false, layersOn: {}, flip: false,
   view: null, sim2board: {}, hover: null, showRefs: true, open: new Set(), zsel: null,
   showLabels: true, labelOff: {}, labelRects: [],
+  tmode: null, tmap: null, focus: null, routes: null, rmode: null, plane: null,
 };
 // per-viewer conveniences (pane sizes, open groups); the page works without them
 const store = {
@@ -577,7 +578,7 @@ function setupWaveEvents() {
       const t = Math.max(S.t0, Math.min(S.t1, xt(x, w)));
       S[drag.mode] = t;
       drawWaves();
-      if (drag.mode === "cursorA" && S.vcolor) loadValues();
+      if (drag.mode === "cursorA") boardFollow();
       if (drag.mode === "cursorA") drawSnap();
     } else if (drag.mode === "rowh") {
       const r = S.rows[drag.row];
@@ -622,7 +623,7 @@ function clickWaves(x, y, shift) {
   }
   if (idx >= 0) S.sel = idx;
   const t = xt(x, w);
-  if (shift) S.cursorB = t; else { S.cursorA = t; if (S.vcolor) loadValues(); drawSnap(); }
+  if (shift) S.cursorB = t; else { S.cursorA = t; boardFollow(); drawSnap(); }
   drawWaves(); drawBoard();
 }
 
@@ -767,6 +768,9 @@ function netStyle(boardNet) {
   const sn = simNet(boardNet);
   const row = sn !== undefined ? S.rows.find((r) => baseNet(r.net) === sn) : null;
   if (S.onlySel && !row) return { color: null, alpha: 0, lit: false, hidden: true };
+  if (S.tmode) return { color: null, alpha: 0.2, lit: false };  // tracks get their own colours
+  if (S.rmode === "plane") return { color: null, alpha: 0.2, lit: false };
+  if (S.rmode === "route" && sn !== undefined && S.routes.nets[sn]) return { color: null, alpha: 0.12, lit: false, routed: true };
   if (S.rfmode) {  // RF power at cursor A, strongest carrier; everything else dim
     const p = S.values && S.values.rf && sn !== undefined ? S.values.rf[sn] : undefined;
     if (p !== undefined) return { color: rfColor(p), alpha: 0.95, lit: p > S.rfrange[0] };
@@ -796,7 +800,7 @@ function rfColor(p) {
   return `rgb(${c[0]},${c[1]},${c[2]})`;
 }
 function voltColor(v) {
-  const [lo, hi] = S.vrange || [0, 1];
+  const [lo, hi] = (S.rmode === "route" ? S.vrangeRoute : S.vrange) || [0, 1];
   const f = Math.max(0, Math.min(1, (v - lo) / (hi - lo || 1)));
   const c = voltRGB(f);
   return `rgb(${c[0]},${c[1]},${c[2]})`;
@@ -821,7 +825,204 @@ function updateVRange() {
   S.vrange = [lo, hi];
 }
 
+// ------------------------------------------------------------------ trace map (M7 stage H)
+// Z0, delay and DC resistance per mm of every track, from the M5 cross-section solver. The
+// server solves each distinct cross-section once (shared with [layout] runs through the
+// project's line cache) and reports progress until the map is complete.
+const TMODES = { z0: { key: "z0", label: "Z0", unit: "Ω" }, td: { key: "td", label: "delay", unit: "ps/mm" },
+  rmm: { key: "r", label: "DC resistance", unit: "mΩ/mm" } };
+let tmapTimer = null;
+async function loadTraceMap() {
+  clearTimeout(tmapTimer);
+  const m = await api("/api/tracemap");
+  if (m.error && !m.state) m.state = "error";  // a saved page has no solver behind it
+  S.tmap = m;
+  if (m.state === "running" || m.state === "idle") tmapTimer = setTimeout(loadTraceMap, 700);
+  drawBoard();
+}
+function tmapColor(v) {
+  const r = S.tmap && S.tmap.range && S.tmap.range[TMODES[S.tmode].key];
+  if (!r) return "#888";
+  const f = Math.max(0, Math.min(1, (v - r[0]) / (r[1] - r[0] || 1)));
+  const c = voltRGB(f);
+  return `rgb(${c[0]},${c[1]},${c[2]})`;
+}
+function trackStyle(ti) {  // a track's colour in a trace-map mode, or null for the net style
+  if (!S.tmode) return null;
+  const row = S.tmap && S.tmap.tracks ? S.tmap.tracks[ti] : null;
+  if (!row) return { color: "#6c737c", alpha: 0.35, lit: false };
+  const v = row[TMODES[S.tmode].key];
+  if (v === null || v === undefined) return { color: "#6c737c", alpha: 0.6, lit: false };  // no reference plane
+  return { color: tmapColor(v), alpha: 0.95, lit: true };
+}
+function drawTraceLegend(ctx, w, h) {
+  const M = TMODES[S.tmode], bw = Math.min(220, w * 0.4), x = 10, y = h - 22;
+  ctx.globalAlpha = 1; ctx.fillStyle = "#101214cc"; ctx.fillRect(x - 6, y - 18, bw + 200, 36);
+  ctx.font = "11px system-ui"; ctx.fillStyle = "#c4c9d0"; ctx.textAlign = "left";
+  const m = S.tmap;
+  if (!m || m.state !== "done") {
+    const txt = !m ? "Loading the trace map…" : m.state === "error" ? `Trace map failed: ${m.error}`
+      : `Solving track cross-sections: ${m.done} of ${m.total} tracks (saved for next time)`;
+    ctx.fillText(txt, x, y + 4); return;
+  }
+  const r = m.range[M.key];
+  if (!r) { ctx.fillText(`No track has a ${M.label} (no reference plane anywhere)`, x, y + 4); return; }
+  const g = ctx.createLinearGradient(x, 0, x + bw, 0);
+  for (const f of [0, 0.25, 0.5, 0.75, 1]) { const c = voltRGB(f); g.addColorStop(f, `rgb(${c})`); }
+  ctx.fillStyle = g; ctx.fillRect(x, y, bw, 8);
+  ctx.fillStyle = "#c4c9d0";
+  const nd = M.key === "z0" ? 1 : 3;
+  ctx.fillText(`${r[0].toFixed(nd)} ${M.unit}`, x, y + 19);
+  ctx.textAlign = "right"; ctx.fillText(`${r[1].toFixed(nd)} ${M.unit}`, x + bw, y + 19);
+  ctx.textAlign = "center"; ctx.fillText(`Track ${M.label}`, x + bw / 2, y - 5);
+  ctx.textAlign = "left"; ctx.fillStyle = "#6c737c"; ctx.fillRect(x + bw + 14, y, 12, 8);
+  ctx.fillStyle = "#c4c9d0"; ctx.fillText(M.key === "r" ? "no data" : "no reference plane", x + bw + 30, y + 8);
+}
+function trackTip(ti) {
+  const row = S.tmap && S.tmap.tracks ? S.tmap.tracks[ti] : null;
+  if (!row) return S.tmap && S.tmap.state === "running" ? "<br><i>solving cross-sections…</i>"
+    : "<br><i>Board → Trace impedance shows Z0, delay and resistance</i>";
+  const kind = { microstrip: "microstrip", stripline: "stripline", embedded: "embedded line", none: "no reference plane" }[row.kind] || row.kind;
+  const planes = row.planes.filter(Boolean).join(" and ");
+  let t = `<br>${esc(kind)}${planes ? " over " + esc(planes) : ""}`;
+  if (row.z0 !== null) t += `<br>Z0 <b>${row.z0.toFixed(1)} Ω</b>, delay ${row.td.toFixed(2)} ps/mm (εeff ${row.er.toFixed(2)})`;
+  t += `<br>R ${row.r.toFixed(2)} mΩ/mm`;
+  t += `<br>this track: ${row.len.toFixed(2)} mm` + (row.td !== null ? `, ${(row.td * row.len).toFixed(1)} ps` : "") + `, ${(row.r * row.len).toFixed(2)} mΩ`;
+  if (row.cover !== null && row.cover < 1 && row.kind !== "none") t += `<br><i>plane under ${Math.round(row.cover * 100)} % of it</i>`;
+  return t;
+}
+
+// --------------------------------------------- board copper of a run (M7 stage H)
+// A run with board copper ([layout], or Board copper in the app) saves layout.json: per net its
+// sections, each with its circuit nodes in order along the copper ([a, cells..., b]) and the
+// copper itself. "Signals along the routes" colours each piece of track by the voltage at its
+// place on the line at cursor A (linear between the cell nodes); pads take their own node.
+function routeV(sec, f) {  // voltage at fraction f (0 at node a, 1 at node b) along a section
+  const ns = sec.nodes, n = ns.length - 1, x = Math.max(0, Math.min(1, f)) * n, i = Math.min(n - 1, Math.floor(x));
+  const va = S.values.v[ns[i]], vb = S.values.v[ns[i + 1]];
+  if (typeof va !== "number" || typeof vb !== "number") return typeof va === "number" ? va : vb;
+  return va + (vb - va) * (x - i);
+}
+function routeRange() {  // whole-run range of every node of the modelled nets: a fixed colour scale
+  let lo = Infinity, hi = -Infinity;
+  const base = (n) => n.split("@")[0].split("~")[0];
+  for (const n of S.info.nets) {
+    if (n.vmin === undefined || !S.routes.nets[base(n.name)]) continue;
+    lo = Math.min(lo, n.vmin); hi = Math.max(hi, n.vmax);
+  }
+  if (!isFinite(lo)) { lo = 0; hi = 5; }
+  if (hi - lo < 1e-6) { lo -= 0.5; hi += 0.5; }
+  return [lo, hi];
+}
+function drawRoutes(ctx, P, s) {
+  if (!S.values) return;
+  ctx.lineCap = "round";
+  for (const [net, m] of Object.entries(S.routes.nets)) {
+    if (S.onlySel && !S.rows.some((r) => baseNet(r.net) === net)) continue;
+    for (const sec of m.sections) {
+      const segs = sec.segments || [];
+      const total = segs.reduce((a, g) => a + (g.length_mm || Math.hypot(g.x2 - g.x1, g.y2 - g.y1)), 0) || 1;
+      let at = 0;
+      for (const g of segs) {
+        if (S.layersOn[g.layer] === false) { at += g.length_mm || 0; continue; }
+        const L = g.length_mm || Math.hypot(g.x2 - g.x1, g.y2 - g.y1);
+        const k = Math.max(1, Math.ceil(2 * (sec.nodes.length - 1) * L / total));
+        for (let j = 0; j < k; j++) {
+          const u0 = j / k, u1 = (j + 1) / k, v = routeV(sec, (at + L * (u0 + u1) / 2) / total);
+          if (typeof v !== "number") continue;
+          const pt = (u) => g.mid ? arcPoint(g, u) : [g.x1 + (g.x2 - g.x1) * u, g.y1 + (g.y2 - g.y1) * u];
+          const [a, b] = P(...pt(u0)), [c, d] = P(...pt(u1));
+          ctx.globalAlpha = 0.95; ctx.strokeStyle = voltColor(v); ctx.lineWidth = Math.max(1.5, (g.width || 0.2) * s);
+          ctx.beginPath(); ctx.moveTo(a, b); ctx.lineTo(c, d); ctx.stroke();
+        }
+        at += L;
+      }
+    }
+    for (const f of S.board.footprints) for (const p of f.pads) {  // each pad at its own node
+      const node = m.pins[`${f.ref}.${p.n}`];
+      const v = node !== undefined ? S.values.v[node] : undefined;
+      if (typeof v !== "number") continue;
+      ctx.globalAlpha = 1; ctx.fillStyle = voltColor(v); drawPad(ctx, p, P, s);
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+function arcPoint(g, u) {  // point at fraction u along the arc through (x1,y1), mid, (x2,y2)
+  const [x1, y1, x3, y3] = [g.x1, g.y1, g.x2, g.y2], [x2, y2] = g.mid;
+  const d = 2 * (x1 * (y2 - y3) + x2 * (y3 - y1) + x3 * (y1 - y2));
+  if (Math.abs(d) < 1e-12) return [x1 + (x3 - x1) * u, y1 + (y3 - y1) * u];
+  const ux = ((x1 * x1 + y1 * y1) * (y2 - y3) + (x2 * x2 + y2 * y2) * (y3 - y1) + (x3 * x3 + y3 * y3) * (y1 - y2)) / d;
+  const uy = ((x1 * x1 + y1 * y1) * (x3 - x2) + (x2 * x2 + y2 * y2) * (x1 - x3) + (x3 * x3 + y3 * y3) * (x2 - x1)) / d;
+  const r = Math.hypot(x1 - ux, y1 - uy), a1 = Math.atan2(y1 - uy, x1 - ux), am = Math.atan2(y2 - uy, x2 - ux), a3 = Math.atan2(y3 - uy, x3 - ux);
+  const norm = (a) => (a % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+  let sweep = norm(a3 - a1);
+  if (norm(am - a1) > sweep) sweep -= 2 * Math.PI;  // the arc goes the other way round
+  const a = a1 + sweep * u;
+  return [ux + r * Math.cos(a), uy + r * Math.sin(a)];
+}
+function routeNote() {
+  const m = S.routes && S.routes.nets ? Object.values(S.routes.nets) : [];
+  if (m.length && !m.some((x) => x.sections.some((q) => q.segments && q.segments.length)))
+    return "This run's layout data has no track geometry (it was made before layout stage D)";
+  return "";
+}
+
+// Plane voltage drop: the power copper's potential with each power pin held at its voltage at
+// cursor A, solved on a display grid by the server; shown as the drop below the net's own node.
+let planeTimer = null;
+async function loadPlane() {
+  if (S.cursorA === null) S.cursorA = (S.t0 + S.t1) / 2;
+  const t = S.cursorA;
+  S.plane = await api(`/api/plane?t=${t}`);
+  drawBoard();
+}
+function planeColor(dv, hi) {
+  const c = voltRGB(0.5 + 0.5 * Math.max(0, Math.min(1, dv / (hi || 1))));
+  return `rgb(${c[0]},${c[1]},${c[2]})`;
+}
+function drawPlane(ctx, P, w, h) {
+  const pl = S.plane;
+  if (!pl || pl.error) return;
+  let hi = 0;
+  for (const n of Object.values(pl.nets || {})) hi = Math.max(hi, n.max_drop || 0);
+  for (const n of Object.values(pl.nets || {})) {
+    if (S.layersOn[n.layer] === false && n.layer) continue;
+    for (const [x, y, cw, ch, v] of n.cells) {
+      const [a, b] = P(x - cw / 2, y - ch / 2), [c, d] = P(x + cw / 2, y + ch / 2);
+      ctx.globalAlpha = 0.9; ctx.fillStyle = planeColor(n.nominal - v, hi);
+      ctx.fillRect(Math.min(a, c), Math.min(b, d), Math.abs(c - a) + 0.5, Math.abs(d - b) + 0.5);
+    }
+  }
+  ctx.globalAlpha = 1;
+  S.planeHi = hi;
+}
+function drawPlaneLegend(ctx, w, h) {
+  const bw = Math.min(220, w * 0.4), x = 10, y = h - 22, pl = S.plane;
+  ctx.globalAlpha = 1; ctx.fillStyle = "#101214cc"; ctx.fillRect(x - 6, y - 18, bw + 12, 36);
+  ctx.font = "11px system-ui"; ctx.fillStyle = "#c4c9d0"; ctx.textAlign = "left";
+  if (!pl) { ctx.fillText("Solving the plane…", x, y + 4); return; }
+  if (pl.error) { ctx.fillText(pl.error, x, y + 4); return; }
+  const g = ctx.createLinearGradient(x, 0, x + bw, 0);
+  for (const f of [0, 0.5, 1]) { const c = voltRGB(0.5 + 0.5 * f); g.addColorStop(f, `rgb(${c})`); }
+  ctx.fillStyle = g; ctx.fillRect(x, y, bw, 8);
+  ctx.fillStyle = "#c4c9d0"; ctx.fillText("0 mV", x, y + 19);
+  ctx.textAlign = "right"; ctx.fillText(`${((S.planeHi || 0) * 1e3).toFixed(3)} mV`, x + bw, y + 19);
+  ctx.textAlign = "center"; ctx.fillText(`Drop below ${Object.keys(pl.nets).join(", ")} at A = ${fmtT(pl.t)}`, x + bw / 2, y - 5);
+}
+
 function setBoardMode(m) {
+  S.rmode = m === "route" || m === "plane" ? m : null;
+  if (S.rmode) {
+    S.tmode = null; S.vcolor = false; S.vsel = false; S.rfmode = false; $("bmode").value = m;
+    if (m === "route") { S.vrangeRoute = routeRange(); loadValues(); } else loadPlane();
+    return;
+  }
+  S.tmode = TMODES[m] ? m : null;
+  if (S.tmode) {
+    S.vcolor = false; S.vsel = false; S.rfmode = false; $("bmode").value = m;
+    if (!S.tmap || S.tmap.state !== "done") loadTraceMap(); else drawBoard();
+    return;
+  }
   S.vcolor = m !== "signal"; S.vsel = m === "voltsel"; S.rfmode = m === "rf";
   S.rfrange = S.info.rf ? S.info.rf.prange : [-60, 0];
   $("bmode").value = m;
@@ -829,6 +1030,12 @@ function setBoardMode(m) {
   if (S.vcolor) loadValues(); else drawBoard();
 }
 
+// the board follows cursor A in the modes that show values at A
+function boardFollow() {
+  if (S.vcolor || S.rmode === "route") return loadValues();
+  if (S.rmode === "plane") return loadPlane();
+  return Promise.resolve();
+}
 async function loadValues() {
   if (S.cursorA === null) S.cursorA = (S.t0 + S.t1) / 2;
   S.values = await api(`/api/values?t=${S.cursorA}`);
@@ -892,9 +1099,10 @@ function drawBoard() {
       ctx.fill("evenodd");
     }
     ctx.lineCap = "round";
-    for (const t of S.board.tracks) {
+    for (let ti = 0; ti < S.board.tracks.length; ti++) {
+      const t = S.board.tracks[ti];
       if (t.layer !== layer) continue;
-      const st = netStyle(t.net);
+      const st = (S.onlySel && netStyle(t.net).hidden) ? { hidden: true } : (trackStyle(ti) || netStyle(t.net));
       if (st.hidden) continue;
       const draw = () => {
         ctx.globalAlpha = st.alpha; ctx.strokeStyle = st.color || base;
@@ -907,6 +1115,7 @@ function drawBoard() {
     }
   });
   lit.forEach((f) => f());
+  if (S.rmode === "plane") drawPlane(ctx, P, w, h);
   // pads and vias on top
   for (const f of S.board.footprints) {
     for (const p of f.pads) {
@@ -934,8 +1143,46 @@ function drawBoard() {
     ctx.fillStyle = "#d9dde3"; ctx.font = "11px system-ui"; ctx.textAlign = "center";
     for (const f of S.board.footprints) { const [a, b] = P(f.x, f.y); ctx.fillText(f.ref, a, b); }
   }
+  if (S.rmode === "route") drawRoutes(ctx, P, s);
+  if (S.focus) drawFocus(ctx, P);
+  if (S.rmode === "route") { drawVoltLegend(ctx, w, h); const note = routeNote(); if (note) { ctx.fillStyle = "#c4c9d0"; ctx.font = "12px system-ui"; ctx.textAlign = "left"; ctx.fillText(note, 10, 18); } }
+  if (S.rmode === "plane") drawPlaneLegend(ctx, w, h);
   if (S.vcolor) drawVoltLegend(ctx, w, h);
+  if (S.tmode) drawTraceLegend(ctx, w, h);
   if (S.vcolor && S.values) drawVoltLabels(ctx, P);
+}
+
+// A part picked in the app: a box around its pads, its reference and value above it.
+function footprintBox(ref) {
+  const f = S.board.footprints.find((q) => q.ref === ref);
+  if (!f) return null;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const p of f.pads) {
+    const r = Math.max(p.w, p.h) / 2;
+    x0 = Math.min(x0, p.x - r); y0 = Math.min(y0, p.y - r); x1 = Math.max(x1, p.x + r); y1 = Math.max(y1, p.y + r);
+  }
+  if (!isFinite(x0)) { x0 = f.x - 1; x1 = f.x + 1; y0 = f.y - 1; y1 = f.y + 1; }
+  return { f, b: [x0, y0, x1, y1] };
+}
+function drawFocus(ctx, P) {
+  const fb = footprintBox(S.focus);
+  if (!fb) return;
+  const [a, b] = P(fb.b[0], fb.b[1]), [c, d] = P(fb.b[2], fb.b[3]);
+  const x = Math.min(a, c) - 6, y = Math.min(b, d) - 6, w = Math.abs(c - a) + 12, h = Math.abs(d - b) + 12;
+  ctx.save(); ctx.globalAlpha = 1; ctx.strokeStyle = "#ffd54a"; ctx.lineWidth = 2; ctx.setLineDash([6, 4]);
+  ctx.strokeRect(x, y, w, h); ctx.setLineDash([]);
+  ctx.font = "600 12px system-ui"; ctx.textAlign = "left"; ctx.fillStyle = "#ffd54a";
+  ctx.fillText(`${fb.f.ref} ${fb.f.value || ""}`, x, y - 6); ctx.restore();
+}
+function focusPart(ref) {
+  const fb = footprintBox(ref);
+  if (!fb) return false;
+  S.focus = ref;
+  const cv = $("boardcanvas"), w = cv.clientWidth, h = cv.clientHeight, [x0, y0, x1, y1] = fb.b;
+  const span = Math.max(x1 - x0, y1 - y0, 4);
+  S.view = { s: Math.min(w, h) / (span * 4), cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 };
+  drawBoard();
+  return true;
 }
 
 function ghostPad(ctx, p, P, s) {  // other nets' pads as faint outlines, for orientation
@@ -943,7 +1190,7 @@ function ghostPad(ctx, p, P, s) {  // other nets' pads as faint outlines, for or
 }
 
 function drawVoltLegend(ctx, w, h) {
-  const [lo, hi] = S.rfmode ? S.rfrange : S.vrange, unit = S.rfmode ? "dBm" : "V", bw = Math.min(220, w * 0.4), x = 10, y = h - 22;
+  const [lo, hi] = S.rfmode ? S.rfrange : S.rmode === "route" ? S.vrangeRoute : S.vrange, unit = S.rfmode ? "dBm" : "V", bw = Math.min(220, w * 0.4), x = 10, y = h - 22;
   const g = ctx.createLinearGradient(x, 0, x + bw, 0);
   for (const f of [0, 0.25, 0.5, 0.75, 1]) { const c = voltRGB(f); g.addColorStop(f, `rgb(${c})`); }
   ctx.globalAlpha = 1; ctx.fillStyle = "#101214cc"; ctx.fillRect(x - 6, y - 18, bw + 12, 36);
@@ -1072,13 +1319,13 @@ function hitTest(px, py) {
     }
   }
   for (const v of S.board.vias) if (Math.hypot(bx - v.x, by - v.y) <= v.size / 2 + tol) return { kind: "via", net: v.net, label: "via" };
-  let best = null, bd = Infinity;
-  for (const t of S.board.tracks) {
-    if (S.layersOn[t.layer] === false) continue;
+  let best = null, bd = Infinity, bi = -1;
+  S.board.tracks.forEach((t, i) => {
+    if (S.layersOn[t.layer] === false) return;
     const d = segDist(bx, by, t.p[0], t.p[1], t.p[2], t.p[3]) - t.w / 2;
-    if (d < bd) { bd = d; best = t; }
-  }
-  if (best && bd <= tol) return { kind: "track", net: best.net, label: `track on ${best.layer}` };
+    if (d < bd) { bd = d; best = t; bi = i; }
+  });
+  if (best && bd <= tol) return { kind: "track", net: best.net, ti: bi, label: `track on ${best.layer}, ${best.w} mm wide` };
   return null;
 }
 
@@ -1133,7 +1380,8 @@ function setupBoardEvents() {
     let txt = `${esc(hit.label)}${hit.part ? " (" + esc(hit.part) + ")" : ""}<br>net <b>${esc(hit.net || "(none)")}</b>`;
     const lay = hit.net ? layoutOf(hit.net) : null;
     if (lay && lay.routed > 0) txt += `<br>routed ${mm(lay.routed)} mm, ${lay.vias} via${lay.vias === 1 ? "" : "s"}`;
-    if (sn === undefined && hit.net) txt += "<br><i>not in this simulation</i>";
+    if (hit.kind === "track") txt += trackTip(hit.ti);
+    if (sn === undefined && hit.net && !boardOnly()) txt += "<br><i>not in this simulation</i>";
     else if (S.values && sn !== undefined) txt += `<br>${esc(fmtV(S.values.v[sn], "V"))} at A`;
     tip.innerHTML = txt; tip.hidden = false;
     tip.style.left = e.offsetX + 14 + "px"; tip.style.top = e.offsetY + 10 + "px";
@@ -1152,6 +1400,12 @@ function setupBoardEvents() {
 let boardEventsReady = false;
 async function initBoard() {
   S.board = await api("/api/board");
+  S.routes = await api("/api/routes");
+  if (S.routes.error) S.routes = {};
+  S.routes.nets = S.routes.nets || {};
+  $("bmode-route").hidden = !Object.keys(S.routes.nets).length;
+  $("bmode-plane").hidden = !Object.keys(S.routes.power || {}).length;
+  S.rmode = null; S.plane = null;
   S.view = null;
   $("board").hidden = false;
   const box = $("layers");
@@ -1578,22 +1832,24 @@ let playing = null;
 function togglePlay() {
   if (playing) { cancelAnimationFrame(playing); playing = null; $("play").classList.remove("on"); return; }
   $("play").classList.add("on");
-  if (!S.vcolor) setBoardMode(S.rows.length ? "voltsel" : "volt");
+  if (!S.vcolor && !S.rmode) setBoardMode(S.rows.length ? "voltsel" : "volt");
   const span = S.t1 - S.t0, t0 = performance.now(), dur = 8000;
   let busy = false;
   const tick = async (now) => {
     const f = ((now - t0) % dur) / dur;
     S.cursorA = S.t0 + f * span;
     drawWaves(); drawSnap();
-    if (!busy && S.board) { busy = true; await loadValues(); busy = false; }
+    if (!busy && S.board) { busy = true; await boardFollow(); busy = false; }
     if (playing) playing = requestAnimationFrame(tick);
   };
   playing = requestAnimationFrame(tick);
 }
 
 // Load (or reload) whatever the server is showing. keep: rows to bring back, by net name.
+function boardOnly() { return !!(S.info && S.info.meta && S.info.meta.board_only); }
 async function openData(keep = []) {
   S.info = await api("/api/info");
+  document.body.classList.toggle("boardonly", boardOnly());
   S.full = [S.info.t0, S.info.t1];
   S.t0 = S.full[0]; S.t1 = S.full[1];
   S.rows = []; S.sel = -1; S.cursorA = null; S.cursorB = null; S.values = null; S.colorIdx = 0;
@@ -1843,6 +2099,8 @@ async function main() {
   if (params.has("a")) S.cursorA = parseFloat(params.get("a"));
   if (params.has("vcolor")) setBoardMode({ sel: "voltsel", rf: "rf" }[params.get("vcolor")] || "volt");
   if (params.has("only")) { S.onlySel = true; $("onlysel").checked = true; drawBoard(); }
+  if (params.has("bmode") && S.board) setBoardMode(params.get("bmode"));
+  if (params.has("focus") && S.board) requestAnimationFrame(() => requestAnimationFrame(() => focusPart(params.get("focus"))));
   drawWaves();
 }
 

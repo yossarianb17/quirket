@@ -139,3 +139,8 @@ body.dragging, body.dragging * { user-select: none; }
 #br-list li .tag { margin-left: auto; font-size: 11px; color: var(--muted); }
 #br-list li.project .tag, #br-list li.qres .tag { color: var(--accent); }
 #br-list li.project { font-weight: 600; }
+
+/* A board before any run (M7 stage H): the board fills the page; voltage modes need a run. */
+body.boardonly #side, body.boardonly #waves, body.boardonly .split, body.boardonly #fit,
+body.boardonly #play, body.boardonly #bmode option[value^="volt"], body.boardonly #vlabels-l { display: none; }
+body.boardonly #board { flex: 1 1 auto; }
