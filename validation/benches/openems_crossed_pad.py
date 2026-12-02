@@ -41,12 +41,13 @@ L = 40.0  # mm, port to port
 PAD = 0.6  # mm, square, centred at x = 0
 R_SHUNT = 100.0
 F_MAX = 12e9
+NRTS = 150000  # time-step cap, about 6 ns at the finest cell
 FREQS = np.linspace(1e9, 10e9, 37)
 
 
 def run(case: str, h_um: float) -> dict:
     h = h_um * 1e-3
-    xe, ye, ztop = L / 2 + 3.0, 6.0, 4.0
+    xe, ye, ztop = L / 2 + 4.0, 8.0, 8.0  # room for 8 PML cells
     xk = [-xe, xe, -L / 2, L / 2, 0.0, -PAD / 2, PAD / 2]
     xs = _axis([v * 1e-3 for v in xk], {v * 1e-3 for v in xk[2:]}, h * 1e-3 * 2, 0.25e-3,
                1.2) * 1e3
@@ -56,9 +57,12 @@ def run(case: str, h_um: float) -> dict:
     zs = _axis([v * 1e-3 for v in zk], {0.0, H * 1e-3, (H + T) * 1e-3}, h * 1e-3, 0.5e-3,
                1.2) * 1e3
 
-    fdtd = openEMS(EndCriteria=1e-5, NrTS=800000)
-    fdtd.SetGaussExcite(F_MAX / 2, F_MAX / 2)
-    fdtd.SetBoundaryCond(["MUR", "MUR", "MUR", "MUR", "PEC", "MUR"])
+    # 1 to 12 GHz, so next to no DC: a static charge left on the line does not decay through
+    # absorbing walls and stalls the end criterion (a first run sat at -21 dB). 6 ns is many
+    # transits of the 0.25 ns line.
+    fdtd = openEMS(EndCriteria=1e-4, NrTS=NRTS)
+    fdtd.SetGaussExcite((F_MAX + 1e9) / 2, (F_MAX - 1e9) / 2)
+    fdtd.SetBoundaryCond(["PML_8", "PML_8", "PML_8", "PML_8", "PEC", "PML_8"])
     csx = ContinuousStructure()
     fdtd.SetCSX(csx)
     grid = csx.GetGrid()
@@ -87,7 +91,7 @@ def run(case: str, h_um: float) -> dict:
     s11 = ports[0].uf_ref / ports[0].uf_inc
     s21 = ports[1].uf_ref / ports[0].uf_inc
     shutil.rmtree(path, ignore_errors=True)
-    return {"f_hz": f.tolist(), "s11": [[float(v.real), float(v.imag)] for v in s11],
+    return {"f_hz": f.tolist(), "steps_cap": NRTS, "s11": [[float(v.real), float(v.imag)] for v in s11],
             "s21": [[float(v.real), float(v.imag)] for v in s21],
             "cells": int(len(xs) * len(ys) * len(zs)), "seconds": round(time.time() - t, 1),
             "h_um": h_um}
