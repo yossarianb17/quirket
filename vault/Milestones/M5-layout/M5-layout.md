@@ -11,11 +11,13 @@ release_of_record: none yet
 ## Goal
 Layout-aware simulation: the copper in `.kicad_pcb` becomes circuit elements between the pins
 of each net (trace R, L, C, delay, vias, coupling, plane resistance), so a run sees the board
-instead of ideal wires. Off by default; existing runs and gates do not change.
+instead of ideal wires, for any KiCad board and stackup (rev C is the validation example).
+Off by default; existing runs and gates do not change.
 
 ## Requirements (Sam's words, dated)
 - 2026-12-01: "yeah lets look at M5"
 - 2026-12-01: first target, chosen on the decision card: "Rev C RS422 first"
+- 2026-12-02: "the app is the goal ... the boards we are analyzing are just examples"
 
 ## Stages and gate (proposed, confirmed: no)
 | Stage | Scope | Gate (reference, tolerance) | Status |

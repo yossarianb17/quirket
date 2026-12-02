@@ -25,3 +25,4 @@
 ## Standing rules from Sam recorded in the log
 - Code in `yossarianb17/quirket`, vault inside it.
 - No board design files in the repo; rev C RS422 is the one example board (2026-12-01).
+- The app is the goal; boards are examples for building general tools (2026-12-02).

@@ -27,6 +27,13 @@ also appends a Decision log row with milestone "all" and subsystem "process".
 - Attribute a choice to Sam only if Sam made it, in his words where possible; otherwise
   `confirmed: no`.
 
+## The app is the goal
+- Quirket is a generally applicable app for modelling PCBs, RF and digital systems. Part
+  models build a library of blocks; boards such as rev C, the LNA and the SP4T are examples
+  used to build and validate general tools. Code takes any KiCad board and any stackup; nothing
+  in `src/` is tuned to one board. (Sam, 2026-12-02: "the app is the goal ... the boards we are
+  analyzing are just examples so we can make more tools.")
+
 ## Design files
 - Do not publish board design files (KiCad projects, schematics, PCB files, Gerbers, layouts)
   to the repository. rev C RS422 (`boards/rs422_uart_revC/`) stays as the one example board.

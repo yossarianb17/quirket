@@ -156,8 +156,8 @@ def main(out: str) -> None:
     for name, xs in CASES.items():
         if only and not any(o in name for o in only):
             continue
-        coarse = run_case(st, xs, 20.0, 0.2)
-        fine = run_case(st, xs, 8.0, 0.1)
+        coarse = run_case(st, xs, 8.0, 0.1)
+        fine = run_case(st, xs, 4.0, 0.1, ratio=1.15, hmax_frac=0.25)
         res["cases"][name] = {"xs": xs.__dict__, "coarse": coarse, "fine": fine,
                               "mesh_change_z0": abs(fine["z0"] / coarse["z0"] - 1),
                               "mesh_change_delay": abs(fine["delay_s_per_m"]
