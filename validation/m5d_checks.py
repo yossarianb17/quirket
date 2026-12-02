@@ -6,6 +6,9 @@ plan.md):
   and odd Z0: 1 %.
 * G4b: the coupled solver against openEMS on the rev C pair cross-section, odd and even Z0 3 %,
   delay 2 % (bench `validation/benches/openems_pairs.py`, run separately with openEMS's Python).
+* G4c: via pad capacitance against openEMS on the rev C via (bench
+  `validation/benches/openems_via.py`): 20 %. The closed form failed it (+39 %); the field solve
+  that replaced it is gated at the same 20 %.
 * G7a: engine, coupled cells against ngspice (L and K lines) on the identical netlist: 1 % of
   p-p after a 50 ps slide, crossings within 50 ps.
 * G7b: lumped coupled cells against exact coupled lines (chain matrix of the multiconductor
@@ -18,7 +21,7 @@ Bench (G7): 1 V step with 0.5 ns rise through 50 ohm into the aggressor's home p
 connector), 1 kohm from every other pin node of both nets to ground; the victim's home pad 50
 ohm to ground.
 
-Usage: python validation/m5d_checks.py [g4a|g4b|g7|report|note|all] [--run-id ID]
+Usage: python validation/m5d_checks.py [g4a|g4b|g4c|g7|report|note|all] [--run-id ID]
 Outputs go to validation/runs/M5-layout/<run id>/ and the run note to
 vault/Milestones/M5-layout/Runs/. Never edit those by hand; rerun this script.
 """
@@ -57,6 +60,9 @@ SIGMA = 10 / T_PER
 R_SRC, R_LOAD, R_VICTIM = 50.0, 1e3, 50.0
 NG_OPTIONS = "reltol=1e-6 abstol=1e-12 vntol=1e-9"
 Q_RELTOL = 1e-6
+# Both engines at the same 2 ps step limit: at 10 ps, their different step choices on the edges
+# differed by up to 0.2 mV on a 15 mV victim (first G7 run, RX6_N -> RX6_P; G7a failed there).
+MAX_STEP = 2e-12
 LAYOUT = {"nets": "all", "coupling": True, "vias": True}
 
 
@@ -135,6 +141,42 @@ def g4b(out: Path):
                      "delay_err": ed, "mesh_change_z0": case["mesh_change_z0"],
                      "pass": abs(ez) <= 0.03 and abs(ed) <= 0.02})
     return {"rows": rows, "pass": all(r["pass"] for r in rows)}
+
+
+def g4c(out: Path):
+    """Via pad capacitance (closed form and field solve) vs openEMS on the rev C via."""
+    import math
+
+    from quirket.io.kicad_pcb import read_pcb
+    from quirket.layout.stackup import Stackup
+    from quirket.layout.via import via_capacitance, via_capacitance_field
+
+    ref_path = out / "openems_via.json"
+    if not ref_path.exists():
+        return {"pass": None, "missing": str(ref_path.relative_to(ROOT))}
+    ref = json.loads(ref_path.read_text())
+    st = Stackup.from_pcb(read_pcb(ROOT / "boards" / "rs422_uart_revC" / "kicad"
+                                   / "rs422_uart.kicad_pcb"))
+    cu = [x for x in st.layers if x.kind == "copper"]
+    diel = [x for x in st.layers if x.kind == "dielectric"]
+    er = sum(x.er * x.t for x in diel) / sum(x.t for x in diel)
+    planes = {"In1.Cu": ref["antipad_mm"], "In2.Cu": ref["antipad_mm"]}
+    c_ref = ref["c_via_f"]
+    lid = ref["runs"]["h10_lid2"]["lid_mm"]
+    # the bench's square PEC cell as a round wall of the same area
+    r_wall = ref["cell_mm"] / math.sqrt(math.pi)
+    c_field = via_capacitance_field(st, ref["drill_mm"], ref["pad_mm"], planes, lids=lid,
+                                    r_wall=r_wall)
+    c_open = via_capacitance_field(st, ref["drill_mm"], ref["pad_mm"], planes)
+    c_closed = via_capacitance(cu[-1].z_bot - cu[0].z_top, er, ref["pad_mm"], ref["antipad_mm"])
+    rows = [{"model": "closed form (Johnson and Graham)", "c_f": c_closed,
+             "err": c_closed / c_ref - 1},
+            {"model": "field solve, bench box", "c_f": c_field, "err": c_field / c_ref - 1}]
+    for r_ in rows:
+        r_["pass"] = abs(r_["err"]) <= 0.20
+    return {"rows": rows, "c_openems_f": c_ref, "openems_mesh_change": ref["mesh_change"],
+            "openems_lid_change": ref["lid_change"], "c_field_open_f": c_open,
+            "pass_closed": rows[0]["pass"], "pass": rows[1]["pass"]}
 
 
 # G7 bench -----------------------------------------------------------------------------------------
@@ -307,10 +349,10 @@ def compare_pair(report, a, v):
 
     c, nodes = bench(report, a, v)
     t0 = time.time()
-    r = c.run(STOP, reltol=Q_RELTOL, record="all")
+    r = c.run(STOP, reltol=Q_RELTOL, record="all", max_step=MAX_STEP)
     row = {"aggressor": a, "victim": v, "t_quirket_s": time.time() - t0, "nodes": {}}
     c._elaborate()
-    ng = ngspice.run(c.spice(stop=STOP, options=NG_OPTIONS, maxstep=10e-12, save=nodes))
+    ng = ngspice.run(c.spice(stop=STOP, options=NG_OPTIONS, maxstep=MAX_STEP, save=nodes))
     t0 = time.time()
     ex = exact(report, a, v, nodes)
     row["t_exact_s"] = time.time() - t0
@@ -474,7 +516,7 @@ def report(out: Path):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", nargs="?", default="all", choices=["g4a", "g4b", "g7", "report", "note",
+    ap.add_argument("what", nargs="?", default="all", choices=["g4a", "g4b", "g4c", "g7", "report", "note",
                                                                 "all"])
     ap.add_argument("--run-id", default=dt.datetime.now(dt.UTC).strftime("%Y%m%d")
                     + "-m5d-checks")
@@ -483,7 +525,11 @@ def main(argv=None):
     out.mkdir(parents=True, exist_ok=True)
     meta_path = out / "meta.json"
     meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
-    meta.update({"commit": commit(), "python": sys.version.split()[0], "layout": LAYOUT})
+    # one entry per check: the checks can run at different commits or on different machines
+    meta = {k: v for k, v in meta.items() if isinstance(v, dict) and "commit" in v}
+    meta[a.what] = {"commit": commit(), "python": sys.version.split()[0],
+                    "platform": sys.platform, "cpus": os.cpu_count(), "layout": LAYOUT,
+                    "utc": dt.datetime.now(dt.UTC).isoformat(timespec="seconds")}
     meta_path.write_text(json.dumps(meta, indent=1))
     if a.what in ("g4a", "all"):
         r = g4a()
@@ -493,6 +539,10 @@ def main(argv=None):
         r = g4b(out)
         (out / "g4b.json").write_text(json.dumps(r, indent=1, default=lambda o: o.item()))
         print(f"G4b {r['pass']}")
+    if a.what in ("g4c", "all"):
+        r = g4c(out)
+        (out / "g4c.json").write_text(json.dumps(r, indent=1, default=lambda o: o.item()))
+        print(f"G4c {r['pass']} (closed form: {r.get('pass_closed')})")
     if a.what in ("g7", "all"):
         r = g7(out)
         print(f"G7a {'pass' if r['pass_a'] else 'FAIL'}, G7b {'pass' if r['pass_b'] else 'FAIL'}")

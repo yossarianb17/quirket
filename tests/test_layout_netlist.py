@@ -175,3 +175,26 @@ def test_via_closed_forms():
     assert via_inductance(0.063 * 25.4, 0.016 * 25.4) == pytest.approx(1.2e-9, rel=0.02)
     assert via_capacitance(0.063 * 25.4, 4.4, 0.028 * 25.4, 0.050 * 25.4) == pytest.approx(
         0.5e-12, rel=0.02)
+
+
+def test_via_capacitance_field():
+    """Axisymmetric field solve: converged in the mesh, more with a smaller clearance hole,
+    and none without planes. (Gate G4c checks it against openEMS.)"""
+    from quirket.layout.stackup import Layer, Stackup
+    from quirket.layout.via import via_capacitance_field
+
+    layers, z = [], 0.0
+    for name, kind, t, er in (("F.Cu", "copper", 0.035, 1.0), ("d1", "dielectric", 0.2, 4.3),
+                              ("In1.Cu", "copper", 0.035, 1.0), ("d2", "dielectric", 1.0, 4.3),
+                              ("In2.Cu", "copper", 0.035, 1.0), ("d3", "dielectric", 0.2, 4.3),
+                              ("B.Cu", "copper", 0.035, 1.0)):
+        layers.append(Layer(name, kind, t, er, 0.0, z))
+        z += t
+    st = Stackup(layers)
+    planes = {"In1.Cu": 1.0, "In2.Cu": 1.0}
+    c1 = via_capacitance_field(st, 0.3, 0.6, planes, h=0.01)
+    c2 = via_capacitance_field(st, 0.3, 0.6, planes, h=0.005)
+    assert abs(c1 / c2 - 1) < 0.01
+    assert 0.2e-12 < c2 < 0.6e-12
+    assert via_capacitance_field(st, 0.3, 0.6, {"In1.Cu": 0.8, "In2.Cu": 0.8}) > c2
+    assert via_capacitance_field(st, 0.3, 0.6, {}) == pytest.approx(0.0, abs=1e-18)
