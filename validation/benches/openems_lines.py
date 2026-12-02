@@ -153,9 +153,11 @@ def main(out: str) -> None:
     st = Stackup.from_pcb(read_pcb(PCB))
     res = {"openems": "from source, thliebig/openEMS-Project", "f_band_hz": [F_LO, F_HI],
            "cases": {}}
+    if Path(out).exists():  # resume: keep cases already done
+        res["cases"] = json.loads(Path(out).read_text()).get("cases", {})
     only = sys.argv[2:]  # optional case-name filter
     for name, xs in CASES.items():
-        if only and not any(o in name for o in only):
+        if (only and not any(o in name for o in only)) or name in res["cases"]:
             continue
         coarse = run_case(st, xs, 4.0, 0.1, ratio=1.15, hmax_frac=0.25)
         fine = run_case(st, xs, 3.0, 0.1, ratio=1.1, hmax_frac=0.2)
@@ -164,7 +166,7 @@ def main(out: str) -> None:
                               "mesh_change_delay": abs(fine["delay_s_per_m"]
                                                        / coarse["delay_s_per_m"] - 1)}
         print(name, json.dumps(res["cases"][name]["fine"]), flush=True)
-    Path(out).write_text(json.dumps(res, indent=1))
+        Path(out).write_text(json.dumps(res, indent=1))
 
 
 if __name__ == "__main__":
