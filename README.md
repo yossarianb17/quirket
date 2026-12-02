@@ -98,6 +98,28 @@ the sweep can be stretched with `Network.extended`, and `unknown_tol_db=` then r
 result that depends on the stretched part as unknown instead of a number
 (`python examples/band_select_ber.py`).
 
+### Compression, limiters and blocking (M6 stage C1)
+
+`quirket.rf` has memoryless envelope blocks built from datasheet numbers: `Compression(gain_db,
+oip3_dbm, p1db_dbm)` (AM/AM, optional AM/PM), `Limiter(il_db, p_limit_dbm)` and the exact
+envelope of a passband `Polynomial`, each with `p1db()`, `two_tone()` and `oip3()`.
+`quirket.comms.ChainLink` sends a modem at an absolute level through linear channels, those
+blocks and `NoiseSource(nf)` stages, with `Interferer`s (tones or modulated carriers) at
+offsets in the same envelope, so desensitisation, cross-modulation and intermodulation reach
+the BER:
+
+```python
+from quirket.comms import ChainLink, Interferer, Modem, NoiseSource
+from quirket.rf import Compression, Limiter
+stages = [Limiter(0.3, 11.5), NoiseSource(1.5), Compression(20, 30, 18), NoiseSource(8)]
+cl = ChainLink(Modem("qpsk", span=48), 5e6, stages, [Interferer(300e6, 0.0)])
+r = cl.semi_analytic(np.arange(-100, -80, 0.5))     # per wanted input dBm; cl.monte_carlo(...)
+```
+
+Example: `python examples/blocking_ber.py plot.png` (sensitivity against blocker level for
+two orders of the same parts); checks against ngspice and datasheets:
+`python validation/m6c_checks.py`.
+
 ## Direction
 
 - Our own modified-nodal-analysis (MNA) core with implicit, variable-step integration and
