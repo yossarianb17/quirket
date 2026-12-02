@@ -13,7 +13,7 @@
 | M4-viewer | 8 | viewer architecture, board view from the PCB file, security | `Milestones/M4-viewer/Decisions/` |
 | M5-layout | 4 | layout plan, copper extraction, validation | `Milestones/M5-layout/Decisions/` |
 | M6-rf | 14 | network core, lines, AC / S-params, envelope, comms / BER, viewer RF mode | `Milestones/M6-rf/Decisions/` |
-| M7-app | 4 | general app plan; systems of boards; stage A gate (A2 failed as written, A2b proposed); app shell | `Milestones/M7-app/Decisions/` |
+| M7-app | 5 | general app plan; systems of boards; stage A gate (A2 failed as written, A2b proposed); app shell; tests and results | `Milestones/M7-app/Decisions/` |
 
 Sam's own calls are marked with his words in the `who` column; everything else is
 `confirmed: no` until he says otherwise.

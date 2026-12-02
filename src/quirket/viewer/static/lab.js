@@ -54,6 +54,7 @@ async function reload(){
   try { M = await api("model"); }
   catch (e) { M = {kind: "error", boards: [], links: [], classes: {}, error: e.message}; }
   vb = null;  // boards may have moved (a new link changes the columns): fit again
+  await loadRuns();
   $("pname").textContent = M.kind === "none" ? "no project open" : `${M.name || ""} · ${M.path || ""}`;
   if (M.kind === "project" && level.k === "system") level = {k: "board", b: M.boards[0]?.name};
   if (level.b && !board(level.b)) level = {k: "system"};
@@ -389,7 +390,8 @@ function inspector(){
   editors = [];
   const el = $("insp"); const mounts = [];
   let h = "";
-  if (tab === "Import" || tab === "Tests" || tab === "Results"){ el.innerHTML = sideHelp(); return; }
+  if (tab === "Results"){ el.innerHTML = runInspector(); return; }
+  if (tab === "Import" || tab === "Tests"){ el.innerHTML = sideHelp(); return; }
   if (!sel){
     if (M.kind === "none" || !M.boards.length){ el.innerHTML = sideHelp(); return; }
     if (level.k === "system" && tab === "System"){
@@ -658,12 +660,126 @@ function mountParts(){
     document.querySelectorAll("tr.on").forEach(x => x.classList.remove("on")); e.classList.add("on"); inspector(); });
 }
 
-/* ================================================================ Tests and Results (stage D) */
+/* ================================================================ Tests and Results */
+let TESTS = null, RUNS = [], selRun = null, polling = null, viewerRun = null;
+async function loadRuns(){ try { RUNS = (await api("runs")).runs; } catch (e) { RUNS = []; } }
 function testsPage(){
-  return `<div class="page"><h2>Tests</h2><p class="note">Running the project and its checks from the app arrives in the next stage. Until then run it with <code>quirket run</code> and open the result on the Results step.</p></div>`;
+  if (M.kind === "none" || !M.boards.length) return `<div class="page"><h2>Tests</h2><p class="note">Open a workspace with at least one board first.</p></div>`;
+  if (!TESTS) return `<div class="page"><h2>Tests</h2><p class="note">Loading…</p></div>`;
+  const busy = RUNS.find(r => r.status === "running");
+  return `<div class="page"><h2>Tests</h2><p class="sub">Run a test on ${esc(M.name)}. Each run is saved in <span class="mono">runs/</span> beside quirket.toml with a manifest (what, when, which Quirket), and listed on the Results step.</p>
+    ${busy ? `<p class="note">Running <b>${esc(busy.title)}</b> (${esc(busy.id)})…</p>` : ""}
+    ${M.error ? `<p class="err">The project does not build: ${esc(M.error)}</p>` : ""}
+    <div class="cards">${Object.entries(TESTS).map(([k, t]) => `<div class="card"><b>${esc(t.title)}</b><p class="note">${esc(t.doc)}</p>
+      <table>${Object.entries(t.params).map(([pk, p]) => `<tr><td class="sub">${esc(p.label)}</td><td><input class="txt" data-tp="${k}.${pk}" value="${esc(p.default)}" size="18"${pk === "ports" ? ` list="netlist" placeholder="${esc(netHint())}"` : ""}></td></tr>`).join("")}</table>
+      <div class="row"><button class="btn pri" data-run="${k}"${busy || M.error ? " disabled" : ""}>Run</button></div></div>`).join("")}</div>
+    <datalist id="netlist">${allNets().slice(0, 400).map(n => `<option value="${esc(n)}">`).join("")}</datalist></div>`;
+}
+function allNets(){
+  const s = new Set();
+  for (const b of M.boards){
+    const pre = M.kind === "system" ? b.name + "/" : "";
+    b.parts.forEach(p => Object.values(p.pins).forEach(n => n && !n.startsWith("unconnected") && s.add(n === "GND" ? n : pre + n)));
+    b.attached.forEach(a => Object.values(a.nets).forEach(n => s.add(n === "GND" || n.includes("/") ? n : pre + n)));
+  }
+  return [...s].sort(nat);
+}
+function netHint(){ const n = allNets().filter(x => !isRail(x.split("/").pop())); return n.length > 1 ? `e.g. ${n[0]}, ${n[1]}` : "net names"; }
+function mountTests(){
+  document.querySelectorAll("[data-run]").forEach(b => b.onclick = async () => {
+    const k = b.dataset.run, params = {};
+    document.querySelectorAll(`[data-tp^="${k}."]`).forEach(i => params[i.dataset.tp.slice(k.length + 1)] = i.value.trim());
+    try { const m = await api("run", {test: k, params}); toast(`Started ${m.title}`, true); await loadRuns(); render(); poll(m.id); }
+    catch (e) { toast(e.message); }
+  });
+}
+function poll(id){
+  clearInterval(polling);
+  const t0 = Date.now();
+  polling = setInterval(async () => {
+    let m; try { m = await api("run?id=" + encodeURIComponent(id)); } catch (e) { return; }
+    $("status").textContent = m.status === "running" ? `running ${m.title}, ${Math.round((Date.now() - t0) / 1000)} s` : "";
+    if (m.status === "running") return;
+    clearInterval(polling); polling = null;
+    await loadRuns();
+    if (m.status === "done") toast(`${m.title} finished in ${m.seconds} s`, true); else toast(`${m.title} failed: ${m.error}`);
+    selRun = m.id; tab = "Results"; render();
+  }, 1000);
+}
+function fmtA(a){ return fmt(a) + "A"; }
+function runSummary(r){
+  if (r.status === "running") return `<p class="note">Still running…</p>`;
+  if (r.status === "failed") return `<p class="err">${esc(r.error)}</p>`;
+  const s = r.summary || {};
+  if (r.test === "transient") return `<p class="sub">${s.steps} steps to ${fmt(s.stop_s)}s, ${s.nets} signals saved, ${r.seconds} s to run.</p>
+    <div class="row"><button class="btn pri" id="openview">Open waveforms and board</button><span class="note">Signals, the board coloured by net, analysis and export.</span></div><div id="viewer"></div>
+    ${s.sources.length ? `<h3>Sources</h3><table><tr><th>Source</th><th>Average</th><th>Peak</th></tr>${s.sources.map(x => `<tr><td>${esc(x.name)}</td><td class="num">${fmtA(x.avg_a)}</td><td class="num">${fmtA(x.peak_a)}</td></tr>`).join("")}</table>` : ""}
+    ${s.uart_received.length ? `<h3>UART bytes received</h3><table><tr><th>Receiver</th><th>Bytes</th><th>First bytes</th></tr>${s.uart_received.map(x => `<tr><td>${esc(x.name)}</td><td class="num">${x.bytes}</td><td class="mono">${esc(x.hex)}</td></tr>`).join("")}</table>` : ""}
+    ${s.uart_sent.length ? `<h3>UART bytes sent</h3><table><tr><th>Sender</th><th>Bytes</th><th>First bytes</th></tr>${s.uart_sent.map(x => `<tr><td>${esc(x.name)}</td><td class="num">${x.bytes}</td><td class="mono">${esc(x.hex)}</td></tr>`).join("")}</table>` : ""}
+`;
+  if (r.test === "sparams") return `<p class="sub">Ports ${s.ports.map(esc).join(", ")}, z0 ${s.z0} Ω, ${s.freqs.length} points; saved as <span class="mono">${esc(r.files[0])}</span>.</p>${dbChart(s)}`;
+  return "";
+}
+const SCOL = ["#5aa9ff", "#4cc38a", "#e7b54a", "#b48cf2", "#ef6b6b", "#5ad1d1", "#c9a06a", "#8b919c"];
+function dbChart(s){
+  const W = 760, Hc = 340, L = 56, R = 16, T = 14, B = 40, f = s.freqs, logx = f[f.length - 1] / f[0] > 20;
+  const X = v => L + (logx ? Math.log10(v / f[0]) / Math.log10(f[f.length - 1] / f[0]) : (v - f[0]) / (f[f.length - 1] - f[0])) * (W - L - R);
+  const all = Object.values(s.db).flat().filter(Number.isFinite);
+  let y1 = Math.min(10, Math.ceil(Math.max(...all) / 10) * 10), y0 = Math.max(-100, Math.floor(Math.min(...all) / 10) * 10);
+  if (y1 - y0 < 20) y0 = y1 - 20;
+  const Y = v => T + (y1 - Math.max(y0, Math.min(y1, v))) / (y1 - y0) * (Hc - T - B);
+  let g = "";
+  for (let v = y0; v <= y1; v += (y1 - y0) / 5) g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(v) + 4}" text-anchor="end" fill="var(--quiet)" font-size="11">${Math.round(v)}</text>`;
+  const ticks = logx ? [] : [0, .25, .5, .75, 1].map(k => f[0] + k * (f[f.length - 1] - f[0]));
+  if (logx) for (let e = Math.ceil(Math.log10(f[0])); e <= Math.log10(f[f.length - 1]); e++) ticks.push(10 ** e);
+  for (const v of ticks) g += `<line x1="${X(v)}" x2="${X(v)}" y1="${T}" y2="${Hc - B}" stroke="var(--line)"/><text x="${X(v)}" y="${Hc - B + 16}" text-anchor="middle" fill="var(--quiet)" font-size="11">${fmt(v)}Hz</text>`;
+  let k = 0, leg = "";
+  for (const [name, ys] of Object.entries(s.db)){
+    const c = SCOL[k++ % SCOL.length];
+    g += `<path fill="none" stroke="${c}" stroke-width="1.6" d="${ys.map((y, i) => (i ? "L" : "M") + X(f[i]).toFixed(1) + " " + Y(y).toFixed(1)).join("")}"><title>${name}</title></path>`;
+    leg += `<span><span class="dot" style="background:${c}"></span>${name}</span>`;
+  }
+  return `<div class="legend" style="margin:8px 0">${leg}</div><svg viewBox="0 0 ${W} ${Hc}" style="width:100%;max-width:${W}px;background:var(--panel);border:1px solid var(--line);border-radius:8px">${g}<text x="12" y="${Hc / 2}" fill="var(--quiet)" font-size="11" transform="rotate(-90 12 ${Hc / 2})" text-anchor="middle">dB</text></svg>`;
 }
 function resultsPage(){
-  return `<div class="page"><h2>Results</h2><p class="note">The waveform and board viewer: <a href="/" target="_blank" style="color:var(--acc)">open it</a>.</p></div>`;
+  if (M.kind === "none") return `<div class="page"><h2>Results</h2><p class="note">Open a workspace first.</p></div>`;
+  const r = RUNS.find(x => x.id === selRun) || RUNS[0];
+  if (r) selRun = r.id;
+  return `<div class="page" style="max-width:none"><h2>Results</h2>
+    ${RUNS.length ? `<table style="max-width:1100px"><tr><th>Run</th><th>Test</th><th>Status</th><th>Took</th><th>Quirket</th></tr>${RUNS.slice(0, 30).map(x => `<tr class="rowsel${x.id === selRun ? " on" : ""}" data-run-id="${esc(x.id)}"><td class="mono">${esc(x.id)}</td><td>${esc(x.title)}</td><td style="color:${x.status === "done" ? "var(--k-library)" : x.status === "failed" ? "var(--bad)" : "var(--k-needs)"}">${esc(x.status)}</td><td class="num">${x.seconds ?? ""} s</td><td class="mono sub">${esc(x.quirket)}</td></tr>`).join("")}</table>
+      ${r ? `<h3>${esc(r.title)} · ${esc(r.id)}</h3>${runSummary(r)}` : ""}` : '<p class="note">No runs yet. Start one on the Tests step.</p>'}</div>`;
+}
+function mountResults(){
+  document.querySelectorAll("[data-run-id]").forEach(e => e.onclick = () => { selRun = e.dataset.runId; viewerRun = null; render(); });
+  if ($("openview")) $("openview").onclick = () => openViewer(RUNS.find(x => x.id === selRun));
+  if (viewerRun === selRun) showViewer();
+}
+async function openViewer(r){
+  try {
+    const res = await fetch("/api/load", {method: "POST", headers: {...H, "Content-Type": "application/json"}, body: JSON.stringify({path: r.dir + "/result.qres"})});
+    const j = await res.json(); if (j.error) throw new Error(j.error);
+    for (let i = 0; i < 120; i++){
+      const st = await (await fetch("/api/status")).json();
+      if (st.state === "ready") break;
+      if (st.state === "error") throw new Error(st.message);
+      await new Promise(ok => setTimeout(ok, 250));
+    }
+    viewerRun = r.id; showViewer();
+  } catch (e) { toast(e.message); }
+}
+function showViewer(){
+  const v = $("viewer"); if (!v) return;
+  v.innerHTML = `<iframe src="/?run=${encodeURIComponent(viewerRun)}" title="Waveform and board viewer" style="width:100%;height:78vh;border:1px solid var(--line);border-radius:8px;margin-top:10px;background:var(--bg)"></iframe>`;
+}
+function runInspector(){
+  const r = RUNS.find(x => x.id === selRun);
+  if (!r) return sideHelp();
+  return `<h2>${esc(r.title)}</h2><table><tr><td class="sub">Run</td><td class="mono">${esc(r.id)}</td></tr><tr><td class="sub">Status</td><td>${esc(r.status)}</td></tr>
+    <tr><td class="sub">Started</td><td>${esc(r.started)}</td></tr><tr><td class="sub">Took</td><td>${r.seconds ?? "–"} s</td></tr>
+    <tr><td class="sub">Quirket</td><td class="mono">${esc(r.quirket)}</td></tr><tr><td class="sub">Project</td><td class="mono" style="word-break:break-all">${esc(r.project)}</td></tr>
+    <tr><td class="sub">Folder</td><td class="mono" style="word-break:break-all">${esc(r.dir)}</td></tr></table>
+    <h3>Parameters</h3>${Object.keys(r.params || {}).length ? pinTable(r.params, ["Name", "Value"]) : '<p class="note">Defaults.</p>'}
+    <h3>Files</h3>${(r.files || []).map(f => `<p class="mono">${esc(f)}</p>`).join("") || '<p class="note">None.</p>'}`;
 }
 
 /* ================================================================ render */
@@ -677,9 +793,14 @@ function render(){
     else systemPage();
   } else if (tab === "Import"){ v.innerHTML = importPage(); mountImport(); }
   else if (tab === "Parts"){ v.innerHTML = partsPage(); mountParts(); }
-  else if (tab === "Tests"){ v.innerHTML = testsPage(); }
-  else { v.innerHTML = resultsPage(); }
+  else if (tab === "Tests"){ v.innerHTML = testsPage(); mountTests(); }
+  else { v.innerHTML = resultsPage(); mountResults(); }
   inspector();
 }
 
-reload().then(() => { if (M.boards.length) { tab = "System"; render(); } });
+(async () => {
+  try { TESTS = await api("tests"); } catch (e) { TESTS = {}; }
+  await reload(); await loadRuns();
+  const busy = RUNS.find(r => r.status === "running"); if (busy) poll(busy.id);
+  if (M.boards.length) { tab = "System"; render(); }
+})();

@@ -146,3 +146,41 @@ def test_board_project_folder_is_refused_as_a_workspace_target(tmp_path):
     shutil.copytree(REVC, tmp_path / "revc", ignore=shutil.ignore_patterns("runs", "review", "fab_*"))
     with pytest.raises(ValueError, match="describes one board"):
         Workspace(tmp_path / "revc").add_board(tmp_path / "revc")
+
+
+def _wait(call, rid):
+    import time
+
+    for _ in range(600):
+        m = call("/api/app/run?id=" + rid)
+        if m["status"] != "running":
+            return m
+        time.sleep(0.1)
+    raise AssertionError("run did not finish")
+
+
+def test_tests_step_runs_and_lists_results(app):
+    """Stage D: transient and S-parameter runs from the app, each with a manifest."""
+    call, tmp, _ = app
+    ws = tmp / "ws"
+    ws.mkdir()
+    (ws / "thru.s2p").write_text("# GHz S RI R 50\n1 0 0 1 0 1 0 0 0\n2 0 0 1 0 1 0 0 0\n")
+    (ws / "quirket.toml").write_text(
+        '[[board]]\nname = "far"\nblock = "quirket.boards.rs422_far:far_end"\n\n'
+        '[[board]]\nname = "a"\ntouchstone = "thru.s2p"\n\n[[board]]\nname = "b"\ntouchstone = "thru.s2p"\n\n'
+        '[[link]]\nfrom = "a.P2"\nto = "b.P1"\n\n[run]\nstop = 2e-6\n')
+    call("/api/app/open", {"path": str(ws)})
+    assert set(call("/api/app/tests")) == {"transient", "sparams"}
+    m = _wait(call, call("/api/app/run", {"test": "transient", "params": {"stop": "auto"}})["id"])
+    assert m["status"] == "done", m.get("error")
+    assert m["files"] == ["result.qres"] and (Path(m["dir"]) / "result.qres").exists()
+    assert any(s["name"] == "far/V" for s in m["summary"]["sources"])
+    assert m["summary"]["stop_s"] == pytest.approx(2e-6)
+    s = _wait(call, call("/api/app/run", {"test": "sparams", "params": {"ports": "a/P1, b/P2"}})["id"])
+    assert s["status"] == "done", s.get("error")
+    assert s["summary"]["freqs"][0] == pytest.approx(1e9)  # blank sweep: the files' data range
+    assert max(abs(x) for x in s["summary"]["db"]["S21"]) < 1e-6  # two thrus in cascade
+    bad = _wait(call, call("/api/app/run", {"test": "sparams", "params": {"ports": "nope"}})["id"])
+    assert bad["status"] == "failed" and "no net 'nope'" in bad["error"]
+    assert [r["id"] for r in call("/api/app/runs")["runs"]][:3] == [bad["id"], s["id"], m["id"]]
+    assert "unknown test" in call("/api/app/run", {"test": "x"})["error"]

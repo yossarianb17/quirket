@@ -14,7 +14,10 @@ from quirket.app.workspace import Workspace
 
 class AppState:
     def __init__(self, path=""):
+        from quirket.app.runs import Runs
+
         self.ws: Workspace | None = Workspace(path) if path else None
+        self.runs = Runs()
 
     def _need(self) -> Workspace:
         if self.ws is None:
@@ -30,6 +33,14 @@ class AppState:
             return self._need().block_template(q["board"], q["ref"])
         if action == "library":
             return library()
+        if action == "tests":
+            from quirket.app.runs import TESTS
+
+            return TESTS
+        if action == "runs":
+            return {"runs": self.runs.library(self._need().path) if self.ws else []}
+        if action == "run":
+            return self.runs.get(self._need().path, q["id"])
         raise ValueError(f"unknown action {action!r}")
 
     def post(self, action: str, body: dict) -> dict:
@@ -59,6 +70,10 @@ class AppState:
         if action == "save_block":
             return ws.save_block(str(body["board"]), str(body["ref"]), str(body["file"]),
                                  str(body["cls"]), str(body["code"]))
+        if action == "run":
+            if ws.kind() == "empty":
+                raise ValueError("nothing to run: import a board first")
+            return self.runs.start(ws.path, str(body["test"]), dict(body.get("params") or {}))
         if action == "upload":
             return upload(ws.root, str(body["folder"]), body["files"])
         if action == "save_source":

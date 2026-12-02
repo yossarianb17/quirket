@@ -17,6 +17,17 @@ def _r(x, nd=6):
     return round(float(x), nd)
 
 
+def board_prefix(hierarchy, pcb) -> str:
+    """In a system of boards (M7), the ``<board>/`` prefix of the board this PCB belongs to."""
+    if not hierarchy or pcb is None or not getattr(pcb, "source", None):
+        return ""
+    src = Path(pcb.source).resolve()
+    for name, b in hierarchy.get("boards", {}).items():
+        if b.get("pcb") and Path(b["pcb"]).resolve() == src:
+            return name + "/"
+    return ""
+
+
 class ViewerData:
     def __init__(self, result, pcb=None, title=""):
         self.res = result
@@ -36,9 +47,12 @@ class ViewerData:
         self._series = {"bb:" + n: w for n, w in getattr(result, "series", {}).items()}
         if pcb is not None:
             sim = set(self._analog) | self._digital | {"GND"} | set(self._rf_base)
+            prefix = board_prefix(getattr(result, "info", {}).get("hierarchy"), pcb)
             for bn in set(pcb.nets.values()):
                 sn = net_name(bn)
-                if bn and sn in sim:
+                if bn and prefix + sn in sim:
+                    self.board_to_sim[bn] = prefix + sn
+                elif bn and sn in sim:
                     self.board_to_sim[bn] = sn
 
     # ---------------------------------------------------------------------------------------
