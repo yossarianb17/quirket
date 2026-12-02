@@ -1,5 +1,17 @@
 # Decisions: RF / stage plan
 
+## 2026-12-02: stage D builds RF lines from M5's geometry (M5 / M6-D split)
+
+- **What:** M5 owns geometry (`Stackup`, per-net `Segment` records), non-RF cross-sections
+  and the transient circuit; M6-D reads those segments to build RF networks for any board
+  (line sections, dispersion, discontinuities) and does not edit M5 files. Reference: openEMS.
+- **Why:** M5 already extracts segments and field-solves cross-sections; D adds only the RF
+  side, so one geometry source serves both.
+- **Evidence:** split proposed in [[M5-layout]]; M5 stage D [[Run 20261202-m5d-checks]].
+- **Who decided:** Sam (tapped "Approve split, start D" on "Start stage D with the proposed
+  layout split (M5 geometry, M6-D RF lines)?").
+- **Supersedes:** none
+
 ## 2026-12-02: order after E1: C1, then B3, E2, D
 
 - **What:** C1 (amplifier compression and a limiter from datasheet numbers, BER through a chain

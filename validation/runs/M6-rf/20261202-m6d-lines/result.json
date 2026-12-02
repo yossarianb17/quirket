@@ -1,0 +1,81 @@
+{
+ "commit": "d2b0b4cec0",
+ "checks": [
+  {
+   "check": "L1 microstrip Z0 vs openEMS, 3 to 10 GHz (relative)",
+   "worst": 0.009689649140581014,
+   "tol": 0.02,
+   "pass": true
+  },
+  {
+   "check": "L2 microstrip eps_eff vs openEMS, 3 to 10 GHz (relative)",
+   "worst": 0.019165149136344706,
+   "tol": 0.025,
+   "pass": true
+  },
+  {
+   "check": "L3 stripline Z0 vs openEMS, 3 to 10 GHz (relative)",
+   "worst": 0.02180446631881816,
+   "tol": 0.035,
+   "pass": true
+  },
+  {
+   "check": "L4 stripline eps_eff vs openEMS, 3 to 10 GHz (relative)",
+   "worst": 0.0144609254822472,
+   "tol": 0.02,
+   "pass": true
+  },
+  {
+   "check": "L5 board net through distribute() vs one line of its length, |dS21|",
+   "worst": 7.480376061999333e-11,
+   "tol": 1e-06,
+   "pass": true,
+   "nets": [
+    "RF"
+   ]
+  }
+ ],
+ "cases": [
+  {
+   "case": "F.Cu 0.50 mm microstrip over In1",
+   "kind": "microstrip",
+   "z_static": 45.41697562920307,
+   "e_static": 3.2105271941992912,
+   "z_err": 0.007930700495849208,
+   "e_err": 0.008148979337473827,
+   "model_disp_3_10": 0.00637888251536789,
+   "ref_disp_3_10": 0.001333777777777767
+  },
+  {
+   "case": "F.Cu 0.20 mm microstrip over In1",
+   "kind": "microstrip",
+   "z_static": 71.68120865097927,
+   "e_static": 2.9593487259501687,
+   "z_err": 0.007770738647088549,
+   "e_err": 0.019165149136344706,
+   "model_disp_3_10": 0.004205347150726402,
+   "ref_disp_3_10": 0.022102687763371653
+  },
+  {
+   "case": "F.Cu 0.20 mm, GND fill 0.20 mm each side",
+   "kind": "microstrip",
+   "z_static": 64.40308592116823,
+   "e_static": 2.7153023422214364,
+   "z_err": 0.009689649140581014,
+   "e_err": 0.009454302921202307,
+   "model_disp_3_10": 0.005483433389260828,
+   "ref_disp_3_10": 0.007109306337198085
+  },
+  {
+   "case": "In2 0.20 mm offset stripline, In1 and B.Cu",
+   "kind": "stripline",
+   "z_static": 57.626477084692105,
+   "e_static": 4.2,
+   "z_err": 0.02180446631881816,
+   "e_err": 0.0144609254822472,
+   "model_disp_3_10": 0.0,
+   "ref_disp_3_10": -0.006824184214796247
+  }
+ ],
+ "pass": true
+}
