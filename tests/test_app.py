@@ -570,3 +570,15 @@ def test_python_board_blocks_take_their_footprint_positions(tmp_path, monkeypatc
     assert at["R2A"]["footprint_ref"] == "R2" and at["TL_x"]["pcb"] is None
     # a Python board's blocks are components like a schematic's parts, each with a type
     assert {a["type"] for a in b["parts"]} == {"resistor"} and at["R1"]["kind"] == "passive"
+
+
+def test_pcb_drawing_for_the_board_view():
+    """The board view's PCB layer: outline, tracks and pads of a board's own PCB, in board mm."""
+    from quirket.app.model import pcb_drawing, project_model, supply_nets
+
+    d = pcb_drawing(Path(__file__).parent / "fixtures" / "kicad_mini" / "mini.kicad_pcb")
+    assert d["copper"] == ["F.Cu", "B.Cu"] and len(d["outline"]) == 4
+    assert {p["ref"] for p in d["pads"]} == {"R1", "R2"} and len(d["tracks"]) == 2
+    assert len(d["tracks"][1]["p"]) == 6  # the arc keeps its mid point
+    b = project_model(REVC)["boards"][0]
+    assert b["rails"] == supply_nets(b["parts"]) and "VCC_FAR" in b["rails"]

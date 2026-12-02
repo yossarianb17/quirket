@@ -124,6 +124,13 @@ class AppState:
             return self.runs.get(self._need().path, q["id"])
         if action == "history":
             return self.history()
+        if action == "pcb":  # only a PCB that a board of this project names
+            from quirket.app.model import pcb_drawing
+
+            b = next((x for x in self._need().model()["boards"] if x["name"] == q.get("board")), None)
+            if not b or not b.get("pcb"):
+                raise ValueError(f"board {q.get('board')!r} has no PCB")
+            return pcb_drawing(Path(b["pcb"]))
         if action == "start":
             return {"recent": recent(), "examples": examples()}
         if action == "toml":

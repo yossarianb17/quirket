@@ -31,6 +31,14 @@ confirmed: no
     - Runs of line sections fold into one box. Clicking it, or "Show each line section",
       unfolds them.
     - An arrange mode with no positions is disabled, and the page has no fallback notes.
+    - Off-board groups (a cable and its far end, a plugged-on board) go just outside the board
+      edge nearest the connector they plug into. Connectors along one edge keep their groups
+      on that edge. Nets a DC source drives (`rails` per board) are drawn as rails, not
+      wires.
+    - "Show PCB" (on by default in Board position) draws the board's zones, tracks, pads and
+      outline behind the blocks, to the same scale (`/api/app/pcb`, `pcb_drawing`). Sam asked
+      for it: "a toggle-able image of the PCB behind the blocks to show true position of the
+      blocks on the board".
 - **Why:**
   - Sam: "kicad and python boards are fundamentally the same thing in the code and behave
     consistently. A component object with no position is okay, we can place things

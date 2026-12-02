@@ -208,6 +208,25 @@ def block_component(name: str, blk, prefix: str, kind: str, pos_pcb: dict, class
             "pcb": pos_pcb.get(ref) if ref else None, "footprint_ref": ref or "", "sch": None}
 
 
+def pcb_drawing(pcb: Path) -> dict:
+    """What the board view draws behind the blocks (mm, board coordinates): outline, copper
+    tracks, pads and filled zones, per copper layer, top layer first."""
+    from quirket.io.kicad_pcb import read_pcb
+
+    b = read_pcb(pcb)
+    r = lambda v: round(float(v), 3)
+    seg = lambda t: [r(t.x1), r(t.y1), r(t.x2), r(t.y2)] + ([r(t.mid[0]), r(t.mid[1])] if t.mid else [])
+    return {"copper": list(b.copper),
+            "outline": [seg(t) for t in b.outline],
+            "tracks": [{"l": t.layer, "w": r(t.width), "p": seg(t)} for t in b.tracks],
+            "pads": [{"ref": f.ref, "l": [x for x in q.layers if x.endswith(".Cu") or x == "*.Cu"],
+                      "x": r(q.cx or q.x), "y": r(q.cy or q.y), "w": r(q.w), "h": r(q.h), "a": r(q.angle),
+                      "round": q.shape in ("circle", "oval", "roundrect")}
+                     for f in b.footprints.values() for q in f.pads],
+            "zones": [{"l": z.layer, "polys": [[[r(x), r(y)] for x, y in poly] for poly in z.polygons]}
+                      for z in b.zones]}
+
+
 def _find_sch(pr) -> Path | None:
     for key in ("kicad",):
         f = pr.file(key)
@@ -276,6 +295,19 @@ def _strip(nets, prefix):
     return {k: (v[len(prefix):] if prefix and v.startswith(prefix) else v) for k, v in nets.items()}
 
 
+GROUND_NETS = {"GND", "0", "AGND", "DGND", "PGND"}
+
+
+def supply_nets(parts: list) -> list[str]:
+    """Nets a supply drives (every pin of a DC voltage or current source): drawn as rails, not wires."""
+    out = set()
+    for p in parts:
+        for blk in p["blocks"]:
+            if blk["cls"] in ("VSource", "ISource"):
+                out |= {n for n in blk["nets"].values() if n and n not in GROUND_NETS}
+    return sorted(out)
+
+
 def project_model(path) -> dict:
     from quirket import project as qp
     from quirket.system import System
@@ -309,6 +341,7 @@ def project_model(path) -> dict:
                 if info["kind"] == "touchstone":
                     b["touchstone"] = touchstone_summary(c.blocks[info["blocks"][0]].network)
             b["ports"] = {p: _strip(pins, prefix) for p, pins in info["ports"].items()}
+            b["rails"] = supply_nets(b["parts"])
             boards.append(b)
         links = c.hierarchy["links"]
         for ln in links:
@@ -319,6 +352,7 @@ def project_model(path) -> dict:
         c = pr.build()
         b = _board_from_project(pr.config.get("board", {}).get("name", root.name), pr, c, classes)
         b["ports"] = {p["ref"]: p["pins"] for p in b["parts"] if p["kind"] == "port"}
+        b["rails"] = supply_nets(b["parts"])
         boards, links, kind = [b], [], "project"
     return {"kind": kind, "name": getattr(pr, "name", root.name), "path": str(pr.path),
             "root": str(root), "boards": boards, "links": links, "run": dict(pr.config.get("run", {})),

@@ -103,12 +103,37 @@ function partSize(p){
 }
 const tcol = t => `var(--t-${t}, var(--t-other))`;
 const typeLabel = t => (M.types || []).find(x => x.id === t)?.label || t;
-let foldLines = true;
+let foldLines = true, showPcb = true;
+const PCBS = {};  // board name -> its PCB drawing (/api/app/pcb), fetched when first shown
+async function loadPcb(name){
+  if (PCBS[name]) return;
+  PCBS[name] = "loading";
+  try { PCBS[name] = await api("pcb?board=" + encodeURIComponent(name)); } catch (e) { PCBS[name] = {error: e.message}; }
+  vb = null; render();
+}
+const LAYER_COL = {"F.Cu": "#c8553d", "B.Cu": "#3d7cc8"};
+/* the board itself behind the blocks: zones, tracks, pads, outline, in board mm (inner layers dim) */
+function pcbArt(d, xf){
+  if (!d || !d.copper) return "";
+  const lc = l => LAYER_COL[l] || "#8a7a3c", order = [...d.copper].reverse();  // bottom first, top last
+  let s = `<g transform="translate(${xf.tx} ${xf.ty}) scale(${xf.S})" opacity="0.5" style="pointer-events:none">`;
+  for (const l of order){
+    for (const z of d.zones) if (z.l === l) for (const poly of z.polys)
+      s += `<polygon points="${poly.map(p => p.join(",")).join(" ")}" fill="${lc(l)}" opacity="${l === "F.Cu" ? 0.22 : 0.1}"/>`;
+    for (const t of d.tracks) if (t.l === l){ const p = t.p;
+      s += p.length > 4 ? `<path d="M${p[0]} ${p[1]}Q${2 * p[4] - (p[0] + p[2]) / 2} ${2 * p[5] - (p[1] + p[3]) / 2} ${p[2]} ${p[3]}" fill="none" stroke="${lc(l)}" stroke-width="${t.w}" stroke-linecap="round"/>`
+        : `<line x1="${p[0]}" y1="${p[1]}" x2="${p[2]}" y2="${p[3]}" stroke="${lc(l)}" stroke-width="${t.w}" stroke-linecap="round"/>`; }
+  }
+  for (const q of d.pads){ const top = q.l.includes("F.Cu") || q.l.includes("*.Cu");
+    s += `<rect x="${q.x - q.w / 2}" y="${q.y - q.h / 2}" width="${q.w}" height="${q.h}" rx="${q.round ? Math.min(q.w, q.h) / 2 : 0}" fill="${top ? "#d9a441" : "#6f87a8"}" transform="rotate(${-q.a} ${q.x} ${q.y})"/>`; }
+  for (const o of d.outline) s += `<line x1="${o[0]}" y1="${o[1]}" x2="${o[2]}" y2="${o[3]}" stroke="#d9dde3" stroke-width="${0.6 / xf.S * 2}"/>`;
+  return s + "</g>";
+}
 const openFolds = new Set();
 function boardNodes(b){
-  const nodes = [], lines = [];
+  const nodes = [], lines = [], rails = new Set(b.rails || []);  // supply nets: rails, not wires
   for (const p of b.parts){
-    const n = {id: "p:" + p.ref, ref: p.ref, kind: p.kind, type: p.type, p, nets: Object.values(p.pins), size: partSize(p),
+    const n = {id: "p:" + p.ref, ref: p.ref, kind: p.kind, type: p.type, p, nets: Object.values(p.pins).filter(x => !rails.has(x)), size: partSize(p),
       label: [p.ref, (p.value || "").slice(0, 16)], drill: p.blocks.length > 1 || (p.origin !== "code" && (p.kind === "library" || p.kind === "project"))};
     (p.type === "line" && foldLines ? lines : nodes).push(n);
   }
@@ -163,6 +188,59 @@ function relax(nodes, pos){
   spread(Object.keys(tmp), pos);
   return nodes.filter(n => !pos[n.id]);
 }
+/* off-board groups (a cable and its far end, a plugged-on board) go just outside the board edge
+   nearest the part they connect to (a connector if there is one), laid out in steps away from it */
+function beside(rest, nodes, pos, edge){
+  const placed = Object.values(pos).filter(q => q.w);
+  if (!placed.length) return rest;
+  const e = edge || [Infinity, Infinity, -Infinity, -Infinity];  // the drawn PCB outline, if shown
+  const bx0 = Math.min(e[0], ...placed.map(q => q.x - q.w / 2)), bx1 = Math.max(e[2], ...placed.map(q => q.x + q.w / 2));
+  const by0 = Math.min(e[1], ...placed.map(q => q.y - q.h / 2)), by1 = Math.max(e[3], ...placed.map(q => q.y + q.h / 2));
+  const byNet = {};
+  for (const n of nodes) for (const net of new Set(n.nets)) if (!isRail(net)) (byNet[net] ??= []).push(n);
+  const nbOf = n => [...new Set(n.nets.filter(x => !isRail(x)).flatMap(x => byNet[x] || []))].filter(m => m !== n);
+  const left = new Set(rest.map(n => n.id)), out = [], moved = [], plans = [];
+  const bw = Math.max(bx1 - bx0, 1), bh = Math.max(by1 - by0, 1);
+  for (const n0 of rest){ if (!left.has(n0.id)) continue;
+    const grp = [], anchors = new Map(), q = [n0]; left.delete(n0.id);
+    while (q.length){ const n = q.pop(); grp.push(n);
+      for (const m of nbOf(n)){ if (pos[m.id]?.w){ anchors.set(m, (anchors.get(m) || 0) + 1); continue; } if (left.has(m.id)){ left.delete(m.id); q.push(m); } } }
+    if (!anchors.size){ out.push(...grp); continue; }
+    const as = [...anchors.keys()], conn = as.filter(a => a.type === "connector");
+    const a = (conn.length ? conn : as).sort((x, y) => anchors.get(y) - anchors.get(x))[0], ap = pos[a.id];
+    // steps away from the anchor (breadth first), one column (or row) per step
+    const depth = new Map(), ids = new Set(grp.map(n => n.id)), bq = [];
+    for (const n of grp) if (nbOf(n).includes(a)){ depth.set(n.id, 0); bq.push(n); }
+    if (!bq.length){ depth.set(grp[0].id, 0); bq.push(grp[0]); }
+    while (bq.length){ const n = bq.shift(); for (const m of nbOf(n)) if (ids.has(m.id) && !depth.has(m.id)){ depth.set(m.id, depth.get(n.id) + 1); bq.push(m); } }
+    for (const n of grp) if (!depth.has(n.id)) depth.set(n.id, 0);
+    // nearest edge, as a share of the board's size; a near tie goes to the side (left or right)
+    const d = {l: (ap.x - bx0) / bw, r: (bx1 - ap.x) / bw, t: (ap.y - by0) / bh, b: (by1 - ap.y) / bh};
+    const side = Math.min(d.l, d.r) <= Math.min(d.t, d.b) + 0.05 ? (d.l <= d.r ? "l" : "r") : (d.t <= d.b ? "t" : "b");
+    plans.push({grp, depth, ap, d, side, conn: a.type === "connector"});
+  }
+  // connectors in a row along one edge keep their cables on that edge, the corner ones too
+  const cnt = {};
+  for (const p of plans) if (p.conn) cnt[p.side] = (cnt[p.side] || 0) + 1;
+  const major = Object.keys(cnt).sort((x, y) => cnt[y] - cnt[x])[0];
+  for (const p of plans) if (p.conn && major && p.d[major] <= 0.3) p.side = major;
+  for (const {grp, depth, ap, side} of plans){
+    const cols = {};
+    for (const n of grp) (cols[depth.get(n.id)] ??= []).push(n);
+    for (const [k, col] of Object.entries(cols)){
+      col.sort((x, y) => nat(x.ref, y.ref));
+      const along = side === "l" || side === "r";
+      const step = along ? Math.max(...col.map(n => n.size[1])) + 10 : Math.max(...col.map(n => n.size[0])) + 10;
+      const across = 60 + (+k) * 130;
+      col.forEach((n, i) => { const off = (i - (col.length - 1) / 2) * step;
+        pos[n.id] = {x: side === "l" ? bx0 - across : side === "r" ? bx1 + across : ap.x + off,
+                     y: side === "t" ? by0 - across : side === "b" ? by1 + across : ap.y + off, w: n.size[0], h: n.size[1]};
+        moved.push(n.id); });
+    }
+  }
+  spread(moved, pos);
+  return out;
+}
 /* push the relaxed boxes apart where they overlap each other or a placed box (placed ones stay) */
 function spread(ids, pos){
   const movable = new Set(ids), all = Object.keys(pos).filter(id => pos[id].w), gap = 6;
@@ -195,6 +273,7 @@ function placeBoard(b){
   const nodes = boardNodes(b), pos = {}, under = [], heads = [];
   let W = 900, Hh = 600;
   const avail = arrangeModes(b);
+  let xf = null;
   const mode = avail[arrange] ? arrange : avail.pcb ? "pcb" : avail.sch ? "sch" : "type";
   let rest = nodes;
   if (mode !== "type"){
@@ -203,6 +282,7 @@ function placeBoard(b){
     const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
     const span = Math.max(x1 - x0, y1 - y0, 1), S = Math.min(40, Math.max(3, 1400 / span));
     const ox = 80, oy = 90;
+    if (mode === "pcb") xf = {S, tx: ox - x0 * S, ty: oy - y0 * S};
     for (const n of pts){
       const [cx, cy, sx = 0, sy = 0] = nodeXY(n, mode);
       if (mode === "pcb" && n.p && n.p.origin !== "code" && (sx > 0.5 * (x1 - x0) || sy > 0.5 * (y1 - y0)) && pts.length > 3){
@@ -212,7 +292,15 @@ function placeBoard(b){
       pos[n.id] = {x: ox + (cx - x0) * S, y: oy + (cy - y0) * S, w: n.size[0], h: n.size[1]};
     }
     rest = relax(nodes, pos);
-    W = ox + (x1 - x0) * S + 160; Hh = oy + (y1 - y0) * S + 140;
+    const art = xf && showPcb && PCBS[b.name]?.outline;
+    const ox_ = art ? art.flatMap(o => [o[0], o[2]]).map(x => xf.tx + x * xf.S) : [], oy_ = art ? art.flatMap(o => [o[1], o[3]]).map(y => xf.ty + y * xf.S) : [];
+    rest = beside(rest, nodes, pos, ox_.length ? [Math.min(...ox_), Math.min(...oy_), Math.max(...ox_), Math.max(...oy_)] : null);
+    const ps = Object.values(pos).filter(q => q.w);
+    const bx0 = Math.min(...ps.map(q => q.x - q.w / 2), ...ox_), by0 = Math.min(...ps.map(q => q.y - q.h / 2), ...oy_);
+    if (bx0 < 40 || by0 < 90){ const dx = Math.max(0, 40 - bx0), dy = Math.max(0, 90 - by0);  // keep all on the canvas
+      for (const q of Object.values(pos)){ q.x += dx; q.y += dy; } for (const u of under){ u.x += dx; u.y += dy; }
+      if (xf){ xf.tx += dx; xf.ty += dy; } }
+    W = Math.max(...ps.map(q => q.x + q.w / 2), ...ox_.map(x => x + 40)) + 80; Hh = Math.max(...ps.map(q => q.y + q.h / 2), ...oy_.map(y => y + 40)) + 80;
   }
   if (rest.length){  // by type: every node in "By type"; otherwise the ones off the board, in a band below it
     const y0 = mode === "type" ? 90 : Hh + 40;
@@ -230,7 +318,7 @@ function placeBoard(b){
     }
     W = Math.max(W, x); Hh = Math.max(Hh, Hc + 60);
   }
-  return {nodes, pos, under, heads, mode, avail, W: Math.max(W, 400), H: Math.max(Hh, 300)};
+  return {nodes, pos, under, heads, mode, avail, xf, W: Math.max(W, 400), H: Math.max(Hh, 300)};
 }
 /* each signal net drawn as a chain through exactly the nodes on it (left to right) */
 function netEdges(nodes, pos){
@@ -372,6 +460,7 @@ function drawSystem(){
 function drawBoard(bname){
   const b = board(bname), Lb = placeBoard(b), pos = Lb.pos;
   let s = "";
+  if (Lb.xf && showPcb && b.pcb){ if (!PCBS[b.name]) loadPcb(b.name); s += pcbArt(PCBS[b.name], Lb.xf); }
   const sid = selId();
   for (const u of Lb.under){ const on = sid === u.n.id;
     s += `<g data-id="${esc(u.n.id)}" style="cursor:pointer"><rect x="${u.x}" y="${u.y}" width="${u.w}" height="${u.h}" rx="14" fill="none" stroke="${on ? "var(--acc)" : col(u.n.kind)}" stroke-width="${on ? 2.5 : 1.5}" stroke-dasharray="7 5"/><text x="${u.x + 12}" y="${u.y - 8}" fill="${col(u.n.kind)}" font-size="12" font-weight="600">${esc(u.n.ref)} ${esc(u.n.p?.value || "")} (spans the board; drawn behind)</text></g>`; }
@@ -385,7 +474,7 @@ function drawBoard(bname){
       {drill: n.drill ? "part:" + n.ref : "", fs: small ? 10 : 12, dash: n.kind === "needs" || n.kind === "skipped", lh: 16,
        fill: `color-mix(in srgb, ${tcol(n.type)} 22%, var(--panel2))`, rx: n.fold ? 13 : undefined,
        title: n.fold ? `${n.fold.length} line sections in a row: click to show each one` : `${n.ref}: ${typeLabel(n.type)}`}); }
-  return {svg: s, w: Lb.W, h: Lb.H, mode: Lb.mode, avail: Lb.avail, types: [...new Set(Lb.nodes.map(n => n.type))]};
+  return {svg: s, w: Lb.W, h: Lb.H, mode: Lb.mode, avail: Lb.avail, pcb: !!(Lb.xf && b.pcb), types: [...new Set(Lb.nodes.map(n => n.type))]};
 }
 
 /* ---------------------------------------------------------------- part level */
@@ -445,6 +534,7 @@ function systemPage(){
     + (nx && nx.tab !== "Results" ? `<div style="padding:0 14px">${nextBar()}</div>` : "") + `<div class="bar">${crumbs.map((c, i) => `<span class="crumb${i === crumbs.length - 1 ? " last" : ""}" data-i="${i}">${esc(c[0])}</span>`).join(' <span class="sub">›</span> ')}
     <button class="btn" id="fit" title="Show everything at this level">Fit</button>
     ${level.k === "board" ? `<span class="sub" style="margin-left:8px">Arrange:</span>${[["pcb", "Board position"], ["sch", "Schematic"], ["type", "By type"]].map(([m, l]) => `<button class="btn${r.mode === m ? " pri" : ""}" data-lm="${m}"${r.avail[m] ? "" : ` disabled title="No component of this board has a ${m === "pcb" ? "PCB" : "schematic"} position"`}>${l}</button>`).join("")}
+      ${r.pcb ? `<button class="btn${showPcb ? " pri" : ""}" id="showpcb" title="The board's copper, pads and outline behind the blocks, to scale">Show PCB</button>` : ""}
       <button class="btn" id="folds" title="Runs of line sections joined end to end: one box each, or every section">${foldLines ? "Show each line section" : "Fold line sections"}</button>` : ""}
     ${crumbs.length > 1 ? '<button class="btn" id="out">Zoom out a level</button>' : ""}<div class="legend">${legend}</div></div>
     <div class="canvaswrap"><svg id="canvas" viewBox="${vb.x} ${vb.y} ${vb.w} ${vb.h}">${r.svg}</svg>
@@ -453,6 +543,7 @@ function systemPage(){
   v.querySelectorAll(".crumb").forEach(e => e.onclick = () => { level = crumbs[+e.dataset.i][1]; sel = null; render(); });
   $("fit").onclick = () => { vb = null; render(); };
   v.querySelectorAll("[data-lm]").forEach(e => e.onclick = () => { arrange = e.dataset.lm; vb = null; render(); });
+  if ($("showpcb")) $("showpcb").onclick = () => { showPcb = !showPcb; vb = null; render(); };
   if ($("folds")) $("folds").onclick = () => { foldLines = !foldLines; openFolds.clear(); render(); };
   if ($("out")) $("out").onclick = () => { level = crumbs[crumbs.length - 2][1]; sel = null; render(); };
   const svg = $("canvas");
