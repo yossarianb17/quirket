@@ -27,6 +27,8 @@ from quirket.layout.netlist import _UF, _natural, pin_node
 from quirket.layout.stackup import RHO_CU
 
 G_REL_DROP = 1e-9  # pair conductances below this fraction of the largest are left out
+FACE_SAMPLES = 8  # points per cell face for the part of it inside the fill
+HALF_LINK = True  # links from a cell inside pad or via copper to one outside count half length
 
 
 @dataclass
@@ -120,16 +122,33 @@ def extract_power(pcb, st, graph, net: str, pins: list[tuple[str, str]],
         t = st.copper(z.layer).t if st.layers else 0.035
         g_sheet = t * 1e-3 / RHO_CU  # siemens per square
         gx, gy, inside, hx, hy = _grid(poly, h)
+        # Cut faces: each face between neighbouring cells conducts in proportion to the part of
+        # it inside the fill (FACE_SAMPLES points), so a slanted edge is not a staircase.
+        fracs = []
+        for di in (1, 0):
+            dj = 1 - di
+            fx = gx[: gx.shape[0] - di, : gx.shape[1] - dj] + di * hx / 2
+            fy = gy[: gy.shape[0] - di, : gy.shape[1] - dj] + dj * hy / 2
+            u = (np.arange(FACE_SAMPLES) + 0.5) / FACE_SAMPLES - 0.5
+            sx = fx[..., None] + (0 if di else hx) * u
+            sy = fy[..., None] + (hy if di else 0) * u
+            fracs.append(_in_polygon(poly, sx, sy).mean(axis=-1))
+        active = inside.copy()
+        for (di, dj), fr in zip(((1, 0), (0, 1)), fracs, strict=True):
+            on = fr > 0
+            active[: active.shape[0] - di, : active.shape[1] - dj] |= on
+            active[di:, dj:] |= on
+        inside = active
         idx = -np.ones(inside.shape, int)
         idx[inside] = n_cells + np.arange(int(inside.sum()))
-        for di, dj in ((1, 0), (0, 1)):
+        for (di, dj), fr in zip(((1, 0), (0, 1)), fracs, strict=True):
             a = idx[: idx.shape[0] - di, : idx.shape[1] - dj]
             b = idx[di:, dj:]
-            m = (a >= 0) & (b >= 0)
+            m = (a >= 0) & (b >= 0) & (fr > 0)
             cell_a.append(a[m])
             cell_b.append(b[m])
             aspect = hy / hx if di else hx / hy  # link across a cell face
-            cell_g.append(np.full(int(m.sum()), g_sheet * aspect))
+            cell_g.append(g_sheet * aspect * fr[m])
         cx, cy = gx[inside], gy[inside]
         for node in zone_links[zid]:
             nd = graph.nodes[node]
@@ -213,7 +232,7 @@ def extract_power(pcb, st, graph, net: str, pins: list[tuple[str, str]],
     # contact adds half a cell of plane at each pin (a first-order error in h).
     inside = np.zeros(n_cells, bool)
     inside[list(edge_cells)] = True
-    if len(cg):
+    if len(cg) and HALF_LINK:
         cg = np.where(inside[raw_a] ^ inside[raw_b], 2 * cg, cg)
     ca, cb = cell_to[raw_a], cell_to[raw_b]
     ea = np.concatenate([np.array(rows, int), ca])

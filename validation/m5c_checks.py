@@ -13,11 +13,16 @@ Tolerances (stated before running, from the M5 milestone note and the decision
   crossings within 50 ps. Holds for edges at least 10 cell delays long (0.5 ns at the default
   50 ps). (ngspice's T line was the first choice of reference; it stops with "timestep too
   small" on the 1 ps sections boards have.)
-* Report: the rev C project with every signal net modelled; which nets are modelled or left as
+* G3a, plane resistance: a 20 mm x 2 mm copper strip with a 2 mm pad across each end, turned
+  0, 30 and 45 degrees on the grid, against rho L / (w t) (L = 16 mm between pad edges): within
+  1 % at cells of W/20 and W/40.
+* G3b, plane mesh: rev C +5V (In2.Cu plane and tracks), every pin's resistance to the supply
+  entry changes by at most 1 % from the default cell (0.1 mm) to half of it.
+* Report: the rev C project with every signal net modelled and +5V as its plane; which nets are modelled or left as
   single nodes and why; the 8 channels still decode with 0 bit errors; how much the trace changes
   what the receivers see (largest difference between layout on and off at each receiver pin).
 
-Usage: python validation/m5c_checks.py [g5|report|all] [--run-id ID] [--nets PATTERN,...]
+Usage: python validation/m5c_checks.py [g5|g3|report|all] [--run-id ID] [--nets PATTERN,...]
 Outputs go to validation/runs/M5-layout/<run id>/ and the run note to
 vault/Milestones/M5-layout/Runs/. Never edit those by hand; rerun this script.
 """
@@ -27,6 +32,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import math
 import os
 import subprocess
 import sys
@@ -232,6 +238,79 @@ def plot_net(model, path):
     plt.close(fig)
 
 
+def strip_board(ang, length=20.0, width=2.0, pad=2.0):
+    """A copper strip on F.Cu turned by ``ang`` degrees, a square pad across each end."""
+    c, s_ = math.cos(math.radians(ang)), math.sin(math.radians(ang))
+
+    def at(x, y):
+        return 5 + x * c - y * s_, 5 + x * s_ + y * c
+
+    w2 = width / 2
+    pts = " ".join(f"(xy {at(x, y)[0]:.9f} {at(x, y)[1]:.9f})"
+                   for x, y in ((0, -w2), (length, -w2), (length, w2), (0, w2)))
+    fps = ""
+    for ref, x in (("J1", pad / 2), ("J2", length - pad / 2)):
+        px, py = at(x, 0)
+        fps += (f'(footprint "x" (layer "F.Cu") (at {px} {py} {-ang}) (property "Reference" "{ref}")'
+                f' (pad "1" smd rect (at 0 0 {-ang}) (size {pad} {width}) (layers "F.Cu")'
+                f' (net 1 "P")))\n')
+    return f"""(kicad_pcb (version 20240108) (generator pcbnew)
+  (setup (stackup (layer "F.Cu" (type "copper") (thickness 0.035))
+      (layer "dielectric 1" (type "core") (thickness 1.51) (epsilon_r 4.5))
+      (layer "B.Cu" (type "copper") (thickness 0.035))))
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+  (net 0 "") (net 1 "P")
+  {fps}
+  (zone (net 1) (net_name "P") (layer "F.Cu") (filled_polygon (layer "F.Cu") (pts {pts})))
+)"""
+
+
+def g3(out: Path):
+    from quirket.io.kicad_pcb import read_pcb
+    from quirket.layout import build_graph
+    from quirket.layout.plane import extract_power
+    from quirket.layout.stackup import RHO_CU, Stackup
+    from quirket.project import load
+
+    res = {"strips": [], "revc": {}}
+    ref = RHO_CU * 16e-3 / (2e-3 * 35e-6)
+    for ang in (0, 30, 45):
+        path = out / f"strip_{ang}.kicad_pcb"
+        path.write_text(strip_board(ang))
+        pcb = read_pcb(path)
+        st, g = Stackup.from_pcb(pcb), build_graph(pcb, "P")
+        for h in (0.1, 0.05):
+            m = extract_power(pcb, st, g, "P", [("J1", "1"), ("J2", "1")], ("J1", "1"), h=h)
+            r = m.resistance("P", "P@J2.1")
+            res["strips"].append({"angle_deg": ang, "cell_mm": h, "R_ohm": r, "ref_ohm": ref,
+                                  "err_rel": r / ref - 1, "pass": abs(r / ref - 1) <= 0.01})
+        path.unlink()
+    p = load(BOARD)
+    nl = p.read_netlist()
+    pcb = read_pcb(p.file("pcb"))
+    st, g = Stackup.from_pcb(pcb), build_graph(pcb, "+5V")
+    pins = sorted(nl.nets["+5V"])
+    p.build()
+    rows = p.rows
+    blockless = {r_.ref for r_ in rows if not r_.blocks}
+    home = next(x for x in pins if x[0] in blockless)
+    per_h = {}
+    for h in (0.2, 0.1, 0.05):
+        t0 = time.time()
+        m = extract_power(pcb, st, g, "+5V", pins, home, h=h)
+        per_h[h] = {n: m.resistance("+5V", n) for n in sorted(set(m.pin_nodes.values()))
+                    if n != "+5V"}
+        res["revc"][str(h)] = {"cells": m.cells, "t_s": time.time() - t0, "notes": m.notes,
+                               "R_ohm": per_h[h]}
+    ch = {n: per_h[0.05][n] / per_h[0.1][n] - 1 for n in per_h[0.1]}
+    res["revc"]["home"] = f"{home[0]}.{home[1]}"
+    res["revc"]["change_0.1_to_0.05"] = ch
+    res["pass_a"] = all(x["pass"] for x in res["strips"])
+    res["pass_b"] = all(abs(v) <= 0.01 for v in ch.values())
+    (out / "g3.json").write_text(json.dumps(res, indent=1))
+    return res
+
+
 def models_of(nets):
     from quirket.project import load
 
@@ -279,7 +358,7 @@ def report(out: Path, nets):
     path = out / "report.json"
     res = {}
     runs = {}
-    for tag, override in (("off", {}), ("on", {"nets": nets})):
+    for tag, override in (("off", {}), ("on", {"nets": nets, "power": ["+5V"]})):
         p = load(BOARD)
         p.layout_override = override
         t0 = time.time()
@@ -304,6 +383,14 @@ def report(out: Path, nets):
             diffs[f"{ref}.{pin} ({q})"] = {"max_dV": float(d.max()),
                                           "pp_V": float(b.max - b.min)}
     res["pin_diffs"] = diffs
+    droop = {}
+    for q, pm in p_on.layout.power.items():
+        for (ref, pin), node in sorted(pm.pin_nodes.items()):
+            if node != q:
+                w = r_on.v(node)
+                droop[f"{ref}.{pin}"] = {"R_ohm": pm.resistance(q, node),
+                                         "min_V": float(w.y.min()), "mean_V": float(w.y.mean())}
+    res["power"] = droop
     res["modelled"] = sorted(p_on.layout.models)
     res["skipped"] = p_on.layout.skipped
     res["pass"] = all(v["errors"] == 0 for k in ("decode_off", "decode_on")
@@ -330,7 +417,7 @@ def decode(circuit, r):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", nargs="?", default="all", choices=["g5", "report", "all"])
+    ap.add_argument("what", nargs="?", default="all", choices=["g5", "g3", "report", "all"])
     ap.add_argument("--run-id", default=dt.datetime.now(dt.UTC).strftime("%Y%m%d") + "-m5c-checks")
     ap.add_argument("--nets", default="all")
     a = ap.parse_args(argv)
@@ -344,6 +431,9 @@ def main(argv=None):
     if a.what in ("g5", "all"):
         r = g5(out, nets)
         print(f"G5a {'pass' if r['pass_a'] else 'FAIL'}, G5b {'pass' if r['pass_b'] else 'FAIL'}")
+    if a.what in ("g3", "all"):
+        r = g3(out)
+        print(f"G3a {'pass' if r['pass_a'] else 'FAIL'}, G3b {'pass' if r['pass_b'] else 'FAIL'}")
     if a.what in ("report", "all"):
         r = report(out, nets)
         print(f"report: decode {'pass' if r['pass'] else 'FAIL'}")
