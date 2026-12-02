@@ -40,65 +40,71 @@ gpio = { D40 = "input" }
 [params.MEGA]
 baud = 115200
 
-[stimulus.MEGA]
+[run]
+stop = "auto"
+record = "all"
+bench = "prbs_loopback"   # the bench a test uses when it names none
+
+# The test bench: the sketch sends PRBS bytes on every channel, and a far board on a 10 m
+# cable at each connector receives them and sends its own back. Tests pick it (or another).
+[bench.prbs_loopback]
+doc = "PRBS bytes out on all eight channels; far ends on 10 m cables loop data back"
+
+[bench.prbs_loopback.stimulus.MEGA]
 type = "uart_prbs"
 bytes = 4
 start = 20e-6
 
-[run]
-stop = "auto"
-record = "all"
-
-[[fixture]]
+[[bench.prbs_loopback.fixture]]
 type = "rs422_far_end"
 channel = 1
 tx = ["TX1_P", "TX1_N"]
 rx = ["RX1_P", "RX1_N"]
 cable_m = 10
 
-[[fixture]]
+[[bench.prbs_loopback.fixture]]
 type = "rs422_far_end"
 channel = 2
 tx = ["TX2_P", "TX2_N"]
 rx = ["RX2_P", "RX2_N"]
 cable_m = 10
 
-[[fixture]]
+[[bench.prbs_loopback.fixture]]
 type = "rs422_far_end"
 channel = 3
 tx = ["TX3_P", "TX3_N"]
 rx = ["RX3_P", "RX3_N"]
 cable_m = 10
 
-[[fixture]]
+[[bench.prbs_loopback.fixture]]
 type = "rs422_far_end"
 channel = 4
 tx = ["TX4_P", "TX4_N"]
 rx = ["RX4_P", "RX4_N"]
 cable_m = 10
 
-[[fixture]]
+[[bench.prbs_loopback.fixture]]
 type = "rs422_far_end"
 channel = 5
 tx = ["TX5_P", "TX5_N"]
 rx = ["RX5_P", "RX5_N"]
 cable_m = 10
 
-[[fixture]]
+[[bench.prbs_loopback.fixture]]
 type = "rs422_far_end"
 channel = 6
 tx = ["TX6_P", "TX6_N"]
 rx = ["RX6_P", "RX6_N"]
 cable_m = 10
 
-[[fixture]]
+[[bench.prbs_loopback.fixture]]
 type = "rs422_far_end"
 channel = 7
 tx = ["TX7_P", "TX7_N"]
 rx = ["RX7_P", "RX7_N"]
 cable_m = 10
 
-[[fixture]]
+[[bench.prbs_loopback.fixture]]
 type = "rs422_far_end"
 channel = 8
 tx = ["TX8_P", "TX8_N"]

@@ -245,14 +245,39 @@ class Envelope:
             idx[i] = order[key]
         return idx, first
 
+    def data_range(self) -> tuple[float, float]:
+        """Frequencies where every S-parameter data set of the RF network has data: fixed
+        S-parameter blocks and the per-state networks of state-set blocks (an SPnT's
+        ``states``). (0, inf) when there is none."""
+        from quirket.core.elements import SParamElement
+
+        nets = [e.net for e in self.engine.el
+                if type(e) is SParamElement and getattr(e, "net", None) is not None]
+        for blk in self.blocks:
+            states = getattr(blk, "states", None)
+            if isinstance(states, dict):
+                nets += [v for v in states.values() if isinstance(v, Network)]
+        nets = [x for x in nets if len(x.f)]
+        if not nets:
+            return 0.0, math.inf
+        return max(float(x.f[0]) for x in nets), min(float(x.f[-1]) for x in nets)
+
     def default_freqs(self, n=241):
         """Snapshot grid: 0.25 to 1.75 times a single carrier, else 0.5 x lowest to 1.5 x
-        highest carrier."""
+        highest carrier; kept inside :meth:`data_range` (S-parameter files are not
+        extrapolated, so a wider grid could not be evaluated)."""
         if not self.carriers:
             return np.zeros(0)
         if len(self.carriers) == 1:
-            return np.linspace(0.25 * self.fc, 1.75 * self.fc, n)
-        return np.linspace(0.5 * self.carriers[0], 1.5 * self.carriers[-1], max(n, 401))
+            lo, hi = 0.25 * self.fc, 1.75 * self.fc
+        else:
+            lo, hi, n = 0.5 * self.carriers[0], 1.5 * self.carriers[-1], max(n, 401)
+        d_lo, d_hi = self.data_range()
+        lo, hi = max(lo, d_lo), min(hi, d_hi)
+        if not lo < hi:
+            raise ValueError(f"no frequencies around the carriers {self.carriers} Hz lie inside "
+                             f"the S-parameter data ({d_lo:g} to {d_hi:g} Hz)")
+        return np.linspace(lo, hi, n)
 
     def snapshot(self, t: float, freqs, ports=None, z0=50.0, unknown_tol_db=None) -> Network:
         """S-parameters of the RF network with the block states at time ``t``.

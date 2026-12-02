@@ -161,8 +161,8 @@ class Circuit:
             net = min(clash)
             raise ValueError(
                 f"net {net!r} joins analog pins {analog_nets[net]} and digital pins "
-                f"{digital_nets[net]}. Put a bridge block between them (a driver such as AM26C31 "
-                f"or a receiver such as AM26C32, or quirket.blocks.LogicOut / LogicIn).")
+                f"{digital_nets[net]}. Put a bridge block between them (a driver such as AM26C31, "
+                f"or a receiver such as AM26C32 or a Schmitt-trigger part).")
         for blk in self.blocks.values():
             blk.build(Builder(self, blk))
         self.analog_nets = analog_nets

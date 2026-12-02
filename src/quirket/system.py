@@ -94,6 +94,8 @@ class System:
         self.config = config
         self.rows: list = []
         self.boards: dict[str, dict] = {}
+        self.bench_name: str | None = None
+        self.bench = None
 
     @property
     def root(self) -> Path:
@@ -122,10 +124,10 @@ class System:
                 pr.config = dict(pr.config)
                 pr.config["blocks"] = {**pr.config.get("blocks", {}),
                                        **{k: _rel(v, self.root, pr.root) for k, v in spec["blocks"].items()}}
-            if "fixtures" in spec:
-                keep = set(spec["fixtures"])
-                pr.config = dict(pr.config)
-                pr.config["fixture"] = [f for f in pr.config.get("fixture", []) if f["type"] in keep]
+            if "fixtures" in spec:  # the board's own and its bench's
+                pr.fixture_types = set(spec["fixtures"])
+            if "bench" in spec:
+                pr.bench_name = spec["bench"]
             return pr
         cfg = {"board": {k: spec[k] for k in ("kicad", "netlist", "pcb") if k in spec}}
         for k in ("supply", "params", "fixture", "stimulus", "blocks"):
@@ -217,6 +219,19 @@ class System:
         stop = rcfg.get("stop", "auto")
         stops = [b["stop"] for b in self.boards.values() if b.get("stop")]
         self.stop = (max(stops) if stops else None) if stop == "auto" else float(stop)
+        from quirket.bench import apply_drives, pick
+
+        self.bench = bench = pick(self.config, self.bench_name)
+        if bench is not None:
+            if bench.params or bench.fixture or bench.stimulus:
+                raise ValueError(f"bench {bench.name!r}: a system bench drives nets "
+                                 "(board/NET) only; put params, fixtures and stimulus in a "
+                                 "board's own bench")
+            if stop == "auto" and bench.stop:
+                self.stop = bench.stop
+            elif stop == "auto":
+                self.stop = max(self.stop or 0.0, bench.last_event() + 20e-6)
+            apply_drives(sysc, bench, self.stop)
         sysc.hierarchy = hier
         return sysc
 

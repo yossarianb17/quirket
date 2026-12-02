@@ -1,0 +1,74 @@
+"""Test benches: drives built from quirket.toml, applied to any circuit (no board knowledge)."""
+
+from __future__ import annotations
+
+from itertools import pairwise
+
+import numpy as np
+import pytest
+
+from quirket.bench import Bench, apply_drives, benches, pick, waveform
+from quirket.blocks import Resistor
+from quirket.core.circuit import Circuit
+from quirket.digital import UartRx
+
+
+def test_waveforms_follow_their_definitions():
+    """Reference: the definitions themselves (clock period and duty, NRZ bit times, 8N1 frame
+    of uart_frame); exact."""
+    assert waveform(1.8, 1e-6) == [(0.0, 1.8)]
+    clk = waveform({"clock": 1e6, "high": 3.3, "rise": 1e-9}, 3e-6)
+    rises = [t for (t, v), (_t2, v2) in pairwise(clk) if v == 0 and v2 == 3.3]
+    assert np.allclose(np.diff(rises), 1e-6) and len(rises) == 4
+    bits = waveform({"bits": "0110", "rate": 1e6, "high": 1.0, "rise": 0.0}, 0)
+    assert bits == [(0.0, 0.0), (1e-6, 0.0), (1e-6, 1.0), (3e-6, 1.0), (3e-6, 0.0)]
+    u = waveform({"uart": "01", "baud": 1e6, "high": 1.0, "rise": 0.0}, 0)
+    # 2 idle bits high, start bit at 2 us, LSB 1 for 1 us, then zeros, stop bit high at 11 us
+    assert u[:5] == [(0.0, 1.0), (2e-6, 1.0), (2e-6, 0.0), (3e-6, 0.0), (3e-6, 1.0)]
+    assert u[-1] == (11e-6, 1.0)
+    for bad in ({"clock": 0}, {"bits": "012", "rate": 1}, {"uart": "zz", "baud": 1},
+                {"pwl": [[1, 0], [0, 1]]}, {"dc": 1, "pwl": [[0, 1]]}, {"bits": "01"}, "x"):
+        with pytest.raises(ValueError):
+            waveform(bad, 1e-6)
+
+
+def test_a_uart_drive_on_a_logic_net_is_received():
+    """A drive on a net with only digital pins becomes a digital pattern; a UART receiver on it
+    decodes the bytes the bench sends. Reference: the bytes given; exact."""
+    c = Circuit("t")
+    rx = c.add(UartRx("RX", RXD="LINE", baud=1e6))
+    b = Bench("u", drive={"LINE": {"uart": "48 69 a5", "baud": 1e6, "high": 3.3}})
+    assert apply_drives(c, b, 40e-6) == ["BENCH_LINE"]
+    assert type(c.blocks["BENCH_LINE"]).__name__ == "Pattern"
+    c.run(40e-6)
+    assert bytes(rx.received) == bytes.fromhex("48 69 a5")
+
+
+def test_an_analog_drive_is_a_voltage_source():
+    """A drive on an analog net is an ideal source to ground: a PWL step into a divider gives
+    half the step. Reference: R1 = R2 divider ratio 0.5; tolerance 1e-6 relative."""
+    c = Circuit("t")
+    c.add(Resistor("R1", "IN", "MID", 1e3))
+    c.add(Resistor("R2", "MID", "GND", 1e3))
+    b = Bench("a", drive={"IN": {"pwl": [[0, 0], [1e-6, 0], [1.1e-6, 2.0]]}})
+    apply_drives(c, b, 3e-6)
+    r = c.run(3e-6)
+    assert abs(r.v("MID").at(2.5e-6) - 1.0) < 1e-6
+    assert abs(r.v("MID").at(0.5e-6)) < 1e-6
+    with pytest.raises(ValueError, match="no net 'NOPE'"):
+        apply_drives(c, Bench("x", drive={"NOPE": 1.0}), 1e-6)
+
+
+def test_benches_are_read_and_picked_from_the_project_config():
+    cfg = {"run": {"bench": "b"},
+           "bench": {"a": {"drive": {"N": 1.0}},
+                     "b": {"settle": 5e-6, "stop": 1e-3, "params": {"U1": {"gain_db": 3}}}}}
+    assert sorted(benches(cfg)) == ["a", "b"]
+    assert pick(cfg, None).name == "b" and pick(cfg, "a").drive == {"N": 1.0}
+    assert pick({}, None) is None
+    b = pick(cfg, "")
+    assert (b.settle, b.stop, b.params) == (5e-6, 1e-3, {"U1": {"gain_db": 3}})
+    with pytest.raises(ValueError, match="unknown keys"):
+        benches({"bench": {"c": {"drives": {}}}})
+    with pytest.raises(ValueError, match="no bench 'z'"):
+        pick(cfg, "z")

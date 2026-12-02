@@ -20,10 +20,12 @@
 | M4-viewer | 8 | [[M4-viewer]]: board view from the PCB file (Sam) |
 | M5-layout | 15 | [[M5-layout]]: rev C first (Sam), net graph, openEMS reference (Sam), traces as lumped cells and planes as reduced resistance, off by default; stage D coupling and vias with field-solved via capacitance |
 | M6-rf | 23 | [[M6-rf]]: stage plan, network core, envelope (B1, B3 dynamics), comms (E1), data ranges, nonlinear blocks (C1), phase noise and loops (E2), board lines (D1) |
-| M7-app | 9 | [[M7-app]]: general app (Sam), systems of boards, stage A gate (A2b, Sam), shell, tests, verification, editing and UX, parts and results |
-| all | 9 | [[Engineering rules]], [[Rules card]], [[Lessons learned]] |
+| M7-app | 26 | [[M7-app]]: general app (Sam), systems of boards, stage A gate (A2b, Sam), shell, tests, verification, editing and UX, parts and results, layout views, components, RF board import, test benches |
+| all | 10 | [[Engineering rules]], [[Rules card]], [[Lessons learned]] |
 
 ## Standing rules from Sam recorded in the log
 - Code in `yossarianb17/quirket`, vault inside it.
 - No board design files in the repo; rev C RS422 is the one example board (2026-12-01).
 - The app is the goal; boards are examples for building general tools (2026-12-02).
+- Generic app: tests and boards are user-defined in the project, nothing in `src/` is shaped to
+  one board (2026-12-02).

@@ -22,7 +22,13 @@ def open_result(qres, pcb=None, title=""):
     res = load(qres)
     pcb_path = pcb or res.meta.get("pcb") or None
     board = read_pcb(pcb_path) if pcb_path and Path(pcb_path).exists() else None
-    return ViewerData(res, board, title=title or Path(qres).stem)
+    data = ViewerData(res, board, title=title or Path(qres).stem)
+    lay = Path(qres).with_name("layout.json")  # board copper of an app run (M7 stage H)
+    if lay.exists() and Path(qres).name == "result.qres":
+        import json
+
+        data.layout_run = json.loads(lay.read_text())
+    return data
 
 
 def resolve(path: str) -> tuple[str, Path]:
@@ -64,12 +70,19 @@ class Session:
                 "version": self.version,
                 "elapsed": round(time.time() - self.started, 1) if busy else None}
 
-    def load(self, path: str) -> dict:
+    def load(self, path: str, board: bool = False) -> dict:
+        """``board``: show a .kicad_pcb on its own, before anything has run (M7 stage H)."""
         with self._lock:
             if self.state == "running":
                 return {"error": "a run is already in progress"}
             try:
-                kind, target = resolve(path)
+                if board:
+                    target = Path(path).expanduser()
+                    if target.suffix != ".kicad_pcb" or not target.is_file():
+                        raise ValueError(f"{target}: not a .kicad_pcb file")
+                    kind = "board"
+                else:
+                    kind, target = resolve(path)
             except ValueError as e:
                 self.state, self.message = ("ready" if self.data else "empty"), ""
                 return {"error": str(e)}
@@ -89,6 +102,12 @@ class Session:
                 out.parent.mkdir(parents=True, exist_ok=True)
                 pr.run(save_to=out)
                 data = open_result(out, pr.file("pcb"), title=pr.root.name)
+            elif kind == "board":
+                from quirket.io.kicad_pcb import read_pcb
+                from quirket.viewer.data import ViewerData
+                from quirket.viewer.layoutview import EmptyResult
+
+                data = ViewerData(EmptyResult(target.stem), read_pcb(target), title=target.stem)
             else:
                 data = open_result(target)
             with self._lock:

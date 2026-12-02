@@ -1,0 +1,218 @@
+"""Test benches: the stimulus and starting state a test runs the board in.
+
+A bench is named in ``quirket.toml`` and any test picks it, the way a VHDL test bench wraps a
+design: what drives which nets, part settings for the run, and how long the board settles
+before a frequency-domain test reads its state. Nothing here knows a board. Example::
+
+    [bench.band_L]
+    settle = 20e-6                     # s; frequency-domain tests read the state after this
+    stop = 1e-3                        # s; transient length for this bench (optional)
+
+    [bench.band_L.drive]               # one entry per net
+    BAND0 = 3.3                                            # DC volts
+    BAND1 = {pwl = [[0, 0], [5e-6, 0], [5.1e-6, 3.3]]}     # (t, V) points
+    CLK = {clock = 10e6, high = 3.3}                        # square wave
+    DATA = {bits = "1011 0010", rate = 1e6, high = 3.3}     # NRZ bits (or prbs = n)
+    RXD = {uart = "48 65 6c", baud = 115200, high = 3.3}    # 8N1 bytes, hex (or prbs = n)
+
+    [bench.band_L.params.U5]           # part settings for this bench only
+    gain_db = 12
+
+    [[bench.band_L.fixture]]           # fixtures and [stimulus] entries work as at top level
+    ...
+
+A drive on a net whose pins are all digital becomes a :class:`~quirket.digital.Pattern` (level
+1 above half the drive's high level); on any other net, an ideal voltage source to ground.
+Decision: vault/Milestones/M7-app/Decisions/App - RF board import.md (test benches).
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from itertools import pairwise
+
+from quirket.digital.uart import prbs_bytes, uart_frame
+
+WAVE_KEYS = ("dc", "pwl", "clock", "bits", "uart")
+BENCH_KEYS = {"drive", "params", "fixture", "stimulus", "settle", "stop", "doc"}
+
+
+@dataclass
+class Bench:
+    name: str
+    drive: dict = field(default_factory=dict)
+    params: dict = field(default_factory=dict)
+    fixture: list = field(default_factory=list)
+    stimulus: dict = field(default_factory=dict)
+    settle: float = 20e-6
+    stop: float | None = None
+    doc: str = ""
+
+    @classmethod
+    def from_config(cls, name: str, cfg: dict) -> Bench:
+        extra = set(cfg) - BENCH_KEYS
+        if extra:
+            raise ValueError(f"bench {name!r}: unknown keys {sorted(extra)}; "
+                             f"known: {sorted(BENCH_KEYS)}")
+        for net, spec in cfg.get("drive", {}).items():
+            waveform(spec, 1e-6, where=f"bench {name!r}, drive {net}")  # fail on load, not run
+        stop = cfg.get("stop")
+        return cls(name, dict(cfg.get("drive", {})), dict(cfg.get("params", {})),
+                   list(cfg.get("fixture", [])), dict(cfg.get("stimulus", {})),
+                   float(cfg.get("settle", 20e-6)), None if stop in (None, "auto") else float(stop),
+                   str(cfg.get("doc", "")))
+
+    def last_event(self) -> float:
+        """Time of the last scheduled change across the drives (clocks count as none)."""
+        t = 0.0
+        for spec in self.drive.values():
+            if not (isinstance(spec, dict) and "clock" in spec):
+                pts = waveform(spec, 0.0)
+                t = max(t, pts[-1][0] if pts else 0.0)
+        return t
+
+
+def benches(config: dict) -> dict[str, Bench]:
+    """The ``[bench.*]`` tables of a project, checked."""
+    return {k: Bench.from_config(k, v) for k, v in config.get("bench", {}).items()}
+
+
+def pick(config: dict, name: str | None) -> Bench | None:
+    """The bench ``name`` (blank: ``[run] bench``, else none)."""
+    name = (name or config.get("run", {}).get("bench") or "").strip()
+    if not name:
+        return None
+    all_ = benches(config)
+    if name not in all_:
+        raise ValueError(f"no bench {name!r} in quirket.toml; benches: {sorted(all_) or 'none'}")
+    return all_[name]
+
+
+def _f(x, what):
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        raise ValueError(f"{what}: {x!r} is not a number") from None
+
+
+def _nrz(bits, rate, high, low, delay, rise):
+    """NRZ points: the line holds the first bit's level until ``delay``."""
+    ui = 1.0 / rate
+    level = high if bits and bits[0] else low
+    pts = [(0.0, level)]
+    for k, b in enumerate(bits):
+        v = high if b else low
+        if v != level:
+            t = delay + k * ui
+            pts += [(t, level), (t + rise, v)]
+            level = v
+    return pts
+
+
+def waveform(spec, stop: float, where: str = "drive") -> list[tuple[float, float]]:
+    """(t, V) points of one drive up to ``stop`` (only clocks need it)."""
+    if isinstance(spec, (int, float)):
+        return [(0.0, float(spec))]
+    if not isinstance(spec, dict):
+        raise ValueError(f"{where}: give volts or a table with one of {list(WAVE_KEYS)}")  # noqa: TRY004 (shown to the user as a config error)
+    kind = [k for k in WAVE_KEYS if k in spec]
+    if len(kind) != 1:
+        raise ValueError(f"{where}: give exactly one of {list(WAVE_KEYS)}")
+    kind = kind[0]
+    high = _f(spec.get("high", 3.3), f"{where} high")
+    low = _f(spec.get("low", 0.0), f"{where} low")
+    delay = _f(spec.get("delay", 0.0), f"{where} delay")
+    rise = _f(spec.get("rise", 1e-9), f"{where} rise")
+    if kind == "dc":
+        return [(0.0, _f(spec["dc"], where))]
+    if kind == "pwl":
+        pts = [(_f(t, where), _f(v, where)) for t, v in spec["pwl"]]
+        if not pts or any(b[0] < a[0] for a, b in pairwise(pts)):
+            raise ValueError(f"{where}: pwl times must rise")
+        return pts
+    if kind == "clock":
+        f = _f(spec["clock"], where)
+        if f <= 0:
+            raise ValueError(f"{where}: clock must be > 0 Hz")
+        duty = _f(spec.get("duty", 0.5), f"{where} duty")
+        per = 1.0 / f
+        n = int(max(0.0, stop - delay) / per) + 1
+        if n > 200_000:
+            raise ValueError(f"{where}: {n} clock cycles to the stop time; give a shorter stop")
+        pts = [(0.0, low)]
+        for k in range(n):
+            t0 = delay + k * per
+            pts += [(t0, low), (t0 + rise, high), (t0 + duty * per, high),
+                    (t0 + duty * per + rise, low)]
+        return pts
+    rate_key = "rate" if kind == "bits" else "baud"
+    if rate_key not in spec:
+        raise ValueError(f"{where}: {kind} needs {rate_key} = ...")
+    rate = _f(spec[rate_key], f"{where} {rate_key}")
+    if kind == "bits":
+        if "prbs" in spec:
+            bits = [(byte >> k) & 1 for byte in prbs_bytes(int(spec["prbs"])) for k in range(8)]
+        else:
+            s = re.sub(r"[\s_]", "", str(spec["bits"]))
+            if not re.fullmatch(r"[01]+", s):
+                raise ValueError(f"{where}: bits are 0s and 1s")
+            bits = [int(c) for c in s]
+        return _nrz(bits, rate, high, low, delay, rise)
+    data = prbs_bytes(int(spec["prbs"])) if "prbs" in spec else _hex(spec["uart"], where)
+    idle = 2 if "idle_bits" not in spec else int(spec["idle_bits"])
+    bits = [1] * idle + [b for byte in data for b in uart_frame(byte)] + [1]
+    return _nrz(bits, rate, high, low, delay, rise)
+
+
+def _hex(x, where) -> bytes:
+    if isinstance(x, list):
+        return bytes(int(v) for v in x)
+    try:
+        return bytes.fromhex(str(x))
+    except ValueError:
+        raise ValueError(f"{where}: uart takes hex bytes like \"48 65 6c\"") from None
+
+
+def net_domains(circuit) -> dict[str, set[str]]:
+    """{net: {domains of the pins on it}} before elaboration."""
+    out: dict[str, set[str]] = {}
+    for blk in circuit.blocks.values():
+        for pname, pin in blk.pins().items():
+            net = blk._nets.get(pname)
+            if net is not None:
+                out.setdefault(net, set()).add(pin.domain)
+    return out
+
+
+def apply_drives(circuit, bench: Bench, stop: float) -> list[str]:
+    """Add the bench's drives to ``circuit``; the names of the blocks added."""
+    from quirket.blocks import VSource
+    from quirket.digital import Pattern
+
+    doms = net_domains(circuit)
+    added = []
+    for net, spec in bench.drive.items():
+        where = f"bench {bench.name!r}, drive {net}"
+        if net not in doms:
+            raise ValueError(f"{where}: no net {net!r} in the circuit")
+        if "rf" in doms[net]:
+            raise ValueError(f"{where}: {net} is an RF net; drive a control or supply net")
+        pts = waveform(spec, stop, where)
+        name = "BENCH_" + re.sub(r"\W", "_", net)
+        if doms[net] == {"digital"}:
+            hi = max(v for _t, v in pts) or 1.0
+            lv = [int(v > 0.5 * hi) for _t, v in pts]
+            times, levels = [], []
+            for (t, _v), x in zip(pts[1:], lv[1:]):
+                if x != (levels[-1] if levels else lv[0]):
+                    times.append(t)
+                    levels.append(x)
+            circuit.add(Pattern(name, OUT=net, init=lv[0], times=tuple(times),
+                                levels=tuple(levels)))
+        elif len(pts) == 1:
+            circuit.add(VSource(name, p=net, n="GND", dc=pts[0][1]))
+        else:
+            circuit.add(VSource(name, p=net, n="GND", pwl=pts))
+        added.append(name)
+    return added

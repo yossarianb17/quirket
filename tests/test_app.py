@@ -124,8 +124,11 @@ def test_app_shows_the_same_rule_as_the_mapping_report():
     pr = project.load(REVC)
     pr.build()
     want = {r.ref: r.rule for r in pr.rows}
-    got = {p["ref"]: p["rule"] for p in project_model(REVC)["boards"][0]["parts"]}
+    parts = project_model(REVC)["boards"][0]["parts"]
+    got = {p["ref"]: p["rule"] for p in parts if p["origin"] == "schematic"}
     assert got == want and len(got) == 53
+    # the blocks the fixtures add are components of the same shape, each with a type
+    assert all(p["type"] not in ("", "unknown") for p in parts if p["origin"] == "code")
 
 
 def test_system_view_data_for_revc_system():
@@ -138,7 +141,8 @@ def test_system_view_data_for_revc_system():
     ports = {f"{b['name']}.{p}" for b in m["boards"] for p in b["ports"]}
     assert all(ln["from"] in ports and ln["to"] in ports for ln in m["links"])
     far = m["boards"][1]
-    assert {a["name"] for a in far["attached"]} >= {"U1", "U2", "RX", "TX"}
+    assert {p["ref"] for p in far["parts"]} >= {"U1", "U2", "RX", "TX"}
+    assert {p["ref"]: p["type"] for p in far["parts"] if p["ref"] in ("U1", "RT")} == {"U1": "ic", "RT": "resistor"}
     assert "TwistedPair" in m["classes"] and m["classes"]["AM26C31"]["source"].startswith("class")
 
 
@@ -172,7 +176,7 @@ def test_tests_step_runs_and_lists_results(app):
         '[[board]]\nname = "a"\ntouchstone = "thru.s2p"\n\n[[board]]\nname = "b"\ntouchstone = "thru.s2p"\n\n'
         '[[link]]\nfrom = "a.P2"\nto = "b.P1"\n\n[run]\nstop = 2e-6\n')
     call("/api/app/open", {"path": str(ws)})
-    assert {"transient", "sparams", "verify", "verify_sparams", "ber", "compare"} == set(call("/api/app/tests"))
+    assert {"transient", "sparams", "verify", "verify_sparams", "ber", "compare", "layout_effect"} == set(call("/api/app/tests"))
     m = _wait(call, call("/api/app/run", {"test": "transient", "params": {"stop": "auto"}})["id"])
     assert m["status"] == "done", m.get("error")
     assert m["files"] == ["result.qres"] and (Path(m["dir"]) / "result.qres").exists()
@@ -239,6 +243,17 @@ def test_verify_sparams_of_two_linked_boards(app):
         "ports": "lna/P1, sw/P2", "reference": "quarter.s2p", "tol_db": "0.01"}})["id"])
     assert m["status"] == "done", m.get("error")
     assert m["summary"]["pass"] and m["summary"]["worst_db"] < 1e-6
+    # judge only some terms, only inside some bands: a reference that is off (S11, 2 GHz) elsewhere
+    (ws / "partly.s2p").write_text("# GHz S RI R 50\n1 0 0 0.25 0 0.25 0 0 0\n2 0.5 0 0.1 0 0.25 0 0 0\n")
+    m = _wait(call, call("/api/app/run", {"test": "verify_sparams", "params": {
+        "ports": "lna/P1, sw/P2", "reference": "partly.s2p", "tol_db": "0.01", "terms": "s12",
+        "bands": "0.5e9-1.5e9"}})["id"])
+    s = m["summary"]
+    assert m["status"] == "done" and s["pass"] and s["points_judged"] == 1 and s["terms"] == ["S12"]
+    assert [r["judged"] for r in s["rows"]] == [False, True, False, False]
+    m = _wait(call, call("/api/app/run", {"test": "verify_sparams", "params": {
+        "ports": "lna/P1, sw/P2", "reference": "partly.s2p", "tol_db": "0.01", "terms": "S21"}})["id"])
+    assert not m["summary"]["pass"]  # S21 is 0.1 at 2 GHz
 
 
 @pytest.mark.reference
@@ -444,3 +459,311 @@ def test_ber_through_two_thrus_is_the_ideal_curve_and_its_report(app):
     bad = _wait(call, call("/api/app/run", {"test": "ber", "params": {"ports": "a/P1", "rates": "1e6"}})["id"])
     assert "input net and the output net" in bad["error"]
     assert "Status failed" in call("/api/app/report", {"id": bad["id"]})["html"]
+
+
+MINI = ROOT / "tests" / "fixtures" / "kicad_mini"
+
+
+def _mini_ws(tmp):
+    ws = tmp / "mini"
+    (ws / "kicad").mkdir(parents=True)
+    for f in ("mini.kicad_pcb", "mini.net"):
+        shutil.copy(MINI / f, ws / "kicad" / f)
+    (ws / "quirket.toml").write_text('[board]\nnetlist = "kicad/mini.net"\npcb = "kicad/mini.kicad_pcb"\n\n'
+                                     '[[supply]]\nname = "V5"\nnet = "+5V"\nvolts = 5.0\n\n[run]\nstop = 20e-9\n')
+    return ws
+
+
+def test_board_copper_in_a_run_and_its_effect(app):
+    """Stage H: the transient's Board copper option, and the on/off comparison test."""
+    call, tmp, _ = app
+    ws = _mini_ws(tmp)
+    call("/api/app/open", {"path": str(ws)})
+    t = call("/api/app/tests")
+    assert set(t["transient"]["params"]["layout"]["choices"]) == {"project", "off", "traces", "traces+power"}
+    m = _wait(call, call("/api/app/run", {"test": "transient", "params": {"layout": "traces"}})["id"])
+    assert m["status"] == "done", m.get("error")
+    assert m["summary"]["layout"]["nets"] >= 1 and "layout.json" in m["files"]
+    lay = json.loads((Path(m["dir"]) / "layout.json").read_text())
+    sec = lay["nets"]["SIG"]["sections"]
+    assert sec and all(s["nodes"][0] == s["a"] and s["nodes"][-1] == s["b"] for s in sec)
+    assert lay["nets"]["SIG"]["pin_nodes"]["R2.1"] == "SIG@R2.1"
+    assert all(g["x1"] is not None for x in sec for g in x["segments"]) and sec[0]["segments"]
+    off = _wait(call, call("/api/app/run", {"test": "transient", "params": {"layout": "off"}})["id"])
+    assert off["summary"]["layout"] is None
+    e = _wait(call, call("/api/app/run", {"test": "layout_effect", "params": {"layout": "traces+power"}})["id"])
+    assert e["status"] == "done", e.get("error")
+    s = e["summary"]
+    assert "SIG" in s["modelled"] and s["pins"] and s["pins"][0]["net"] == "SIG"
+    # a 2:1 divider held at DC: a few mm of copper moves it by microvolts
+    assert all(p["max_dV"] < 1e-3 for p in s["pins"])
+    assert s["chart"]["series"].keys() == {"ideal wires", "board copper"}
+    r = call("/api/app/report", {"id": e["id"]})
+    assert "Signal pins" in r["html"] and "SIG" in r["html"]
+    bad = _wait(call, call("/api/app/run", {"test": "transient", "params": {"layout": "sideways"}})["id"])
+    assert "choose project, off, traces" in bad["error"]
+
+
+def test_board_view_before_a_run_and_trace_map(app):
+    """Stage H: a board shown on its own, and each track's Z0, delay and resistance."""
+    import time
+
+    from quirket.io.kicad_pcb import read_pcb
+    from quirket.layout.stackup import Stackup, cross_section, line_params
+    from quirket.viewer.layoutview import load_lines, track_row
+
+    call, tmp, _ = app
+    ws = _mini_ws(tmp)
+    pcb_path = ws / "kicad" / "mini.kicad_pcb"
+    assert "not a .kicad_pcb" in call("/api/load", {"path": str(ws / "quirket.toml"), "board": True})["error"]
+    call("/api/load", {"path": str(pcb_path), "board": True})
+    for _ in range(100):
+        if call("/api/status")["state"] == "ready":
+            break
+        time.sleep(0.05)
+    info = call("/api/info")
+    assert info["meta"]["board_only"] and info["has_pcb"] and {n["name"] for n in info["nets"]} <= {"GND"}
+    board = call("/api/board")
+    for _ in range(600):
+        m = call("/api/tracemap")
+        if m["state"] != "running":
+            break
+        time.sleep(0.1)
+    assert m["state"] == "done", m
+    assert len(m["tracks"]) == len(board["tracks"])
+    pcb = read_pcb(pcb_path)
+    st = Stackup.from_pcb(pcb)
+    cache = load_lines(ws, st)  # solved cross-sections land in the project's line cache
+    assert cache
+    # the page's numbers are the solver's, unit for unit (ps/mm, mohm/mm)
+    for i, t in enumerate(pcb.tracks):
+        row = m["tracks"][i]
+        if not t.net:
+            assert row is None
+            continue
+        from quirket.layout.graph import Segment
+
+        lp = line_params(st, cross_section(pcb, st, Segment(t.net, t.layer, t.width, "", "", t.length,
+                                                            t.x1, t.y1, t.x2, t.y2, t.mid)), cache)
+        assert row == track_row(pcb, st, t, cache)
+        if lp is not None:
+            assert row["z0"] == pytest.approx(lp.z0, abs=0.006)
+            assert row["td"] == pytest.approx(lp.delay * 1e9, abs=6e-4)
+            assert row["r"] == pytest.approx(lp.r_dc, abs=6e-4)
+    assert m["range"]["z0"] is not None
+
+
+def test_python_board_blocks_take_their_footprint_positions(tmp_path, monkeypatch):
+    """A Python board whose parameter names a PCB folder: blocks named after a footprint (or a
+    unit of one, R2A) take its position; blocks without one (line sections) stay unplaced."""
+    import shutil
+
+    from quirket.app.model import project_model, ref_of
+
+    assert ref_of("U201A", {"U201": 0}) == "U201" and ref_of("U1_sw", {"U1": 0}) == "U1"
+    assert ref_of("T1_net_0", {"T1": 0}) == "T1" and ref_of("TL_A", {"T1": 0}) is None
+    shutil.copytree(Path(__file__).parent / "fixtures" / "kicad_mini", tmp_path / "pcb")
+    (tmp_path / "pyboard_mod.py").write_text(
+        "from quirket import Circuit\nfrom quirket.blocks import Resistor\n"
+        "def build(c, board=''):\n"
+        "    c.add(Resistor('R1', 'A', 'B', 1.0))\n"
+        "    c.add(Resistor('TL_x', 'B', 'C', 1.0))\n"
+        "    c.add(Resistor('R2A', 'C', 'GND', 1.0))\n"
+        "    return {'P1': {'1': 'A'}}\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    (tmp_path / "quirket.toml").write_text(
+        '[[board]]\nname = "py"\nblock = "pyboard_mod:build"\nparams = { board = "pcb" }\n')
+    m = project_model(tmp_path)
+    b = m["boards"][0]
+    assert b["pcb"].endswith("mini.kicad_pcb")
+    at = {a["ref"]: a for a in b["parts"]}
+    assert at["R1"]["footprint_ref"] == "R1" and at["R1"]["pcb"][:2] == [10.0, 20.0]
+    assert at["R2A"]["footprint_ref"] == "R2" and at["TL_x"]["pcb"] is None
+    # a Python board's blocks are components like a schematic's parts, each with a type
+    assert {a["type"] for a in b["parts"]} == {"resistor"} and at["R1"]["kind"] == "passive"
+    # a footprint the code leaves out is still a component of the board: on the PCB, no model
+    (tmp_path / "pyboard_half.py").write_text(
+        "from quirket.blocks import Resistor\n"
+        "def build(c, board=''):\n"
+        "    c.add(Resistor('R1', 'A', 'GND', 1.0))\n"
+        "    return {'P1': {'1': 'A'}}\n")
+    (tmp_path / "quirket.toml").write_text(
+        '[[board]]\nname = "py"\nblock = "pyboard_half:build"\nparams = { board = "pcb" }\n')
+    at = {a["ref"]: a for a in project_model(tmp_path)["boards"][0]["parts"]}
+    assert set(at) == {"R1", "R2"} and at["R1"]["origin"] == "code"
+    r2 = at["R2"]
+    assert (r2["origin"], r2["kind"], r2["type"], r2["blocks"]) == ("pcb", "needs", "resistor", [])
+    assert r2["pcb"] is not None and r2["footprint_ref"] == "R2"
+
+
+def test_pcb_drawing_for_the_board_view():
+    """The board view's PCB layer: outline, tracks and pads of a board's own PCB, in board mm."""
+    from quirket.app.model import pcb_drawing, project_model, supply_nets
+
+    d = pcb_drawing(Path(__file__).parent / "fixtures" / "kicad_mini" / "mini.kicad_pcb")
+    assert d["copper"] == ["F.Cu", "B.Cu"] and len(d["outline"]) == 4
+    assert {p["ref"] for p in d["pads"]} == {"R1", "R2"} and len(d["tracks"]) == 2
+    assert len(d["tracks"][1]["p"]) == 6  # the arc keeps its mid point
+    # positions: the box round the pads' copper (rotation included), the side and the angle
+    from quirket.app.model import pcb_positions
+
+    pos = pcb_positions(Path(__file__).parent / "fixtures" / "kicad_mini" / "mini.kicad_pcb")
+    assert pos["R1"] == pytest.approx([10.0, 20.0, 2.4, 0.95, 0, 0.0])
+    assert pos["R2"][4:] == [0, 90.0] and pos["R2"][3] > pos["R2"][2]  # turned 90 degrees: tall
+    b = project_model(REVC)["boards"][0]
+    assert b["rails"] == supply_nets(b["parts"]) and "VCC_FAR" in b["rails"]
+
+
+def test_footprint_body_from_courtyard(tmp_path):
+    """The box of a footprint is its courtyard (rotated with it) when the PCB has one."""
+    from quirket.app.model import pcb_positions
+
+    src = (Path(__file__).parent / "fixtures" / "kicad_mini" / "mini.kicad_pcb").read_text()
+    src = src.replace('(fp_text value "1k" (at 0 1.5) (layer "F.Fab"))',
+                      '(fp_text value "1k" (at 0 1.5) (layer "F.Fab")) (fp_rect (start -1.5 -0.7) (end 1.5 0.7) (layer "F.CrtYd") (width 0.05))')
+    src = src.replace('(property "Value" "2k")', '(property "Value" "2k") (fp_line (start -1 -1) (end 6 1) (layer "F.CrtYd") (width 0.05))')
+    (tmp_path / "b.kicad_pcb").write_text(src)
+    pos = pcb_positions(tmp_path / "b.kicad_pcb")
+    assert pos["R1"][:4] == pytest.approx([10.0, 20.0, 3.0, 1.4])
+    assert pos["R2"][2:4] == pytest.approx([2.0, 7.0])  # turned 90 degrees: the 7 x 2 box stands up
+
+
+SW_NET = """(export (version "E")
+  (components
+    (comp (ref "U1") (value "QPC6044"))
+    (comp (ref "U2") (value "SN74LVC2G17DCKR"))
+    (comp (ref "R1") (value "100k")) (comp (ref "R2") (value "100k"))
+    (comp (ref "R3") (value "50")) (comp (ref "R4") (value "50")) (comp (ref "R5") (value "50")))
+  (nets
+    (net (code "1") (name "/RFC") (node (ref "U1") (pin "22")))
+    (net (code "2") (name "/A1") (node (ref "U1") (pin "14")))
+    (net (code "3") (name "/A2") (node (ref "U1") (pin "11")) (node (ref "R3") (pin "1")))
+    (net (code "4") (name "/A3") (node (ref "U1") (pin "8")) (node (ref "R4") (pin "1")))
+    (net (code "5") (name "/A4") (node (ref "U1") (pin "5")) (node (ref "R5") (pin "1")))
+    (net (code "6") (name "/V1") (node (ref "U1") (pin "17")) (node (ref "U2") (pin "6")))
+    (net (code "7") (name "/V2") (node (ref "U1") (pin "18")) (node (ref "U2") (pin "4")))
+    (net (code "8") (name "/BAND0") (node (ref "U2") (pin "1")) (node (ref "R1") (pin "1")))
+    (net (code "9") (name "/BAND1") (node (ref "U2") (pin "3")) (node (ref "R2") (pin "1")))
+    (net (code "10") (name "+3V3") (node (ref "U2") (pin "5")))
+    (net (code "11") (name "GND") (node (ref "U1") (pin "19")) (node (ref "U2") (pin "2"))
+      (node (ref "R1") (pin "2")) (node (ref "R2") (pin "2")) (node (ref "R3") (pin "2"))
+      (node (ref "R4") (pin "2")) (node (ref "R5") (pin "2")))))
+"""
+
+
+def test_sparams_in_the_state_a_test_bench_sets(tmp_path):
+    """A frequency-domain test picks a test bench: the board runs in time under the bench's
+    drives until it settles, the Schmitt buffers drive the switch's controls, and the switch
+    keeps that state. Reference: QPC6044 Rev. J insertion loss at 450 MHz (0.87 dB) on the throw
+    the truth table picks, isolation (66 dB) on another with the rest in 50 ohm; tolerance
+    0.01 dB."""
+    from quirket.app.runs import run_sparams
+
+    (tmp_path / "sw.net").write_text(SW_NET)
+    (tmp_path / "quirket.toml").write_text(
+        '[board]\nname = "sw"\nnetlist = "sw.net"\n\n'
+        '[[supply]]\nname = "V"\nnet = "+3V3"\nvolts = 3.3\n\n'
+        '[bench.rf1]\nsettle = 2e-6\ndrive = {BAND0 = 3.3, BAND1 = 0}\n\n'
+        '[bench.rf2]\nsettle = 2e-6\n[bench.rf2.drive]\nBAND0 = 0\n'
+        'BAND1 = {pwl = [[0, 0], [0.5e-6, 0], [0.6e-6, 3.3]]}\n')
+
+    def s21(bench, port):
+        out = tmp_path / f"o{bench}{port}"
+        out.mkdir(exist_ok=True)
+        r = run_sparams(tmp_path / "quirket.toml", out, {
+            "ports": f"RFC, {port}", "f_start": "4.5e8", "f_stop": "4.6e8", "points": "2",
+            "bench": bench})["summary"]
+        return r["db"]["S21"][0], r.get("state", {})
+
+    il, state = s21("rf1", "A1")  # (V1, V2) = (1, 0): RF1
+    assert abs(il + 0.87) < 0.01 and state["U1"] == "(1, 1, 1.0)"
+    iso, _ = s21("rf2", "A1")  # RF2 on (its control rises at 0.6 us): A1 isolated
+    assert abs(iso + 66) < 0.01
+    off, state = s21("", "A1")  # no bench: power-on, all off
+    assert off < -60 and state == {}
+    with pytest.raises(ValueError, match="no bench 'rf3'"):
+        s21("rf3", "A1")
+    with pytest.raises(ValueError, match="test benches"):
+        run_sparams(tmp_path / "quirket.toml", tmp_path, {"ports": "RFC, A1",
+                                                          "conditions": "BAND0=3.3"})
+
+
+def test_ports_on_modelled_copper_go_on_the_connector_pin():
+    """With [layout], a net has a node per pin: a port named by the net goes on its connector's
+    pin; a net without modelled copper is used as named. 0 ohm links touching modelled copper
+    stay apart (a jumper resistance) instead of joining nets."""
+    from types import SimpleNamespace as NS
+
+    from quirket.app.runs import _port_nodes
+    from quirket.io.kicad import Component, Netlist
+    from quirket.library import zero_ohm_merges
+
+    pr = NS(layout=NS(models={"IN": NS(pin_nodes={("J1", "1"): "IN", ("U1", "2"): "IN@U1.2"}),
+                              "MID": NS(pin_nodes={("U1", "3"): "MID@U1.3", ("J9", "1"): "MID@J9.1"})}))
+    assert _port_nodes(pr, None, ["IN", "MID", "OUT"]) == ["IN", "MID@J9.1", "OUT"]
+    nl = Netlist("x", {"R1": Component("R1", "0R", pins={"1": "/IN", "2": "/A/B"})}, {})
+    assert zero_ohm_merges(nl) == {"/A/B": "/IN"}
+    assert zero_ohm_merges(nl, apart={"IN"}) == {}
+
+
+def test_benches_are_edited_from_the_app(tmp_path):
+    """The Tests tab writes test benches to quirket.toml: drives as TOML values, removal by an
+    empty value, an inline drive table moved to its own table, and the default bench."""
+    import tomllib
+
+    from quirket.app.workspace import Workspace
+
+    (tmp_path / "sw.net").write_text(SW_NET)
+    (tmp_path / "quirket.toml").write_text(
+        '[board]\nname = "sw"\nnetlist = "sw.net"\n\n'
+        '[[supply]]\nname = "V"\nnet = "+3V3"\nvolts = 3.3\n\n'
+        '[bench.a]\ndrive = {BAND0 = 3.3}\n')
+    ws = Workspace(tmp_path / "quirket.toml")
+    ws.set_bench("a", {"settle": "1e-6"}, {"BAND1": "{ clock = 1e6, high = 3.3 }"}, default=True)
+    cfg = tomllib.loads((tmp_path / "quirket.toml").read_text())
+    assert cfg["bench"]["a"]["drive"] == {"BAND0": 3.3, "BAND1": {"clock": 1e6, "high": 3.3}}
+    assert cfg["bench"]["a"]["settle"] == 1e-6 and cfg["run"]["bench"] == "a"
+    ws.set_bench("a", {}, {"BAND0": ""}, default=False)
+    cfg = tomllib.loads((tmp_path / "quirket.toml").read_text())
+    assert cfg["bench"]["a"]["drive"] == {"BAND1": {"clock": 1e6, "high": 3.3}}
+    assert "bench" not in cfg.get("run", {})
+    ws.set_bench("b", {"doc": "RF2"}, {"BAND1": "3.3"})
+    m = ws.model()
+    assert sorted(m["benches"]["list"]) == ["a", "b"] and m["benches"]["list"]["b"]["doc"] == "RF2"
+    for bad in ({"BAND1": "{ clock = 0 }"}, {"BAND1": "3.3 V"}):
+        with pytest.raises(ValueError):
+            ws.set_bench("c", {}, bad)
+    with pytest.raises(ValueError, match="bench name"):
+        ws.set_bench("a.b", {}, {})
+
+
+def test_one_bench_walks_through_states_marked_in_its_run(tmp_path):
+    """One bench steps the switch's controls in time; the S-parameter test marks times in
+    that run and gives one result per board state, and flags a switch still switching.
+    Reference: QPC6044 Rev. J at 450 MHz, 0.87 dB insertion loss on RF1 (V1, V2 = 1, 0) and
+    66 dB isolation RFC to RF1 once RF2 (0, 1) is on; tolerance 0.01 dB. Switching time
+    150 ns (p. 3): a time 50 ns after the control edge is mid-switch."""
+    from quirket.app.runs import run_sparams
+
+    (tmp_path / "sw.net").write_text(SW_NET)
+    (tmp_path / "quirket.toml").write_text(
+        '[board]\nname = "sw"\nnetlist = "sw.net"\n\n'
+        '[[supply]]\nname = "V"\nnet = "+3V3"\nvolts = 3.3\n\n'
+        '[bench.walk.drive]\n'
+        'BAND0 = {pwl = [[0, 3.3], [2e-6, 3.3], [2.001e-6, 0]]}\n'
+        'BAND1 = {pwl = [[0, 0], [2e-6, 0], [2.001e-6, 3.3]]}\n')
+    r = run_sparams(tmp_path / "quirket.toml", tmp_path, {
+        "ports": "RFC, A1", "f_start": "4.5e8", "f_stop": "4.6e8", "points": "2",
+        "bench": "walk", "at": "1.5e-6, 2.05e-6, 3e-6"})
+    st = r["summary"]["states"]
+    assert r["summary"]["at"] == [1.5e-6, 2.05e-6, 3e-6] and len(r["files"]) == 3
+    assert abs(st[0]["db"]["S21"][0] + 0.87) < 0.01 and st[0]["changing"] == []
+    assert st[1]["changing"] == ["U1"]  # 50 ns into the 150 ns switching time
+    assert abs(st[2]["db"]["S21"][0] + 66) < 0.01 and st[2]["changing"] == []
+    from quirket.app.report import make_report
+
+    page = make_report({"test": "sparams", "status": "done", "summary": r["summary"],
+                        "files": r["files"], "id": "x"})
+    assert page.count("Board state at") == 3 and "Still switching at this time: U1" in page
+    with pytest.raises(ValueError, match="pick a bench"):
+        run_sparams(tmp_path / "quirket.toml", tmp_path, {"ports": "RFC, A1", "at": "1e-6"})

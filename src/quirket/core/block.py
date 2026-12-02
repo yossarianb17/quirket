@@ -119,7 +119,13 @@ class Block:
 
     ``Block("U1", A="TXD", Y="TXA", t_pd=10e-9)``: keyword arguments that name a pin wire it to
     a net; keyword arguments that name a ``Param`` override it.
+
+    ``category``: what the part is (``"switch"``, ``"filter"``, ``"ic"``, ...; the ids in
+    ``quirket.app.model.TYPES``), for how the app draws and groups it. Left empty, the app works it
+    out from the class name and the reference designator.
     """
+
+    category: str = ""
 
     def __init__(self, name: str, **kwargs):
         self.name = name

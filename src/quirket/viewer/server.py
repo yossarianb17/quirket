@@ -66,7 +66,7 @@ def make_handler(session, app=None):
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
                 if path.startswith("/api/app/"):
                     return self._json(app.post(path[len("/api/app/"):], body))
-                return self._json(session.load(str(body["path"])))
+                return self._json(session.load(str(body["path"]), board=bool(body.get("board"))))
             except (KeyError, ValueError, TypeError, SyntaxError, OSError) as e:
                 return self._json({"error": _msg(e)}, 400)
 
@@ -98,6 +98,12 @@ def make_handler(session, app=None):
                                                 int(q.get("px", 1000))))
                 if u.path == "/api/snap":
                     return self._json(data.snap(float(q.get("t", "0"))))
+                if u.path == "/api/plane":
+                    return self._json(data.plane(float(q["t"]), float(q["h"]) if "h" in q else None))
+                if u.path == "/api/routes":
+                    return self._json(data.routes())
+                if u.path == "/api/tracemap":
+                    return self._json(data.trace_map(q.get("start", "1") != "0"))
                 if u.path == "/api/values":
                     return self._json(data.values(float(q["t"])))
                 if u.path == "/api/board":
