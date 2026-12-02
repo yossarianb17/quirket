@@ -1,5 +1,7 @@
 """M5 stage C: routed traces in the netlist (quirket.layout.netlist)."""
 
+import itertools
+import math
 from pathlib import Path
 
 import pytest
@@ -103,7 +105,33 @@ nets = ["SIG"]
     assert set(pm.pin_nodes.values()) == {"+5V"}
     r3 = c3.run(20e-9, record="all")
     assert r3.v("SIG@R2.1").y[-1] == pytest.approx(5.0 * 2 / 3, rel=1e-3)
+    import json
+
+    d = json.loads(json.dumps(p.layout.to_dict()))
+    assert set(d["nets"]) == {"SIG"} and set(d["power"]) == {"+5V"}
+    assert d["nets"]["SIG"]["pin_nodes"] == {"R1.2": "SIG", "R2.1": "SIG@R2.1"}
     # off by default: the same project without [layout] keeps one SIG node
     p.layout_override = {}
     c2 = p.build()
     assert p.layout is None and "trace:SIG" not in c2.blocks
+
+
+def test_section_paths_run_from_a_to_b(synth_graph):
+    import json
+
+    pins = [("U1", "1"), ("U2", "1"), ("U3", "1")]
+    m = extract(synth_graph, "A", pins, ("U2", "1"), lambda s: lp(50.0))
+    d = m.to_dict(cell_delay=5e-12)
+    json.dumps(d)  # plain JSON
+    for s, sd in zip(m.sections, d["sections"], strict=True):
+        path = sd["segments"]
+        assert sum(x["length_mm"] for x in path) == pytest.approx(s.length)
+        for p, q in itertools.pairwise(path):
+            assert (p["x2"], p["y2"]) == pytest.approx((q["x1"], q["y1"]))
+        assert sd["nodes"][0] == s.a and sd["nodes"][-1] == s.b
+        assert len(sd["nodes"]) - 1 == max(1, math.ceil(s.td / 5e-12))
+    branch = next(sd for sd in d["sections"] if abs(sd["length_mm"] - 3.5) < 1e-9)
+    ends = {branch["a"]: (branch["segments"][0]["x1"], branch["segments"][0]["y1"]),
+            branch["b"]: (branch["segments"][-1]["x2"], branch["segments"][-1]["y2"])}
+    assert ends["A@U3.1"][1] == pytest.approx(3.5)  # the U3 end, where the track enters its pad
+    assert branch["segments"][0]["delay_s_per_m"] == pytest.approx(6e-9)

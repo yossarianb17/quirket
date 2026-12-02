@@ -193,6 +193,54 @@ class Inductor(Element):
         return [f"L{self.name} {nm(self.nodes[0])} {nm(self.nodes[1])} {self.l:.15g}"]
 
 
+class CoupledInductors(Element):
+    """Inductors with mutual inductance: ``pairs[i] = (a, b)`` carries branch current i_i and
+    v_a - v_b = sum_j L[i][j] di_j/dt. ``L`` is symmetric and positive definite (H).
+
+    Exported to SPICE as one L line per inductor and a K line per coupled pair.
+    """
+
+    def __init__(self, name, pairs, L):
+        L = np.asarray(L, float)
+        n = len(pairs)
+        if L.shape != (n, n):
+            raise ValueError(f"{name}: L is {L.shape}, expected ({n}, {n})")
+        if not np.allclose(L, L.T, rtol=1e-9, atol=0.0):
+            raise ValueError(f"{name}: L must be symmetric")
+        if np.min(np.linalg.eigvalsh(L)) <= 0:
+            raise ValueError(f"{name}: L must be positive definite (|k| < 1)")
+        super().__init__(name, [n_ for p in pairs for n_ in p])
+        self.n_branch = n
+        self.L = L
+
+    def bind(self, index, first_branch):
+        super().bind(index, first_branch)
+        self.lte_branches = tuple(self.br)
+
+    def stamp_static(self, G, C):
+        for i, k in enumerate(self.br):
+            a, b = self.ix[2 * i], self.ix[2 * i + 1]
+            G.add(a, k, 1.0)
+            G.add(b, k, -1.0)
+            G.add(k, a, 1.0)
+            G.add(k, b, -1.0)
+            for j, kj in enumerate(self.br):
+                if self.L[i, j] != 0.0:
+                    C.add(k, kj, -self.L[i, j])
+
+    def spice(self, nm):
+        n = len(self.br) if self.br else self.L.shape[0]
+        out = [f"L{self.name}_{i} {nm(self.nodes[2 * i])} {nm(self.nodes[2 * i + 1])} "
+               f"{self.L[i, i]:.15g}" for i in range(n)]
+        for i in range(n):
+            for j in range(i + 1, n):
+                k = self.L[i, j] / math.sqrt(self.L[i, i] * self.L[j, j])
+                if k != 0.0:
+                    out.append(f"K{self.name}_{i}_{j} L{self.name}_{i} L{self.name}_{j} "
+                               f"{k:.15g}")
+        return out
+
+
 class VSource(Element):
     """Voltage source p-n; value is a float, a PWL, or a callable of t."""
 
