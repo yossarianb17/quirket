@@ -34,6 +34,9 @@ confirmed: no
     Cells are coloured from least to most drop below the net's own node. Hovering a cell
     gives its voltage and drop.
   - The cell nodes (`NET~...`) and trace or plane currents are listed only when searched for.
+  - Return-path findings from layout.json (M5 stage D: no reference, plane gap, reference
+    change without a stitching via) are drawn as markers when "Findings (n)" is ticked, with
+    the text on hover. Via barrel sections draw as dots on the route.
 - **Why:**
   - The views draw numbers that validated code already makes, so the app adds no new physics.
   - The data formats were agreed with the M5 thread ([[Layout - data for views]]).

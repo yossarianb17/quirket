@@ -145,3 +145,4 @@ body.boardonly #side, body.boardonly #waves, body.boardonly .split, body.boardon
 body.boardonly #play, body.boardonly #bmode option[value^="volt"], body.boardonly #projform,
 body.boardonly #range { display: none; }
 body.boardonly #board { flex: 1 1 auto; }
+#tip { max-width: 340px; }

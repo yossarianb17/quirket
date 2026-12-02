@@ -962,6 +962,28 @@ function arcPoint(g, u) {  // point at fraction u along the arc through (x1,y1),
   const a = a1 + sweep * u;
   return [ux + r * Math.cos(a), uy + r * Math.sin(a)];
 }
+// Return-path findings (M5 stage D, layout.json): a marker each, the text on hover.
+const FINDING = { no_reference: ["#ff5c8a", "no reference plane"], plane_gap: ["#f2c94c", "over a plane gap"],
+  ref_change_no_stitch: ["#c77dff", "reference changes, no stitching via"] };
+function drawFindings(ctx, P) {
+  ctx.save(); ctx.globalAlpha = 1; ctx.lineWidth = 1.5;
+  for (const f of S.findings) {
+    if (S.onlySel && !S.rows.some((r) => baseNet(r.net) === f.net.replace(/^\//, ""))) continue;
+    const [x, y] = P(f.x, f.y), c = (FINDING[f.kind] || ["#ffffff"])[0];
+    ctx.fillStyle = c; ctx.strokeStyle = "#101214";
+    ctx.beginPath(); ctx.moveTo(x, y - 7); ctx.lineTo(x + 6, y + 4); ctx.lineTo(x - 6, y + 4); ctx.closePath(); ctx.fill(); ctx.stroke();
+  }
+  ctx.restore();
+}
+function findingAt(px, py) {
+  if (!S.findings || !S.findings.length || !$("findings").checked) return null;
+  const cv = $("boardcanvas");
+  for (const f of S.findings) {
+    const [x, y] = toScreen(f.x, f.y, cv.clientWidth, cv.clientHeight);
+    if (Math.hypot(px - x, py - y + 1) <= 7) return f;
+  }
+  return null;
+}
 function routeNote() {
   const m = S.routes && S.routes.nets ? Object.values(S.routes.nets) : [];
   if (m.length && !m.some((x) => x.sections.some((q) => q.segments && q.segments.length)))
@@ -1158,6 +1180,7 @@ function drawBoard() {
   }
   if (S.rmode === "route") drawRoutes(ctx, P, s);
   if (S.focus) drawFocus(ctx, P);
+  if (S.findings && S.findings.length && $("findings").checked) drawFindings(ctx, P);
   if (S.rmode === "route") { drawVoltLegend(ctx, w, h); const note = routeNote(); if (note) { ctx.fillStyle = "#c4c9d0"; ctx.font = "12px system-ui"; ctx.textAlign = "left"; ctx.fillText(note, 10, 18); } }
   if (S.rmode === "plane") drawPlaneLegend(ctx, w, h);
   if (S.vcolor) drawVoltLegend(ctx, w, h);
@@ -1392,6 +1415,9 @@ function setupBoardEvents() {
         drawBoard(); tip.hidden = true; return;
       }
     }
+    const fd = findingAt(e.offsetX, e.offsetY);
+    if (fd) { tip.innerHTML = `<b>${esc((FINDING[fd.kind] || [0, fd.kind])[1])}</b><br>net ${esc(fd.net)}, ${esc(fd.layer)}${fd.length_mm ? `, ${fd.length_mm.toFixed(2)} mm` : ""}<br>${esc(fd.text)}`;
+      tip.hidden = false; placeTip(tip, e); return; }
     const ph = S.rmode === "plane" ? planeAt(e.offsetX, e.offsetY) : null;
     if (ph) { tip.innerHTML = `${esc(ph.net)} copper (${esc(ph.layer)})<br><b>${(ph.v).toFixed(5)} V</b>, ${(ph.drop * 1e3).toFixed(3)} mV below ${esc(ph.net)} at A`; tip.hidden = false;
       placeTip(tip, e); return; }
@@ -1430,6 +1456,10 @@ async function initBoard() {
   S.routes.nets = S.routes.nets || {};
   $("bmode-route").hidden = !Object.keys(S.routes.nets).length;
   $("bmode-plane").hidden = !Object.keys(S.routes.power || {}).length;
+  S.findings = S.routes.findings || [];
+  $("findings-l").hidden = !S.findings.length;
+  $("findings-n").textContent = S.findings.length ? `(${S.findings.length})` : "";
+  $("findings").onchange = () => drawBoard();
   S.rmode = null; S.plane = null;
   S.view = null;
   $("board").hidden = false;

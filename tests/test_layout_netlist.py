@@ -3,6 +3,7 @@
 import itertools
 import math
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
@@ -135,3 +136,65 @@ def test_section_paths_run_from_a_to_b(synth_graph):
             branch["b"]: (branch["segments"][-1]["x2"], branch["segments"][-1]["y2"])}
     assert ends["A@U3.1"][1] == pytest.approx(3.5)  # the U3 end, where the track enters its pad
     assert branch["segments"][0]["delay_s_per_m"] == pytest.approx(6e-9)
+
+
+class FakeVias:
+    """Stands in for quirket.layout.via.ViaModel on a board without a stackup."""
+
+    class _V:
+        drill = 0.3
+
+    copper: ClassVar = [type("L", (), {"name": "F.Cu"})(), type("L", (), {"name": "B.Cu"})()]
+    vias: ClassVar = [_V()]
+
+    def barrel(self, i, a, b):
+        return 1.6, 0.002, 1.2e-9
+
+    def pad_capacitance(self, i, layers):
+        return 0.4e-12
+
+
+def test_via_becomes_barrel_section(synth_graph):
+    pins = [("U1", "1"), ("U2", "1"), ("U3", "1")]
+    m = extract(synth_graph, "A", pins, ("U2", "1"), lambda s: lp(50.0), vias=FakeVias())
+    barrel = [s for s in m.sections if s.path and s.path[0].get("via")]
+    assert len(barrel) == 1
+    b = barrel[0]
+    assert (b.r, b.l, b.c, b.length) == (0.002, 1.2e-9, 0.0, 1.6)
+    assert b.path[0]["layers"] == ["F.Cu", "B.Cu"]
+    assert sorted(c for _n, c in m.shunts) == [0.2e-12, 0.2e-12]
+    # the branch is now F.Cu 2 mm, barrel, B.Cu 1.5 mm: three sections instead of one
+    assert sorted(round(s.length, 6) for s in m.sections) == [1.5, 1.6, 2.0, 5.0, 5.0]
+
+
+def test_via_closed_forms():
+    from quirket.layout.via import via_capacitance, via_inductance
+
+    # Johnson and Graham's worked examples (section 7.3): a 0.063 in via with a 0.016 in drill,
+    # 1.2 nH; 0.028 in pad in a 0.050 in clearance, 0.063 in board, er 4.4, 0.5 pF
+    assert via_inductance(0.063 * 25.4, 0.016 * 25.4) == pytest.approx(1.2e-9, rel=0.02)
+    assert via_capacitance(0.063 * 25.4, 4.4, 0.028 * 25.4, 0.050 * 25.4) == pytest.approx(
+        0.5e-12, rel=0.02)
+
+
+def test_via_capacitance_field():
+    """Axisymmetric field solve: converged in the mesh, more with a smaller clearance hole,
+    and none without planes. (Gate G4c checks it against openEMS.)"""
+    from quirket.layout.stackup import Layer, Stackup
+    from quirket.layout.via import via_capacitance_field
+
+    layers, z = [], 0.0
+    for name, kind, t, er in (("F.Cu", "copper", 0.035, 1.0), ("d1", "dielectric", 0.2, 4.3),
+                              ("In1.Cu", "copper", 0.035, 1.0), ("d2", "dielectric", 1.0, 4.3),
+                              ("In2.Cu", "copper", 0.035, 1.0), ("d3", "dielectric", 0.2, 4.3),
+                              ("B.Cu", "copper", 0.035, 1.0)):
+        layers.append(Layer(name, kind, t, er, 0.0, z))
+        z += t
+    st = Stackup(layers)
+    planes = {"In1.Cu": 1.0, "In2.Cu": 1.0}
+    c1 = via_capacitance_field(st, 0.3, 0.6, planes, h=0.01)
+    c2 = via_capacitance_field(st, 0.3, 0.6, planes, h=0.005)
+    assert abs(c1 / c2 - 1) < 0.01
+    assert 0.2e-12 < c2 < 0.6e-12
+    assert via_capacitance_field(st, 0.3, 0.6, {"In1.Cu": 0.8, "In2.Cu": 0.8}) > c2
+    assert via_capacitance_field(st, 0.3, 0.6, {}) == pytest.approx(0.0, abs=1e-18)
