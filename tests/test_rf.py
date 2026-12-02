@@ -204,3 +204,13 @@ def test_against_scikit_rf():
     q = Microstrip(3e-3, 1.6e-3, 4.4, 35e-6)
     assert np.allclose(q.z0(f), ref.z0_characteristic.real, rtol=1e-6)
     assert np.allclose(q.eps_eff(f), ref.ep_reff_f.real, rtol=1e-6)
+
+
+def test_touchstone_header_pinout():
+    """Vendors state which pin each port is on in the header; Quirket reads both common
+    spellings (Mini-Circuits RLM and PMA3 files) and nothing from a header without one."""
+    from quirket.rf.touchstone import pinout
+
+    assert pinout("MODEL: RLM-63-2W+\nPORT-1= PIN 4,PORT-2= PIN 1.") == {"1": "4", "2": "1"}
+    assert pinout("PIN OUT: PORT 1 - PIN 2, PORT 2 - PIN 8, GROUND - PADDLE") == {"1": "2", "2": "8"}
+    assert pinout("Created with skrf\nfreq ReS11 ImS11") == {}

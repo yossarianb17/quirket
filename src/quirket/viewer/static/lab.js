@@ -29,6 +29,7 @@ async function undoRedo(which){
   catch (e) { toast(e.message); }
 }
 /* a path as the user thinks of it: ".." folded away, and relative to the workspace when inside it */
+const fmtHz = f => f >= 1e9 ? `${+(f / 1e9).toPrecision(4)} GHz` : f >= 1e6 ? `${+(f / 1e6).toPrecision(4)} MHz` : f >= 1e3 ? `${+(f / 1e3).toPrecision(4)} kHz` : `${+f.toPrecision(4)} Hz`;
 function shortPath(p){
   if (!p) return "";
   const norm = x => { const out = []; for (const seg of String(x).replace(/\\/g, "/").split("/")){ if (seg === "..") out.pop(); else if (seg !== ".") out.push(seg); } return out.join("/"); };
@@ -55,7 +56,7 @@ function fmt(v){
 }
 
 const KIND = {library: "Library part", passive: "Built-in passive", project: "Project block",
-  fixture: "Fixture", port: "Board port", needs: "Needs a block", skipped: "Not simulated"};
+  fixture: "Fixture", port: "Board port", covered: "In another part's model", needs: "Needs a block", skipped: "Not simulated"};
 const KDESC = {
   library: "Matched in Quirket's part library; its parameters cite a datasheet revision.",
   passive: "Filled in from the schematic value.",
@@ -63,6 +64,7 @@ const KDESC = {
   fixture: "A part that quirket.toml replaces with a fixture (for example a header the Mega plugs into).",
   port: "A connector: link it to a port on another board, directly or through a cable.",
   needs: "No model found. Write or import a block, pick a library part or an S-parameter file, or leave it out on purpose; until then it is left out of the simulation.",
+  covered: "Already inside another part's model (for example an S-parameter file measured on an eval board with this part on it). Across ground or a supply it is left out; in series its two nets become one node.",
   skipped: "Left out on purpose (excluded in KiCad, mechanical, a crystal the IC model covers, or left out in this project)."};
 const col = k => `var(--k-${k})`;
 const chip = k => `<span class="chip" style="color:${col(k)};border-color:${col(k)}">${esc(KIND[k] || k)}</span>`;
@@ -515,7 +517,7 @@ function drawBoard(bname){
   for (const n of Lb.nodes){ const q = pos[n.id]; if (!q || !q.w) continue;
     const small = q.w < 50;
     s += box(n.id, q.x - q.w / 2, q.y - q.h / 2, q.w, q.h, n.kind, small ? [n.ref] : n.label,
-      {drill: n.drill ? "part:" + n.ref : "", fs: small ? 10 : 12, dash: n.kind === "needs" || n.kind === "skipped" || (pcbSide === "both" && Lb.bottomOf(n)), lh: 16,
+      {drill: n.drill ? "part:" + n.ref : "", fs: small ? 10 : 12, dash: n.kind === "needs" || n.kind === "skipped" || n.kind === "covered" || (pcbSide === "both" && Lb.bottomOf(n)), lh: 16,
        fill: q.fp && showPcb ? `color-mix(in srgb, ${tcol(n.type)} 30%, transparent)` : `color-mix(in srgb, ${tcol(n.type)} 22%, var(--panel2))`,
        rx: n.fold ? 13 : q.fp ? 2 : undefined,
        title: n.fold ? `${n.fold.length} line sections in a row: click to show each one` : `${n.ref}: ${typeLabel(n.type)}${Lb.bottomOf(n) ? " (bottom side)" : ""}`}); }
@@ -569,7 +571,7 @@ function systemPage(){
   const r = level.k === "system" ? drawSystem() : level.k === "board" ? drawBoard(level.b) : drawPart(level.b, level.ref);
   const key = JSON.stringify(level) + (r.mode || "") + (r.sides ? pcbSide : "");
   if (!vb || vb.key !== key) vb = {key, x: 0, y: 0, w: r.w, h: r.h};
-  const kinds = level.k === "system" ? ["board", "needs", "port", "link"] : ["library", "passive", "project", "fixture", "port", "needs", "skipped"];
+  const kinds = level.k === "system" ? ["board", "needs", "port", "link"] : ["library", "passive", "project", "fixture", "port", "covered", "needs", "skipped"];
   const legend = level.k === "board"
     ? (r.types || []).map(t => `<span><span class="dot" style="background:${tcol(t)}"></span>${esc(typeLabel(t))}</span>`).join("")
       + `<span class="sub" title="${esc(kinds.map(k => KIND[k]).join(", "))}">Outline: how it is modelled</span>`
@@ -853,13 +855,14 @@ function bindLayoutButtons(el){
 
 /* ---------------------------------------------------------------- give a part a model */
 let needsTab = "write", LIBPARTS = null, spPorts = 2, modelOpen = null;
-const NT = [["write", "Write a block"], ["file", "Import a block file"], ["part", "Library part"], ["sparams", "S-parameter file"], ["skip", "Leave it out"]];
+const NT = [["write", "Write a block"], ["file", "Import a block file"], ["part", "Library part"], ["sparams", "S-parameter file"], ["covered", "Inside another part's model"], ["skip", "Leave it out"]];
 function modelText(ent){
   if (ent === "skip") return "left out of the simulation";
   if (typeof ent === "string") return `block ${ent}`;
   if (ent.skip !== undefined) return `left out: ${ent.skip}`;
+  if (ent.covered_by) return `inside ${ent.covered_by}'s model`;
   if (ent.part) return `library part ${ent.part}`;
-  if (ent.touchstone) return `S-parameters ${shortPath(ent.touchstone)}${ent.ports ? ", " + Object.entries(ent.ports).map(([k, v]) => `port ${k} on pin ${v}`).join(", ") : ""}`;
+  if (ent.touchstone) return `S-parameters ${shortPath(ent.touchstone)}${ent.ports ? ", " + Object.entries(ent.ports).map(([k, v]) => `port ${k} on pin ${v}`).join(", ") : ", ports on the pins the file's header states (else port k on pin k)"}`;
   if (ent.block) return `block ${ent.block}`;
   return JSON.stringify(ent);
 }
@@ -870,6 +873,7 @@ function needsPanel(p){
     file: "Pick a .py file that defines a Block class; it is copied into the project's blocks/ folder.",
     part: "Use an entry of Quirket's part library for this part, whatever its value field says (each entry cites its datasheet). Pins are wired by number.",
     sparams: "Model the part by a Touchstone file: each port sits between the pin you give and ground. S-parameter blocks work in S-parameter and comms tests, not in transient runs.",
+    covered: "The part is already inside another part's model, for example an S-parameter file measured on an eval board that carries this part. Across ground or a supply it is left out; in series its two nets become one node at the far side of the other part.",
     skip: "Leave the part out of the simulation on purpose; the reason is kept in quirket.toml and shown in the parts list."}[needsTab];
   let body = "";
   if (needsTab === "write" || needsTab === "file") body = `${needsTab === "file" ? '<div class="row"><input type="file" id="pyfile" accept=".py"></div>' : ""}
@@ -880,7 +884,15 @@ function needsPanel(p){
     <div class="row"><button class="btn pri" id="msave">Use this part for ${esc(p.ref)}</button></div>`;
   else if (needsTab === "sparams") body = `<div class="row"><input class="txt grow" id="spfile" placeholder="file.s2p, relative to the workspace" value="${esc(ent && ent.touchstone ? ent.touchstone : "")}"><button class="btn" data-browse="spfile">Browse…</button></div>
     <table class="form">${Array.from({length: spPorts}, (_x, k) => `<tr><td class="sub">Port ${k + 1} on pin</td><td><select class="txt" data-spp="${k + 1}">${pins.map(q => `<option${(ent?.ports?.[k + 1] ?? pins[k]) === q ? " selected" : ""} value="${esc(q)}">${esc(q)} · ${esc(p.pins[q] || "not connected")}</option>`).join("")}</select></td></tr>`).join("")}</table>
-    <div class="row"><button class="btn" id="spmore">One more port</button>${spPorts > 1 ? '<button class="btn" id="spless">One port less</button>' : ""}<button class="btn pri" id="msave">Use this file for ${esc(p.ref)}</button></div>`;
+    <div class="row"><button class="btn" id="spmore">One more port</button>${spPorts > 1 ? '<button class="btn" id="spless">One port less</button>' : ""}<button class="btn pri" id="msave">Use this file for ${esc(p.ref)}</button></div>
+    <div id="spinfo"></div>`;
+  else if (needsTab === "covered"){
+    const mine = new Set(Object.values(p.pins));  // parts that share a net with this one first
+    const others = (board(sel.b)?.parts || []).filter(q => q.ref !== p.ref && q.blocks.length)
+      .sort((a, b) => (Object.values(b.pins).some(n => mine.has(n)) - Object.values(a.pins).some(n => mine.has(n))) || nat(a.ref, b.ref));
+    body = `<div class="row"><span class="sub">Inside</span><select class="txt grow" id="covby">${others.map(q => `<option value="${esc(q.ref)}"${ent?.covered_by === q.ref ? " selected" : ""}>${esc(q.ref)} · ${esc(q.value)}</option>`).join("")}</select></div>
+    <div class="row"><button class="btn pri" id="msave">${esc(p.ref)} is inside this part's model</button></div>`;
+  }
   else body = `<div class="row"><input class="txt grow" id="skipwhy" placeholder="Why (optional), e.g. modelled on its own board"></div>
     <div class="row"><button class="btn pri" id="msave">Leave ${esc(p.ref)} out</button></div>`;
   return `<h3>${ent ? "Model set in this project" : "Give this part a model"}</h3>
@@ -906,6 +918,25 @@ async function mountNeeds(p){
   }
   if (needsTab === "sparams"){
     document.querySelectorAll("#insp [data-browse]").forEach(x => x.onclick = () => browse(x.dataset.browse, false));
+    // what the file says about itself: its header comments and the pin-out they state
+    const info = async () => {
+      let file = $("spfile").value.trim(); const box = $("spinfo"); if (!box) return;
+      if (M.root && file.startsWith(M.root + "/")) file = file.slice(M.root.length + 1);
+      if (!file){ box.innerHTML = ""; return; }
+      let t; try { t = await api("touchstone?file=" + encodeURIComponent(file)); } catch (e) { box.innerHTML = `<p class="note err">${esc(e.message)}</p>`; return; }
+      const po = Object.entries(t.pinout);
+      const fits = po.length === t.ports && po.every(([, pin]) => p.pins[pin] !== undefined);
+      box.innerHTML = `<p class="note">${esc(shortPath(t.file))}: ${t.ports} ports, ${fmtHz(t.fmin)} to ${fmtHz(t.fmax)}, ${t.points} points.
+        ${po.length ? `The file's header says ${po.map(([k, v]) => `port ${esc(k)} is pin ${esc(v)}`).join(", ")}.` : "The header states no pin-out; check the vendor's documentation for which port is which pin."}</p>
+        ${fits ? `<div class="row"><button class="btn" id="sppin">Use the file's pin-out</button></div>` : po.length ? `<p class="note err">That pin-out does not fit ${esc(p.ref)}'s pins.</p>` : ""}
+        ${t.header.length ? `<details><summary class="sub">Header of the file</summary><pre class="mono" style="white-space:pre-wrap;font-size:11px">${esc(t.header.join("\n"))}</pre></details>` : ""}`;
+      const apply = () => po.forEach(([k, v]) => { const sel_ = document.querySelector(`[data-spp="${k}"]`); if (sel_) sel_.value = v; });
+      if (fits) $("sppin").onclick = () => { if (spPorts !== t.ports){ spPorts = t.ports; inspector(); } else apply(); };
+      // a [blocks] entry without ports uses the header's pin-out: show what is in use
+      const ent = (board(sel.b)?.models || {})[p.ref];
+      if (fits && ent?.touchstone && !ent.ports && spPorts === t.ports) apply();
+    };
+    $("spfile").onchange = info; info();
     $("spmore").onclick = () => { spPorts++; inspector(); };
     if ($("spless")) $("spless").onclick = () => { spPorts--; inspector(); };
     $("msave").onclick = async () => {
@@ -914,6 +945,10 @@ async function mountNeeds(p){
       if (M.root && file.startsWith(M.root + "/")) file = file.slice(M.root.length + 1);
       try { await done(await api("map_part", {board: bArg, ref: p.ref, kind: "touchstone", file, ports}), `uses ${shortPath(file)}`); } catch (e) { fail(e); }
     };
+    return;
+  }
+  if (needsTab === "covered"){
+    $("msave").onclick = async () => { const by = $("covby").value; try { await done(await api("map_part", {board: bArg, ref: p.ref, kind: "covered", by}), `is inside ${by}'s model`); } catch (e) { fail(e); } };
     return;
   }
   if (needsTab === "skip"){

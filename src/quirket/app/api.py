@@ -124,6 +124,8 @@ class AppState:
             return self.runs.get(self._need().path, q["id"])
         if action == "history":
             return self.history()
+        if action == "touchstone":
+            return self._need().touchstone_info(q["file"])
         if action == "pcb":  # only a PCB that a board of this project names
             from quirket.app.model import pcb_drawing
 
@@ -211,7 +213,8 @@ class AppState:
 
 
 def part_entry(body: dict):
-    """The ``[blocks]`` entry the Parts panel asks for: kind part, touchstone, skip or none."""
+    """The ``[blocks]`` entry the Parts panel asks for: kind part, touchstone, covered, skip or
+    none."""
     kind = str(body.get("kind", ""))
     if kind == "part":
         return {"part": str(body["part"])}
@@ -221,6 +224,8 @@ def part_entry(body: dict):
     if kind == "skip":
         reason = str(body.get("reason") or "").strip()
         return {"skip": reason} if reason else "skip"
+    if kind == "covered":
+        return {"covered_by": str(body["by"])}
     if kind == "none":
         return None
     raise ValueError(f"unknown model kind {kind!r}")

@@ -320,3 +320,90 @@ def test_netlist_from_pcb_matches_the_exported_netlist(tmp_path):
         "netlist_from_pcb = true\n")
     pr = qp.load(tmp_path / "quirket.toml")
     assert set(pr.read_netlist().components) == set(ref.components)
+
+
+AMP_NET = """(export (version "E")
+  (components
+    (comp (ref "U2") (value "AMP") (footprint "x"))
+    (comp (ref "L1") (value "18nH") (footprint "x"))
+    (comp (ref "L2") (value "39nH") (footprint "x"))
+    (comp (ref "C3") (value "100pF") (footprint "x"))
+    (comp (ref "J1") (value "SMA") (footprint "x"))
+    (comp (ref "J2") (value "SMA") (footprint "x")))
+  (nets
+    (net (code "1") (name "/IN") (node (ref "U2") (pin "1")) (node (ref "L1") (pin "1")) (node (ref "J1") (pin "1")))
+    (net (code "2") (name "/AMP_OUT") (node (ref "U2") (pin "2")) (node (ref "C3") (pin "1")) (node (ref "L2") (pin "2")))
+    (net (code "3") (name "/OUT") (node (ref "C3") (pin "2")) (node (ref "J2") (pin "1")))
+    (net (code "4") (name "+5V") (node (ref "L2") (pin "1")))
+    (net (code "5") (name "GND") (node (ref "U2") (pin "3")) (node (ref "L1") (pin "2"))
+      (node (ref "J1") (pin "2")) (node (ref "J2") (pin "2")))))
+"""
+
+
+def test_parts_covered_by_another_parts_model(tmp_path):
+    """``covered_by``: parts already inside another part's S-parameter data (an eval board's
+    bias choke, match and DC block). Shunt ones (to ground or a supply) go; the series one joins
+    its nets, so the board's S-parameters are exactly the file's (reference: the file itself,
+    tolerance 1e-12)."""
+    import numpy as np
+
+    from quirket import project as qp
+    from quirket.rf import touchstone
+    from quirket.rf.analysis import sparams
+
+    (tmp_path / "amp.net").write_text(AMP_NET)
+    (tmp_path / "amp.s2p").write_text("# GHz S RI R 50\n1 0.1 0 2 0 0.01 0 0.2 0\n"
+                                      "2 0.1 0.1 1.5 0.5 0.01 0 0.2 -0.1\n")
+    toml = ('[board]\nname = "amp"\nnetlist = "amp.net"\n\n[[supply]]\nname = "V5"\nnet = "+5V"\n'
+            'volts = 5.0\n\n[blocks]\nU2 = { touchstone = "amp.s2p", ports = { "1" = "1", "2" = "2" } }\n'
+            'L1 = { covered_by = "U2" }\nL2 = { covered_by = "U2" }\nC3 = { covered_by = "U2" }\n')
+    (tmp_path / "quirket.toml").write_text(toml)
+    pr = qp.load(tmp_path / "quirket.toml")
+    c = pr.build()
+    rows = {r.ref: r for r in pr.rows}
+    assert {rows[r].rule for r in ("L1", "L2", "C3")} == {"covered by another model"}
+    assert rows["C3"].flag == "inside U2's model" and not rows["C3"].blocks
+    assert c.blocks["U2"]._nets["port2"] == "OUT"  # the data ends at the far side of C3
+    f = np.array([1e9, 2e9])
+    got = sparams(c, f, ["IN", "OUT"], gmin=0.0)
+    assert np.abs(got.s - touchstone.read(tmp_path / "amp.s2p").s).max() < 1e-12
+
+    from quirket.app.model import project_model
+
+    kinds = {p["ref"]: p["kind"] for p in project_model(tmp_path)["boards"][0]["parts"]}
+    assert kinds["C3"] == kinds["L1"] == "covered" and kinds["U2"] == "project"
+
+    # the covering part must touch exactly one of a series part's nets
+    (tmp_path / "quirket.toml").write_text(toml.replace('C3 = { covered_by = "U2" }', 'C3 = { covered_by = "J1" }'))
+    with pytest.raises(ValueError, match="needs exactly one of its nets"):
+        qp.load(tmp_path / "quirket.toml").build()
+
+
+def test_app_maps_a_part_as_covered(tmp_path):
+    """The Parts panel's "Inside another part's model" writes ``covered_by`` to [blocks]."""
+    from quirket.app.api import part_entry
+    from quirket.app.workspace import Workspace
+
+    assert part_entry({"kind": "covered", "by": "U2"}) == {"covered_by": "U2"}
+    (tmp_path / "amp.net").write_text(AMP_NET)
+    (tmp_path / "amp.s2p").write_text("# GHz S RI R 50\n1 0 0 1 0 1 0 0 0\n2 0 0 1 0 1 0 0 0\n")
+    (tmp_path / "quirket.toml").write_text(
+        '[board]\nname = "amp"\nnetlist = "amp.net"\n\n[blocks]\n'
+        'U2 = { touchstone = "amp.s2p", ports = { "1" = "1", "2" = "2" } }\n')
+    ws = Workspace(tmp_path / "quirket.toml")
+    # the S-parameter panel shows the file's header and the pin-out it states
+    (tmp_path / "amp2.s2p").write_text("! PORT-1= PIN 2,PORT-2= PIN 1.\n# GHz S RI R 50\n1 0 0 1 0 1 0 0 0\n")
+    info = ws.touchstone_info("amp2.s2p")
+    assert info["pinout"] == {"1": "2", "2": "1"} and info["ports"] == 2 and info["header"]
+    with pytest.raises(ValueError, match="Touchstone"):
+        ws.touchstone_info("quirket.toml")
+    # without ports in [blocks], the header's pin-out places the ports
+    from quirket import project as qp
+
+    (tmp_path / "rev.toml").write_text('[board]\nname = "amp"\nnetlist = "amp.net"\n\n[blocks]\n'
+                                       'U2 = { touchstone = "amp2.s2p" }\n')
+    c = qp.load(tmp_path / "rev.toml").build()
+    assert (c.blocks["U2"]._nets["port1"], c.blocks["U2"]._nets["port2"]) == ("AMP_OUT", "IN")
+    out = ws.map_part(None, "C3", {"covered_by": "U2"})
+    assert out["rule"] == "covered by another model"
+    assert 'C3 = { covered_by = "U2" }' in (tmp_path / "quirket.toml").read_text()

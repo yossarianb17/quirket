@@ -418,6 +418,20 @@ class Workspace:
             raise ValueError(f"{rel}: block files are .py files inside the project folder")
         return f
 
+    def touchstone_info(self, rel: str) -> dict:
+        """What the S-parameter panel shows about a Touchstone file in the project: ports,
+        frequency range, the header comments and the pin-out they state."""
+        from quirket.rf import touchstone
+
+        f = (self.root / rel).resolve()
+        if self.root.resolve() not in f.parents or not re.fullmatch(r"\.s\d+p", f.suffix.lower()):
+            raise ValueError(f"{rel}: not a Touchstone file (.sNp) inside the project folder")
+        net = touchstone.read(f)
+        return {"file": self._rel(f), "ports": int(net.n_ports), "fmin": float(net.f[0]),
+                "fmax": float(net.f[-1]), "points": int(net.f.size),
+                "header": [c for c in (net.comments or "").splitlines() if c.strip()][:24],
+                "pinout": touchstone.pinout(net.comments)}
+
     def save_block(self, board: str, ref: str, file: str, cls: str, code: str) -> dict:
         """Write a block file and map part ``ref`` of ``board`` to its class."""
         f = self._safe(file)
@@ -456,8 +470,8 @@ class Workspace:
 
     def map_part(self, board: str | None, ref: str, entry) -> dict:
         """Give part ``ref`` a model in ``[blocks]``: a block (``"file.py:Class"``), a library
-        part (``{part = ...}``), an S-parameter file (``{touchstone = ..., ports = {...}}``) or
-        ``"skip"``; None removes the entry. Refused if the part's rule would then fail."""
+        part (``{part = ...}``), an S-parameter file (``{touchstone = ..., ports = {...}}``), inside
+        another part's model (``{covered_by = ...}``) or ``"skip"``; None removes the entry. Refused if the part's rule would then fail."""
         new = self._blocks_text(board, ref, entry)
         cfg = tomllib.loads(new)
         try:
@@ -478,7 +492,7 @@ class Workspace:
         row = next((r for r in rows if r.ref == ref), None)
         if row is None:
             raise ValueError(f"no part {ref!r}")
-        skip = entry == "skip" or (isinstance(entry, dict) and "skip" in entry)
+        skip = entry == "skip" or (isinstance(entry, dict) and ("skip" in entry or "covered_by" in entry))
         if entry is not None and not skip and not row.blocks:
             raise ValueError(f"not saved: {row.flag or 'the part got no blocks'}")
         self._write(new)

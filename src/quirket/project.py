@@ -169,8 +169,13 @@ def project_block_rules(root: Path, table: dict, params: dict) -> list:
     - ``U5 = { part = "AM26C31" }``: an entry of Quirket's part library, whatever its value
       field says;
     - ``U5 = { touchstone = "u5.s2p", ports = { "1" = "3", "2" = "6" } }``: an S-parameter
-      block, port k on the part pin given (referenced to GND);
-    - ``U5 = "skip"`` or ``{ skip = "reason" }``: left out of the simulation on purpose.
+      block, port k on the part pin given (referenced to GND). Without ``ports``, the pin-out
+      the file's header states ("PORT-1= PIN 4"), else port k on pin k;
+    - ``U5 = "skip"`` or ``{ skip = "reason" }``: left out of the simulation on purpose;
+    - ``L1 = { covered_by = "U2" }``: L1 is already inside U2's model (an S-parameter file
+      measured on an eval board with its bias choke, match and DC block, say). A covered part
+      across ground or a supply is left out; one in series joins its two nets (see
+      :func:`covered_merges`).
     """
     from quirket.io.kicad import Rule
     from quirket.library import LIBRARY, bind_by_number
@@ -201,8 +206,10 @@ def project_block_rules(root: Path, table: dict, params: dict) -> list:
         ports = {str(k): str(v) for k, v in ent.get("ports", {}).items()}
         net = touchstone.read(f)
         n = net.n_ports
-        if not ports:
-            ports = {str(k): str(k) for k in range(1, n + 1)}
+        if not ports:  # the pin-out the file's header states, else port k on pin k
+            stated = touchstone.pinout(net.comments)
+            whole = sorted(stated, key=int) == [str(k) for k in range(1, n + 1)]
+            ports = stated if whole else {str(k): str(k) for k in range(1, n + 1)}
         if sorted(ports, key=int) != [str(k) for k in range(1, n + 1)]:
             raise ValueError(f"{f.name} has {n} ports; give a pin for each of 1..{n}")
         bad = [p for p in ports.values() if p not in pins or not pins[p]]
@@ -211,9 +218,57 @@ def project_block_rules(root: Path, table: dict, params: dict) -> list:
         return [SParams(comp.ref, net, **{f"port{k}": pins[p] for k, p in ports.items()})]
 
     return [Rule("skipped in the project", has("skip"), lambda c, p: str(ents[c.ref]["skip"])),
+            Rule("covered by another model", has("covered_by"),
+                 lambda c, p: f"inside {ents[c.ref]['covered_by']}'s model"),
             Rule("part library", has("part"), part),
             Rule("S-parameters", has("touchstone"), sparams),
             Rule("project block", has("block"), block)]
+
+
+def covered_merges(nl, table: dict, rails: set[str]) -> dict[str, str]:
+    """Nets to join for the ``covered_by`` entries of ``[blocks]``: {dropped: kept} in raw
+    netlist names. A covered part with two signal nets (neither ground nor a supply in
+    ``rails``) is in series inside the covering part's model, so its two nets are one node; the
+    net on the covering part's side is dropped, since that part's model ends at the far side.
+    A covered part across ground or a rail just goes (its own rule leaves it out)."""
+    from quirket.io.kicad import net_name
+
+    merges: dict[str, str] = {}
+    for ref, ent in table.items():
+        by = _entry(ent).get("covered_by")
+        if by is None:
+            continue
+        if ref not in nl.components or by not in nl.components:
+            raise ValueError(f"[blocks] {ref}: covered_by {by!r}: both must be parts on the board")
+        raw = [n for n in nl.components[ref].pins.values() if n]
+        sig = list(dict.fromkeys(n for n in raw if net_name(n) not in rails))
+        if len(sig) < 2:
+            continue
+        if len(sig) > 2:
+            raise ValueError(f"[blocks] {ref}: covered_by only handles two-terminal parts")
+        mine = {net_name(n) for n in nl.components[by].pins.values() if n}
+        near = [n for n in sig if net_name(n) in mine]
+        if len(near) != 1:
+            raise ValueError(f"[blocks] {ref}: covered_by {by!r} needs exactly one of its nets "
+                             f"({', '.join(sig)}) on {by}")
+        far = sig[1 - sig.index(near[0])]
+        merges[near[0]] = merges.get(far, far)
+    return merges
+
+
+def merge_nets(nl, merges: dict[str, str]):
+    """A copy of ``nl`` with each net in ``merges`` renamed to the net it joins."""
+    from quirket.io.kicad import Component, Netlist
+
+    if not merges:
+        return nl
+    comps = {r: Component(c.ref, c.value, c.footprint, c.lib, c.part, dict(c.fields),
+                          {p: merges.get(n, n) for p, n in c.pins.items()})
+             for r, c in nl.components.items()}
+    nets: dict[str, list] = {}
+    for n, nodes in nl.nets.items():
+        nets.setdefault(merges.get(n, n), []).extend(nodes)
+    return Netlist(nl.source, comps, nets, nl.comment)
 
 
 def project_block_rule(root: Path, table: dict, params: dict):
@@ -285,6 +340,16 @@ class Project:
             rules = project_block_rules(self.root, self.config["blocks"], params) + rules
         lay_nets, lay_power, lay_opts, pcb = self._layout_plan()
         netlist = self.netlist
+        rails = {"GND", *(s["net"] for s in cfg.get("supply", []))}
+        merges = covered_merges(netlist, cfg.get("blocks", {}), rails)
+        if merges:
+            from quirket.io.kicad import net_name
+
+            laid = {net_name(n) for n in merges} & (set(lay_nets or []) | set(lay_power or []))
+            if laid:
+                raise ValueError(f"covered_by joins {sorted(laid)}, which [layout] models as "
+                                 "copper; leave those nets out of [layout]")
+            netlist = merge_nets(netlist, merges)
         if lay_nets or lay_power:
             from quirket.layout.netlist import split_netlist
 

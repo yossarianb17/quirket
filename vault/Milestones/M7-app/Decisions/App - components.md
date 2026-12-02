@@ -126,6 +126,41 @@ confirmed: no
 - **Supersedes:** the hand-built SP4T model (`sp4t_band_select.py`, `sp4t_wrap.py`) and the
   LNA's `in_data.py` as ways to get a board into the app.
 
+## 2026-12-02: "Inside another part's model" is a mapping choice (covered_by)
+
+- **What:** `[blocks] L1 = { covered_by = "U2" }`, also offered as a tab in the app's model
+  panel. If the part sits across ground or a supply, it is left out. If it is in series, its
+  two nets become one node at the far side of the covering part. The part shows the kind
+  "In another part's model". Joining a net that `[layout]` models as copper is refused.
+- **Why:** vendor S-parameter files measured on an eval board already include the board's
+  bias choke, match and DC block (the LNA's L1, L2 and C3 inside the PMA3-83LN+ data). Before
+  this, the LNA needed a hand-written "through" class. Under Sam's rule (board gaps become
+  app features), this replaces it.
+- **Validation:** the reference is the S-parameter file itself.
+  - Synthetic amplifier board: S between the connectors equals the file to within 1e-12.
+  - LNA rev A (private): equals the same parts wired by hand to 2.3e-14. Against the board's
+    own model, S21 is within 0.3 dB in all four bands (0.05-0.18 dB). That model adds ~6 mm of
+    line and C4's ESL/ESR, which the import does not have yet.
+- **Evidence:**
+  - `tests/test_kicad_import.py::test_parts_covered_by_another_parts_model`
+  - `tests/test_kicad_import.py::test_app_maps_a_part_as_covered`
+- **Who decided:** Claude, under Sam's rule; confirmed: no.
+- **Supersedes:** the LNA's private `in_data.py` (deleted).
+
+## 2026-12-02: S-parameter ports follow the pin-out in the file's header
+
+- **What:** `touchstone.pinout` reads the vendor's port-to-pin line ("PORT-1= PIN 4",
+  "PORT 1 - PIN 2"). If `[blocks]` gives no `ports`, the file's pin-out places them, and only
+  if the header states none does port k go on pin k. The app's S-parameter panel shows the
+  file's range and header, and offers "Use the file's pin-out" (GET `touchstone?file=`).
+- **Why:** the LNA's rlm.s2p has port 1 on the limiter's OUT pin. Before this, getting that
+  right needed hand mapping.
+- **Validation:** LNA rev A (private) with no `ports` in `[blocks]` gives the same S as the
+  hand-wired chain (2.3e-14). Tests: `tests/test_rf.py::test_touchstone_header_pinout` and the
+  pin-out case in `tests/test_kicad_import.py::test_app_maps_a_part_as_covered`.
+- **Who decided:** Claude, under Sam's rule; confirmed: no.
+- **Supersedes:** port k on pin k as the only default.
+
 ## History
 | date | decision | replaced because | who |
 |---|---|---|---|
@@ -133,3 +168,5 @@ confirmed: no
 | 2026-12-02 | PCB-only footprints listed as components | Sam: "are we missing some components down here?" | Claude, confirmed: no |
 | 2026-12-02 | Import from the PCB file when there is no netlist | SP4T had none; its hand model left parts out | Claude, confirmed: no |
 | 2026-12-02 | Board gaps become app features | Sam: "stop doing these obfuscated workarounds" | Sam |
+| 2026-12-02 | covered_by mapping choice | the LNA needed a hand-written through class | Claude, confirmed: no |
+| 2026-12-02 | S-parameter ports from the file's header pin-out | rlm.s2p's ports are reversed | Claude, confirmed: no |
