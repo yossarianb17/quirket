@@ -298,3 +298,25 @@ def test_viewer_folder_browser_lists_projects(tmp_path):
     assert list_dir(str(tmp_path / "proj"))["is_project"]
     with pytest.raises(ValueError):
         list_dir(str(tmp_path / "missing"))
+
+
+def test_netlist_from_pcb_matches_the_exported_netlist(tmp_path):
+    """A board with no exported netlist can be imported from its .kicad_pcb: on rev C the PCB
+    gives the same parts, values and pin-to-net map as KiCad's own netlist export (board-only
+    fiducials left out)."""
+    from quirket import project as qp
+    from quirket.io.kicad import read_netlist
+    from quirket.io.kicad_pcb import netlist_from_pcb
+
+    revc = Path(__file__).parent.parent / "boards" / "rs422_uart_revC" / "kicad"
+    ref = read_netlist(revc / "build" / "rs422_uart.net")
+    got = netlist_from_pcb(revc / "rs422_uart.kicad_pcb")
+    assert set(got.components) == set(ref.components)
+    for r, c in ref.components.items():
+        assert (got.components[r].value, got.components[r].pins) == (c.value, c.pins), r
+    # a project can name the PCB alone
+    (tmp_path / "quirket.toml").write_text(
+        f'[board]\nname = "x"\npcb = "{(revc / "rs422_uart.kicad_pcb").as_posix()}"\n'
+        "netlist_from_pcb = true\n")
+    pr = qp.load(tmp_path / "quirket.toml")
+    assert set(pr.read_netlist().components) == set(ref.components)

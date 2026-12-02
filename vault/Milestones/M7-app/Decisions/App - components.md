@@ -94,8 +94,27 @@ confirmed: no
 - **Who decided:** Claude, from Sam's question; confirmed: no.
 - **Supersedes:** none
 
+## 2026-12-02: A board can be imported from its PCB file alone
+
+- **What:** `[board] pcb = "..."` with `netlist_from_pcb = true` imports the board from its
+  `.kicad_pcb` (`kicad_pcb.netlist_from_pcb`). It makes one component per footprint and wires
+  it by the pads' nets. Board-only footprints (fiducials, holes) are left out.
+- **Why:** the SP4T rev D came with no netlist, and this container has no KiCad 9 to export
+  one. The SP4T in the app was a hand-written Python model, so its power and logic parts
+  never reached the simulation. Sam asked: "I need to understand what parts of this work are
+  quirket native and which are you".
+- **Validation:** reference is KiCad's own netlist export; tolerance is an exact match of
+  parts, values and pin-to-net maps. Rev C: 53 of 53 parts and every pin identical. LNA rev A
+  (private): 13 of 13 identical.
+- **Limits:** the PCB has no symbol library names or schematic-only fields (MPN). Mapping
+  goes by reference, value and the footprint's own properties.
+- **Evidence:** `tests/test_kicad_import.py::test_netlist_from_pcb_matches_the_exported_netlist`.
+- **Who decided:** Claude, confirmed: no.
+- **Supersedes:** none
+
 ## History
 | date | decision | replaced because | who |
 |---|---|---|---|
 | 2026-12-02 | as above | first entries | Sam (requirement), Claude (design), confirmed: no |
 | 2026-12-02 | PCB-only footprints listed as components | Sam: "are we missing some components down here?" | Claude, confirmed: no |
+| 2026-12-02 | Import from the PCB file when there is no netlist | SP4T had none; its hand model left parts out | Claude, confirmed: no |

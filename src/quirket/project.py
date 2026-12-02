@@ -256,8 +256,13 @@ class Project:
 
     def read_netlist(self):
         src = self.file("kicad") or self.file("netlist")
+        if src is None and self.config.get("board", {}).get("netlist_from_pcb") and self.file("pcb"):
+            from quirket.io.kicad_pcb import netlist_from_pcb
+
+            return netlist_from_pcb(self.file("pcb"))
         if src is None:
-            raise ValueError(f"{self.path}: [board] needs kicad = ... or netlist = ...")
+            raise ValueError(f"{self.path}: [board] needs kicad = ..., netlist = ... or "
+                             "pcb = ... with netlist_from_pcb = true")
         return read_project(src) if src.suffix != ".net" else read_netlist(src)
 
     def build(self):
