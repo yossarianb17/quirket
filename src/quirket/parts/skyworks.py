@@ -29,7 +29,10 @@ from quirket.core import elements as E
 from quirket.core.block import RF, Analog, Block, Digital, Param
 from quirket.digital.i2c import I2CTarget
 
+<<<<<<< HEAD
 MIN_HELD = 1e-3  # s, shortest setting shown as a frequency
+=======
+>>>>>>> origin/main
 N_OUT = 3  # CLK0..CLK2 on the 10-MSOP
 PLL_BASE = {"A": 26, "B": 34}
 MS_BASE = (42, 50, 58)
@@ -269,6 +272,7 @@ class Si5351A(Block):
         st = self.state_at(t)[int(output[-1])]
         return st["f"] if st["enabled"] else 0.0
 
+<<<<<<< HEAD
     def extra_signals(self, stop: float) -> dict:
         """Each listed tone's frequency error, at every output that makes it: the harmonic's
         frequency minus the tone (Hz), as steps. Settings held under ``MIN_HELD`` (dividers being
@@ -289,6 +293,8 @@ class Si5351A(Block):
                     out[f"CLK{n} offset from {tone / 1e6:.9g} MHz"] = (ts, ys, "Hz")
         return out
 
+=======
+>>>>>>> origin/main
     def problems(self, min_dwell: float = 0.0, stop: float | None = None) -> list[tuple[float, str, str]]:
         """(t, output, text) for every setting outside the datasheet ranges or the model's,
         among settings held at least ``min_dwell`` seconds (the end of the run is ``stop``;
