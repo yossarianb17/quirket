@@ -835,7 +835,7 @@ class Runs:
         if out in self._cancelled:
             return {"status": "cancelled", "error": "cancelled from the app"}
         if p.returncode != 0 or res is None or "error" in res:
-            return {"status": "failed", **({"trust": res["trust"]} if res and "trust" in res else {}),
+            return {"status": "failed", **{k: res[k] for k in ("trust", "line") if res and k in res},
                     "error": (res or {}).get("error") or (text.splitlines() or ["the run stopped"])[-1]}
         return {**res, "status": "done"}
 
@@ -919,6 +919,10 @@ def worker(argv=None) -> int:
         res = {"error": f"{type(e).__name__}: {e}"}
         if isinstance(e, trust.TrustError):
             res["trust"] = e.info()
+        mine = Path(project_path).parent.joinpath(test.rpartition(":")[0]).resolve()
+        lines = [f.lineno for f in traceback.extract_tb(e.__traceback__) if Path(f.filename).resolve() == mine]
+        if lines:  # the line of the project's test that was running
+            res["line"] = lines[-1]
     send({"result": res})
     return 1 if "error" in res else 0
 

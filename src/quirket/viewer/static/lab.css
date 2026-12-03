@@ -102,7 +102,7 @@ input.txt.small{width:90px}
 .note.warn{color:var(--k-needs)}
 /* Test benches page (bench.js) */
 .tb{display:grid;grid-template-columns:210px minmax(0,1fr);min-height:100%;flex:1}
-.tbrail{border-right:1px solid var(--line);background:var(--panel);padding:8px 0;overflow:auto}
+.tbrail{border-right:1px solid var(--line);background:var(--panel);padding:8px 0}
 .tbhead{padding:4px 12px 6px;font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--quiet)}
 .tbpick{padding:5px 12px;cursor:pointer;display:flex;gap:6px;align-items:center;border-left:2px solid transparent}
 .tbpick:hover{background:var(--panel2)}
@@ -111,7 +111,7 @@ input.txt.small{width:90px}
 .tbpick .tag+.tag{margin-left:0}
 .tbpick .dirty{color:var(--k-needs);font-size:10px}
 .tbnew{padding:8px 12px;position:relative}
-.tbmenu{position:absolute;left:12px;top:40px;z-index:5;width:300px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+.tbmenu{position:absolute;left:12px;top:40px;z-index:5;width:300px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.4);max-height:65vh;overflow:auto}
 .tbmenu div{padding:7px 12px;cursor:pointer;display:flex;flex-direction:column;border-bottom:1px solid var(--line)}
 .tbmenu div:last-child{border-bottom:0}
 .tbmenu div:hover{background:var(--panel)}
@@ -153,3 +153,14 @@ input.txt.bad{border-color:var(--bad)}
 .chk span{width:12px;text-align:center;flex:none}
 .chk.ok span{color:var(--k-library)}.chk.warn span{color:var(--k-needs)}.chk.bad span{color:var(--bad)}.chk.note{color:var(--quiet)}
 .tbtest .form td:last-child{width:100%}.tbtest .form .txt{width:100%;max-width:100%;min-width:0}.tbtest .form{table-layout:fixed}.tbtest .form td:first-child{width:38%}
+/* writing a test (tests.js) */
+.tbmain.tsmain{display:flex;flex-direction:column}
+.tsed{flex:1;min-height:340px;height:auto}
+.tbpick .tag.bad{color:var(--bad);border-color:var(--bad)}
+.tbtop .mono+.tbname{margin:0}
+#ts-name[readonly]{opacity:.75}
+.tools{margin:4px 0}.tools summary{cursor:pointer;color:var(--quiet)}
+.tool{display:flex;flex-direction:column;padding:4px 8px;cursor:pointer;border-radius:6px}
+.tool:hover{background:var(--panel2)}
+.tool code{font-size:11.5px}
+.steps3{line-height:1.5;max-width:620px}.steps3 li{margin:8px 0}

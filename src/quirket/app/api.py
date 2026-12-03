@@ -12,10 +12,11 @@ from pathlib import Path
 from quirket import trust
 from quirket.app.store import write_json
 from quirket.app.workspace import Workspace
+from quirket.testing import test_file
 
 EDITS = {"add_board": "import board {name}", "remove_board": "remove board {name}",
          "add_link": "link {from} to {to}", "remove_link": "remove a link", "save_block": "block for {ref}",
-         "save_source": "edit {file}", "upload": "add files to imports/{folder}", "set_run": "run settings",
+         "save_source": "edit {file}", "save_test": "edit {file}", "delete_test": "remove {file}", "upload": "add files to imports/{folder}", "set_run": "run settings",
          "set_board_params": "parameters of {board}", "set_part_params": "parameters of {ref}",
          "set_supplies": "supplies", "save_toml": "edit quirket.toml", "map_part": "model of {ref}",
          "set_bench": "test bench {name}", "save_bench": "test bench {old}",
@@ -61,6 +62,8 @@ class AppState:
         files = {Path(f) for f in ws.toml_files()}
         if action in ("save_block", "save_source"):
             files.add(ws._safe(str(body["file"])))
+        if action in ("save_test", "delete_test"):
+            files.add(test_file(ws.root, str(body["file"])))
         if action == "upload":
             files |= {Path(f) for f in upload_targets(ws.root, str(body["folder"]), body["files"])}
         return files
@@ -138,6 +141,12 @@ class AppState:
             return pcb_drawing(Path(b["pcb"]))
         if action == "start":
             return {"recent": recent(), "examples": examples()}
+        if action == "test_starts":
+            from quirket.app.skeletons import all_
+
+            return all_()
+        if action == "test_source":
+            return self._need().test_source(q["file"])
         if action == "toml":
             ws = self._need()
             return {"files": [{"path": f, "text": Path(f).read_text(encoding="utf-8") if Path(f).exists() else ""}
@@ -163,6 +172,13 @@ class AppState:
         ws = self._need()
         if action in ("save_block", "save_source"):
             trust.require_folder(ws._safe(str(body["file"])).parent, Path(str(body["file"])).name)
+        if action in ("save_test", "delete_test"):
+            trust.require_file(test_file(ws.root, str(body["file"])), ws.root)
+        if action == "test_check":  # what the text being written defines; nothing written or run
+            from quirket.testing import read
+
+            test_file(ws.root, str(body["file"]))
+            return {"tests": read(str(body["file"]), str(body["code"]))}
         if action in EDITS:
             res = self._edit(action, body, lambda: self._do(ws, action, body))
             if action == "add_board":
@@ -212,6 +228,11 @@ class AppState:
             return upload(ws.root, str(body["folder"]), body["files"])
         if action == "save_source":
             return ws.save_source(str(body["file"]), str(body["code"]))
+        if action == "save_test":
+            base = body.get("base")
+            return ws.save_test(str(body["file"]), str(body["code"]), None if base is None else str(base))
+        if action == "delete_test":
+            return ws.delete_test(str(body["file"]))
         if action == "set_run":
             return ws.set_table("[run]", run_values(body["values"]))
         if action == "set_board_params":

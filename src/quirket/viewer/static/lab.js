@@ -45,7 +45,7 @@ function setHistory(h){
 }
 async function undoRedo(which){
   if (!HIST[which]) return;
-  try { const r = await api(which, {}); setHistory(r); toast(`${which === "undo" ? "Undid" : "Redid"}: ${r.label}`, true); await reload(); }
+  try { const r = await api(which, {}); setHistory(r); toast(`${which === "undo" ? "Undid" : "Redid"}: ${r.label}`, true); forgetCleanTests(); await reload(); }
   catch (e) { toast(e.message); }
 }
 /* a path as the user thinks of it: ".." folded away, and relative to the workspace when inside it */
@@ -1060,7 +1060,7 @@ function sideHelp(){
     <li><b>Import:</b> open a workspace folder, then add boards: a KiCad project, a netlist, a Quirket project or a Touchstone file. Quirket reads which pins share a net.</li>
     <li><b>Parts:</b> simple parts are filled from Quirket's library. A part with no model asks for a block: write one here or import a .py file.</li>
     <li><b>System:</b> boards are blocks that contain blocks. Link a connector on one board to a connector on another, directly or through a cable. Zoom in to any block and read its code.</li>
-    <li><b>Test benches:</b> what drives the board and how long it settles, with the tests that run on it. Build a bench from an outline, see its stimulus on a timeline, edit it as a form or as TOML.</li>
+    <li><b>Test benches:</b> what drives the board and how long it settles, with the tests that run on it. Build a bench from an outline, see its stimulus on a timeline, then write a test: pick a skeleton, edit it here, see its results beside the code.</li>
     <li><b>Results:</b> waveforms on the board, analysis and reports.</li></ol>
     <p class="note">Everything the app changes is written to plain files (quirket.toml, blocks/*.py), so an editor, a script or Claude sees the same project.</p>`;
 }
@@ -1319,8 +1319,9 @@ function poll(id){
     if (BS.queue.length && m.status === "done"){ toast(`${m.title} finished in ${m.seconds} s`, true); if (await nextInQueue()) return; }
     if (m.status !== "done") BS.queue = [];
     if (m.status === "done") toast(`${m.title} finished in ${m.seconds} s`, true);
-    else if (m.status === "cancelled"){ toast(`${m.title} cancelled after ${m.seconds} s`, true); render(); return; }
+    else if (m.status === "cancelled"){ toast(`${m.title} cancelled after ${m.seconds} s`, true); if (!testFinished(m)) render(); return; }
     else toast(`${m.title} failed: ${m.error}`);
+    if (testFinished(m)) return;
     selRun = m.id; tab = "Results"; render();
   }, 1000);
 }
@@ -1411,7 +1412,8 @@ function resultItems(r, s){
   return out;
 }
 function xyChart(c){
-  const W = 760, Hc = 320, L = 64, R = 16, T = 14, B = 42, fx = v => c.logx ? Math.log10(v) : v, fy = v => c.logy ? Math.log10(v) : v;
+  const side = tab === "Tests";  // beside the code, where there is less room
+  const W = side ? 430 : 760, Hc = side ? 240 : 320, L = 64, R = 16, T = 14, B = 42, fx = v => c.logx ? Math.log10(v) : v, fy = v => c.logy ? Math.log10(v) : v;
   const ok = (x, y) => x !== null && y !== null && (!c.logx || x > 0) && (!c.logy || y > 0);
   const ser = Object.entries(c.series).map(([name, [xs, ys]]) => [name, xs.map((x, i) => [x, ys[i]]).filter(p => ok(p[0], p[1]))]);
   let [x0, x1, y0, y1] = [Infinity, -Infinity, Infinity, -Infinity];

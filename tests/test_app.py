@@ -50,7 +50,7 @@ def app(tmp_path, monkeypatch):
 
 def test_page_files_are_served(app):
     call, _, _ = app
-    for f in ("lab.html", "lab.js", "lab.css", "codemirror.js", "bench.js"):
+    for f in ("lab.html", "lab.js", "lab.css", "codemirror.js", "bench.js", "tests.js"):
         assert len(call("/" + f)) > 100
     assert call("/../pyproject.toml") == 404
 

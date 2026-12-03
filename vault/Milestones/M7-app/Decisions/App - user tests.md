@@ -20,7 +20,7 @@ confirmed: partly
     in the app and one in the report show all of these; neither knows what a test is about.
   - Quirket supplies tools, not verdicts: no net, band, signal or limit is built in.
 - **Still to do:** the seven built-in tests as examples written this way; RF sources in benches;
-  fixtures and stimulus in a system's bench; a "new test" outline in the app.
+  fixtures and stimulus in a system's bench.
 - **Why:** a board can be asked anything; a fixed list of tests cannot keep up.
 - **Evidence:** `tests/test_user_tests.py`. Four unrelated questions were answered from project
   files alone (an RF link, gain per band, output power during a switch, UART bytes on rev C).
@@ -37,6 +37,23 @@ confirmed: partly
 - **Who decided:** Sam ("they should not be in any way. the examples could have skeletons for
   how to build a type of test, but can't be fully implemented")
 - **Supersedes:** "the seven built-in tests as examples" above, as finished tests
+
+## 2026-12-03: writing a test is the main path; built-in tests are a small menu
+
+- **What:** on Test benches, "Your tests" sits under the benches. "+ New test" offers skeletons
+  (`src/quirket/app/skeletons.py`); the test is edited in the app under its bench's stimulus,
+  beside its settings (made from the code as it is typed), last results and things to insert.
+  "Add to bench" keeps it with the bench. The seven built-in tests are one "Quick test" dropdown.
+  - The app writes only `tests/NAME.py`, after the folder is trusted, with undo, and never over a
+    file changed elsewhere. Checking the text runs nothing. A failed test says its line.
+  - A skeleton has no default setting and no check; a test enforces that.
+- **Why:** users should write their own tests; ready-made ones are for a quick look.
+- **Evidence:** `tests/test_user_tests.py`, `tests/test_viewer_browser.py` (write, run, fix, keep).
+- **Who decided:** Sam ("some sort of little quick test menu, but it shouldnt be a big in your face
+  thing. a dropdown menu perhaps. really, users should be writing testbenches and we should make
+  that process as easy as possible with visualzitions and clear toolchains"); layout: Claude,
+  confirmed: no
+- **Supersedes:** the "Other tests" page
 
 ## History
 | date | decision | replaced because | who |
