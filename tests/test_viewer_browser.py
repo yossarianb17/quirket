@@ -300,3 +300,34 @@ SIG = {{ pwl = [[0, 0], [0.5e-6, 0], [0.501e-6, 3.3]] }}
         assert [page.evaluate(f"rowLevel(S.rows[S.rows.length - 1], {v})") for v in (0, 1, "'Z'")] == [0, 1, 0.5]
     finally:
         srv.shutdown()
+
+
+def test_a_run_whose_pcb_is_gone_says_so_and_still_opens_on_its_signals(page, tmp_path):
+    from quirket import trust
+    from quirket.project import load
+    from quirket.viewer.server import serve
+    from quirket.viewer.session import open_result
+
+    (tmp_path / "quirket.toml").write_text(f"""
+[board]
+netlist = "{(MINI / 'mini.net').as_posix()}"
+pcb = "gone.kicad_pcb"
+[run]
+stop = 1e-6
+bench = "b"
+[bench.b.drive]
+SIG = {{ pwl = [[0, 0], [0.5e-6, 0], [0.501e-6, 3.3]] }}
+""")
+    q = tmp_path / "result.qres"
+    load(tmp_path / "quirket.toml").run(save_to=q)
+    srv, url = serve(open_result(q), port=0, open_browser=False, block=False, path=str(q))
+    try:
+        page.goto(url + f"?key={trust.key()}")
+        for _ in range(100):
+            if page.evaluate("typeof S !== 'undefined' && S.rows && S.rows.length > 0"):
+                break
+            page.wait_for_timeout(100)
+        assert page.evaluate("S.rows.some(r => r.net === 'SIG')")
+        assert "gone.kicad_pcb" in page.locator("#nopcb").inner_text()
+    finally:
+        srv.shutdown()

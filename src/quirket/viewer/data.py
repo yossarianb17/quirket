@@ -32,6 +32,7 @@ class ViewerData:
     def __init__(self, result, pcb=None, title=""):
         self.res = result
         self.pcb = pcb
+        self.pcb_missing: list[str] = []  # PCB files the run names that are not there
         self.title = title or result.info.get("circuit", "")
         self._digital = set(result.info["digital"])
         self._analog = [n for n in result.info["analog"] if not n.startswith("#")]
@@ -136,6 +137,7 @@ class ViewerData:
         return {"rf": rf_info, "title": self.title, "t0": float(t[0]), "t1": float(t[-1]), "nets": nets,
                 "currents": currents, "has_pcb": self.pcb is not None,
                 "board_to_sim": self.board_to_sim, "meta": self.res.meta,
+                "pcb_missing": self.pcb_missing,
                 "pcb_name": Path(self.pcb.source).name if self.pcb is not None else "",
                 "boards": [{"name": n, "pcb_name": Path(b.pcb.source).name}
                            for n, b in self.boards.items()]}

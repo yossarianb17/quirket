@@ -148,3 +148,4 @@ One row per decision, appended, never rewritten. Detail lives in the milestone's
 | 2026-12-03 | M7-app | rf | S-parameter ports replace RF terminations on their own net (Quirket and ngspice) | [[App - outside board trial]] | Claude, confirmed: no |
 | 2026-12-03 | M7-app | engine | Nets with no DC path tied through 1 Gohm; regulator outputs are rails | [[App - outside board trial]] | Claude, confirmed: no |
 | 2026-12-03 | M7-app | import | Oscillator modules classed with crystals; value-less R/C/L flagged "no value" | [[App - outside board trial]] | Claude, confirmed: no |
+| 2026-12-03 | M7-app | viewer | Saved runs find their PCB after a copy; open on changing signals; blocks report extra signals (frequency) | [[App - saved runs]] | Claude, confirmed: no |

@@ -13,6 +13,7 @@ net names with the leading ``/`` dropped (``quirket.io.kicad.net_name``).
 from __future__ import annotations
 
 import json
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -28,6 +29,17 @@ def _block_nets(circuit) -> dict[str, dict[str, str]]:
     return {name: dict(sorted(blk._nets.items())) for name, blk in circuit.blocks.items()}
 
 
+def _block_series(result) -> dict:
+    """Signals the blocks themselves report after a run: ``Block.extra_signals()``."""
+    out = {}
+    for name, blk in getattr(result.circuit, "blocks", {}).items():
+        try:
+            out.update({f"{name} {k}": v for k, v in blk.extra_signals(float(result.stop)).items()})
+        except Exception as e:  # noqa: BLE001  (extra rows only; never lose a run over them)
+            warnings.warn(f"{name}: its extra signals were not saved ({type(e).__name__}: {e})", stacklevel=2)
+    return out
+
+
 def save(result, path, meta: dict | None = None, rf_freqs=None, series=None) -> Path:
     """Write a run to ``path`` (.qres). With an RF envelope, one S-parameter snapshot per RF
     state is stored on ``rf_freqs`` (default: around the carriers, see
@@ -35,7 +47,7 @@ def save(result, path, meta: dict | None = None, rf_freqs=None, series=None) -> 
 
     ``series``: extra signals computed after the run, each on its own time base, as
     ``{name: (t, y, unit)}`` (for example per-symbol EVM of a link through the board); the
-    viewer lists them under "Baseband" as ``bb:name``."""
+    viewer lists them as ``bb:name``. Blocks add their own (``Block.extra_signals``)."""
     path = Path(path)
     cols = sorted(result._col, key=result._col.get)
     arrays = {"t": np.asarray(result.t, dtype=float),
@@ -64,6 +76,7 @@ def save(result, path, meta: dict | None = None, rf_freqs=None, series=None) -> 
     rf = getattr(result, "rf", None)
     if rf is not None and rf.fc is not None:
         info["rf"] = _save_rf(rf, arrays, rf_freqs)
+    series = {**_block_series(result), **(series or {})}
     if series:
         info["series"] = []
         for k, (name, (st, sy, unit)) in enumerate(series.items()):

@@ -199,6 +199,11 @@ class Block:
                 for pin in getattr(fn, "_quirket_on", []):
                     yield pin.name, getattr(self, attr)
 
+    def extra_signals(self, stop: float) -> dict:
+        """Extra signals this block reports after a run to ``stop``: ``{name: (t, y, unit)}``,
+        each on its own time base. They are saved with the run and listed in the viewer."""
+        return {}
+
     # process helpers (await inside ``async def process``) ---------------------------------
     def delay(self, dt: float):
         from quirket.core.digital import Delay

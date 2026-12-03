@@ -15,6 +15,39 @@ from pathlib import Path
 from quirket.trust import TrustError
 
 
+def _parts(path: str) -> list[str]:
+    """A recorded path (any system's) as parts, with ``.`` and ``..`` worked out."""
+    out = []
+    for p in path.replace("\\", "/").split("/"):
+        if p == ".." and out and out[-1] != "..":
+            out.pop()
+        elif p not in ("", "."):
+            out.append(p)
+    return out
+
+
+def find_pcb(recorded: str, project: str, qres) -> Path | None:
+    """The PCB file of a saved run. A run records full paths; when its project folder was copied
+    or moved, the PCB is looked for at the same place relative to the project the run is in now
+    (the nearest folder above it with that project file), and only then at the recorded path."""
+    if not recorded:
+        return None
+    if project:
+        was = _parts(project)
+        root, pcb = was[:-1], _parts(recorded)
+        k = 0
+        while k < min(len(root), len(pcb)) and root[k] == pcb[k]:
+            k += 1
+        if k:  # some folder in common
+            here = next((d for d in Path(qres).resolve().parents if (d / was[-1]).is_file()), None)
+            if here is not None:
+                p = here.joinpath(*[".."] * (len(root) - k), *pcb[k:])
+                if p.is_file():
+                    return p.resolve()
+    p = Path(recorded)
+    return p if p.is_file() else None
+
+
 def open_result(qres, pcb=None, title=""):
     """A ViewerData for a saved result, linked to ``pcb`` or the PCB the run recorded."""
     from quirket.io.kicad_pcb import read_pcb
@@ -22,8 +55,19 @@ def open_result(qres, pcb=None, title=""):
     from quirket.viewer.data import ViewerData
 
     res = load(qres)
-    pcb_path = pcb or res.meta.get("pcb") or None
+    project = res.meta.get("project") or ""
+    recorded = res.meta.get("pcb") or ""
+    pcb_path = pcb or find_pcb(recorded, project, qres)
     board = read_pcb(pcb_path) if pcb_path and Path(pcb_path).exists() else None
+    boards = (res.info.get("hierarchy") or {}).get("boards", {})
+    missing = [] if board or not (pcb or recorded) else [str(pcb or recorded)]
+    for b in boards.values():
+        if b.get("pcb"):
+            found = find_pcb(b["pcb"], project, qres)
+            if found:
+                b["pcb"] = str(found)
+            elif b["pcb"] not in missing:
+                missing.append(b["pcb"])
     data = ViewerData(res, board, title=title or Path(qres).stem)
     lay = Path(qres).with_name("layout.json")  # board copper of an app run (M7 stage H)
     layout = None
@@ -31,7 +75,7 @@ def open_result(qres, pcb=None, title=""):
         import json
 
         layout = json.loads(lay.read_text())
-    boards = (res.info.get("hierarchy") or {}).get("boards", {})
+    data.pcb_missing = missing
     pcbs = {n: read_pcb(b["pcb"]) for n, b in boards.items()
             if not pcb and b.get("pcb") and Path(b["pcb"]).exists()}
     if pcbs:  # a system of boards: one view per board with a PCB
