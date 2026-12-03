@@ -779,9 +779,10 @@ function netStyle(boardNet) {
   if (S.tmode) return { color: null, alpha: 0.2, lit: false };  // tracks get their own colours
   if (S.rmode === "plane") return { color: null, alpha: 0.2, lit: false };
   if (S.rmode === "route" && sn !== undefined && S.routes.nets[sn]) return { color: null, alpha: 0.12, lit: false, routed: true };
-  if (S.rfmode) {  // RF power at cursor A, strongest carrier; everything else dim
+  if (S.rfmode) {  // RF power at cursor A, strongest carrier; shown control signals in their own colours
     const p = S.values && S.values.rf && sn !== undefined ? S.values.rf[sn] : undefined;
     if (p !== undefined) return { color: rfColor(p), alpha: 0.95, lit: p > S.rfrange[0] };
+    if (row) return { color: row.color, alpha: 0.35 + 0.65 * rowLevel(row, S.values ? S.values.v[sn] : undefined), lit: true, line: 2 };
     return { color: null, alpha: 0.15, lit: false };
   }
   const v = S.values && sn !== undefined ? S.values.v[sn] : undefined;
@@ -792,6 +793,13 @@ function netStyle(boardNet) {
   }
   if (row && !S.vcolor) return { color: row.color, alpha: 1, lit: true };
   return { color: null, alpha: S.rows.length || S.vcolor ? 0.22 : 0.6, lit: false };
+}
+/* how high a signal is at cursor A, 0 to 1, in its own range over the run */
+function rowLevel(row, v) {
+  const e = netEntry(row.net);
+  if (e && e.kind === "digital") return { 0: 0, 1: 1 }[digitalLevel(v)] ?? 0.5;
+  if (typeof v !== "number" || !e || e.vmin === undefined) return 1;
+  return e.vmax - e.vmin < 1e-6 ? 1 : Math.max(0, Math.min(1, (v - e.vmin) / (e.vmax - e.vmin)));
 }
 const DIGITAL_COLORS = { "0": "#1d6b5a", "1": "#8ef0a0", Z: "#a58bff", X: "#ff5c8a" };
 const DIGITAL_NAMES = { "0": "low", "1": "high", Z: "Z (floating)", X: "X (unknown)" };
@@ -1180,7 +1188,7 @@ function drawBoard1() {
       if (st.hidden) continue;
       const draw = () => {
         ctx.globalAlpha = st.alpha; ctx.strokeStyle = st.color || base;
-        ctx.lineWidth = Math.max(1, t.w * s);
+        ctx.lineWidth = Math.max(st.line || 1, t.w * s);
         ctx.beginPath(); const [a, b] = P(t.p[0], t.p[1]), [c, d] = P(t.p[2], t.p[3]);
         if (t.mid) { const [mx, my] = P(t.mid[0], t.mid[1]); arcThrough(ctx, a, b, mx, my, c, d); } else { ctx.moveTo(a, b); ctx.lineTo(c, d); }
         ctx.stroke();
@@ -1197,7 +1205,7 @@ function drawBoard1() {
       if (!on) continue;
       const st = netStyle(p.net);
       if (st.hidden) { if (S.onlySel) ghostPad(ctx, p, P, s); continue; }
-      ctx.globalAlpha = st.lit ? 1 : st.alpha;
+      ctx.globalAlpha = st.lit && !st.line ? 1 : st.alpha;
       ctx.fillStyle = st.color || "#b8a15a";
       drawPad(ctx, p, P, s);
     }
@@ -1265,7 +1273,7 @@ function ghostPad(ctx, p, P, s) {  // other nets' pads as faint outlines, for or
 }
 
 function drawVoltLegend(ctx, w, h) {
-  const [lo, hi] = S.rfmode ? S.rfrange : S.rmode === "route" ? S.vrangeRoute : S.vrange, unit = S.rfmode ? "dBm" : "V", bw = Math.min(220, w * 0.4), x = 10, y = h - 22;
+  const [lo, hi] = S.rfmode ? S.rfrange : S.rmode === "route" ? S.vrangeRoute : S.vrange, unit = S.rfmode ? "dBm" : "V", bw = Math.max(Math.min(w - 20, 150), Math.min(220, w * 0.4)), x = 10, y = h - 22;
   const g = ctx.createLinearGradient(x, 0, x + bw, 0);
   for (const f of [0, 0.25, 0.5, 0.75, 1]) { const c = voltRGB(f); g.addColorStop(f, `rgb(${c})`); }
   ctx.globalAlpha = 1; ctx.fillStyle = "#101214cc"; ctx.fillRect(x - 6, y - 18, bw + 12, 36);
@@ -1275,6 +1283,9 @@ function drawVoltLegend(ctx, w, h) {
   ctx.textAlign = "right"; ctx.fillText(fmtV(hi, unit), x + bw, y + 19);
   ctx.textAlign = "center";
   ctx.fillText(S.values ? (S.rfmode ? "RF power " : "") + `at A = ${fmtT(S.values.t)}` + (S.vsel ? ", selected nets" : "") : "place cursor A", x + bw / 2, y - 5);
+  if (S.rfmode && S.rows.some((r) => r.kind !== "rf" && S.info.nets.some((n) => n.name === r.net && n.board))) {
+    ctx.fillStyle = "#c4c9d0"; ctx.textAlign = "left"; ctx.fillText("Others: own colour, brighter = higher", x, y - 24);
+  }
   const digital = S.rfmode ? false : S.vsel ? S.rows.some((r) => r.kind === "digital")
     : S.info.nets.some((n) => n.kind === "digital" && n.board);
   if (digital) {  // logic levels, on their own key beside the voltage bar
@@ -1313,10 +1324,11 @@ function drawVoltLabels(ctx, P) {
     const tw = ctx.measureText(txt).width, lw = tw + 8, lh = 16;
     const [ax, ay] = P(best.x, best.y);
     let lx, ly;
+    const right = bcv().clientWidth - lw - 4;  // a label stays on its board's pane
     const off = S.labelOff[r.net];
     if (off) { lx = ax + off[0]; ly = ay + off[1]; }
     else {  // automatic: right of the pad, stacked below any label already there
-      lx = ax + 7; ly = ay - 9;
+      lx = Math.max(2, Math.min(ax + 7, right)); ly = ax + 7 > right ? ay + 12 : ay - 9;  // moved left: below its line, not over it
       const hit = (yy) => placed.some((q) => lx < q[0] + q[2] && q[0] < lx + lw && yy < q[1] + lh && q[1] < yy + lh);
       for (let k = 0; k < 20 && hit(ly); k++) ly += 17;
     }
@@ -2003,7 +2015,8 @@ async function openData(keep = []) {
   if (!keep.length && S.info.rf) keep = S.info.nets.filter((n) => n.kind === "rf" && n.pins.some((p) => S.info.rf.ports.includes(p.split(".")[0]))).map((n) => ({ net: n.name }));
   if (!chosen) {  // show what happens in the run, not an empty plot
     const moving = S.info.nets.filter((n) => n.kind === "analog" && n.board && n.vmax - n.vmin > 0.01)
-      .sort((p, q) => (q.vmax - q.vmin) - (p.vmax - p.vmin)).slice(0, 6);
+      .sort((p, q) => (q.vmax - q.vmin) - (p.vmax - p.vmin)).slice(0, 6)
+      .concat(S.info.nets.filter((n) => n.kind === "digital" && n.board && n.changes > 1).slice(0, 4));  // 1: its first level
     keep = keep.concat(moving.map((n) => ({ net: n.name })));
   }
   if (typeof view.a === "number") S.cursorA = view.a;

@@ -60,7 +60,8 @@ confirmed: partly
 - **What:** two drive kinds for any net: `{rf = Hz, dbm = power or (t, dBm) points, z0}` (a
   generator) and `{load = ohms}`. Both work in board and system benches, in the form and TOML.
   The viewer opens a run with its RF in and out, the signals that move most, and the board
-  coloured by RF power; before, the plot was empty until signals were added by hand. A
+  coloured by RF power. In that view the other signals on the plot keep their own colour on
+  the board, brighter when higher, and digital nets that change are on the plot too. Before, the plot was empty until signals were added by hand. A
   "full window" link opens it outside the app frame.
 - **Why:** a transient through linked RF boards moved only the control lines.
 - **Evidence:** `tests/test_bench.py` (a 50 ohm divider, exact), `tests/test_viewer_browser.py`.
