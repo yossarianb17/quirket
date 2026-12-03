@@ -118,9 +118,9 @@ class AppState:
         if action == "parts":
             return {"parts": self._need().library_parts()}
         if action == "tests":
-            from quirket.app.runs import TESTS
+            from quirket.app.runs import all_tests
 
-            return TESTS
+            return all_tests(self.ws.path if self.ws else None)
         if action == "runs":
             return {"runs": self.runs.library(self._need().path) if self.ws else []}
         if action == "run":
@@ -185,7 +185,7 @@ class AppState:
         if action == "bench_preview":  # nothing written: the page's live view of a bench
             from quirket.app.workspace import bench_preview
 
-            return bench_preview(body.get("spec"), body.get("text"))
+            return bench_preview(body.get("spec"), body.get("text"), ws.path)
         if action == "bench_text":
             return {"text": ws.bench_text(str(body["name"]))}
         if action == "run":

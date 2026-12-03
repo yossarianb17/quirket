@@ -92,6 +92,7 @@ class System:
         self.projects: dict = {}  # board name -> its Project, after a build
         self._find = None
         self.bench = None
+        self.setup = None  # as Project.setup
 
     @property
     def root(self) -> Path:
@@ -318,6 +319,8 @@ class System:
 
     def run(self, save_to=None, **kw):
         circuit = self.build()
+        if self.setup is not None:
+            self.setup(circuit)
         if self.stop is None:
             raise ValueError("no stop time: set [run] stop = <seconds>")
         rcfg = self.config.get("run", {})

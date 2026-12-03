@@ -170,7 +170,7 @@ function otherTests(busy){
     <div class="cards" style="margin-top:10px">${testOrder().map(([k, t, why]) => `<div class="card"${why ? ' style="opacity:.55"' : ""}><b>${esc(t.title)}</b><p class="note">${esc(t.doc)}</p>
       ${why ? `<p class="note warn">${esc(why)}</p>` : ""}
       <table>${Object.entries(t.params).map(([pk, p]) => `<tr><td class="sub" title="${esc(p.label)}">${esc(p.label.split(" (")[0])}</td><td><div class="row" style="margin:0;flex-wrap:nowrap">${p.choices ? `<select class="txt" id="tp-${k}-${pk}" data-tp="${k}.${pk}">${Object.entries(choicesOf(p)).map(([v, l]) => `<option value="${esc(v)}"${(testVals[k + "." + pk] ?? testDefault(k, pk, p)) === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>` : `<input class="txt" id="tp-${k}-${pk}" data-tp="${k}.${pk}" value="${esc(testVals[k + "." + pk] ?? testDefault(k, pk, p))}" size="18"${pk === "ports" || pk === "nets" ? ` list="netlist" placeholder="${esc(netHint())}"` : pk.startsWith("run_") ? ' list="runlist" placeholder="a transient run id"' : ""}>`}${pk === "reference" ? `<button class="btn" data-browse="tp-${k}-${pk}">Browse…</button>` : ""}</div></td></tr>`).join("")}</table>
-      <div class="row"><button class="btn pri" data-run="${k}"${busy || M.error || why ? " disabled" : ""}>Run</button></div></div>`).join("")}</div></div>`;
+      <div class="row"><button class="btn pri" data-run="${esc(k)}"${busy || M.error || why ? " disabled" : ""}>Run</button></div></div>`).join("")}</div></div>`;
 }
 function benchMain(busy){
   const d = draft(); if (!d) return '<div class="tbmain"><p class="note">Pick a bench, or make one with + New bench.</p></div>';
@@ -379,7 +379,8 @@ function testLine(t){
 function benchInspector(){
   if (BS.sel === "__other" || BS.sel === "__run" || !draft()) return sideHelp();
   const d = draft(), busy = RUNS.find(r => r.status === "running"), tests = d.b.test || [];
-  const avail = Object.entries(TESTS).filter(([, t]) => "bench" in t.params);
+  const avail = Object.entries(TESTS).filter(([, t]) => "bench" in t.params || t.error), broken = avail.filter(([, t]) => t.error);
+  const opts = own => avail.filter(([, t]) => !!t.user === own).map(([k, t]) => `<option value="${esc(k)}"${t.error ? " disabled" : ""}>${esc(t.title)}${t.error ? " (has an error)" : ""}</option>`).join("");
   return `<h2>${esc(d.name)}</h2><p class="sub">${esc(d.b.doc || "")}</p>
     <h3>Tests on this bench</h3>
     ${tests.length ? tests.map((t, i) => { const T = TESTS[t.type], r = lastRun(d.name, t);
@@ -390,8 +391,9 @@ function benchInspector(){
           ${r ? `<button class="btn" data-bt-res="${esc(r.id)}">Results →</button>` : ""}
           <button class="btn" data-bt-trm="${i}" title="Remove this test from the bench" style="margin-left:auto">×</button></div>
         ${BS.openTest === i && T ? testForm(t, T, i) : ""}</div>`; }).join("") : '<p class="note">None yet. A test saved here runs on this bench\'s drives and settle time.</p>'}
-    <div class="row"><select class="txt" id="bt-addtest"><option value="">+ Add a test…</option>${avail.map(([k, t]) => `<option value="${k}">${esc(t.title)}</option>`).join("")}</select>
+    <div class="row"><select class="txt" id="bt-addtest"><option value="">+ Add a test…</option><optgroup label="This project's tests">${opts(true) || "<option disabled>None yet: write a function in tests/*.py</option>"}</optgroup><optgroup label="Quirket's tests">${opts(false)}</optgroup></select>
       <button class="btn pri" id="bt-runall"${!tests.length || busy || M.error ? " disabled" : ""}>Run all on this bench</button></div>
+    ${broken.map(([, t]) => `<p class="note err">${esc(t.error)}</p>`).join("")}
     ${BS.queue.length ? `<p class="note">${plural(BS.queue.length, "test")} waiting to run.</p>` : ""}
     <h3>Checks before running</h3><div id="bt-checks">${checksHtml()}</div>`;
 }
