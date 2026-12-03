@@ -181,7 +181,7 @@ function netEntry(name) { return S.info.nets.find((n) => n.name === name); }
 function netCategory(n) {
   if (n.kind === "current") return "Supply currents";
   if (n.kind === "rf") return "RF power";
-  if (n.kind === "series") return "Baseband";
+  if (n.kind === "series") return n.unit === "Hz" ? "Frequency" : "Baseband";
   return n.board ? "On the board" : "Off the board";
 }
 function netStem(name) {
@@ -1989,6 +1989,7 @@ function togglePlay() {
 }
 
 // Load (or reload) whatever the server is showing. keep: rows to bring back, by net name.
+const RF_OFF = -200;  // dBm: a row that never rises above this carried nothing
 function boardOnly() { return !!(S.info && S.info.meta && S.info.meta.board_only); }
 async function openData(keep = []) {
   S.info = await api("/api/info");
@@ -2004,6 +2005,9 @@ async function openData(keep = []) {
   renderNetList();
   if (S.info.has_pcb) await initBoard();
   else { S.board = null; $("board").hidden = true; }
+  const gone = S.info.pcb_missing || [];
+  $("nopcb").hidden = !gone.length;
+  $("nopcb").textContent = gone.length ? `Board not shown: no PCB file at ${gone.join(", ")}. Run again here, or open the run inside its project folder.` : "";
   $("split-board").classList.toggle("off", $("board").hidden);
   $("rfsnap").hidden = !S.info.rf;
   $("bmode-rf").hidden = !S.info.rf;
@@ -2012,11 +2016,14 @@ async function openData(keep = []) {
   const view = (S.info.meta && S.info.meta.view) || {};
   const chosen = keep.length > 0 || !!view.nets || new URLSearchParams(location.search).has("nets");
   if (!keep.length && view.nets) keep = view.nets.map((net) => ({ net }));
-  if (!keep.length && S.info.rf) keep = S.info.nets.filter((n) => n.kind === "rf" && n.pins.some((p) => S.info.rf.ports.includes(p.split(".")[0]))).map((n) => ({ net: n.name }));
-  if (!chosen) {  // show what happens in the run, not an empty plot
-    const moving = S.info.nets.filter((n) => n.kind === "analog" && n.board && n.vmax - n.vmin > 0.01)
+  if (!keep.length && S.info.rf) keep = S.info.nets.filter((n) => n.kind === "rf" && n.vmax > RF_OFF && n.pins.some((p) => S.info.rf.ports.includes(p.split(".")[0])))
+    .sort((p, q) => q.vmax - p.vmax).slice(0, 6).map((n) => ({ net: n.name }));
+  if (!chosen) {
+    const seen = (n) => n.board || !S.info.has_pcb;  // without a PCB every net counts
+    // show what happens in the run, not an empty plot
+    const moving = S.info.nets.filter((n) => n.kind === "analog" && seen(n) && n.vmax - n.vmin > 0.01)
       .sort((p, q) => (q.vmax - q.vmin) - (p.vmax - p.vmin)).slice(0, 6)
-      .concat(S.info.nets.filter((n) => n.kind === "digital" && n.board && n.changes > 1).slice(0, 4));  // 1: its first level
+      .concat(S.info.nets.filter((n) => n.kind === "digital" && seen(n) && n.changes > 1).slice(0, 4), S.info.nets.filter((n) => n.kind === "series" && n.unit === "Hz" && n.vmax > n.vmin).slice(0, 2));  // 1: its first level
     keep = keep.concat(moving.map((n) => ({ net: n.name })));
   }
   if (typeof view.a === "number") S.cursorA = view.a;

@@ -34,6 +34,8 @@ main { display: flex; height: calc(100% - 40px); }
 #readout b { color: var(--text); font-weight: 500; }
 #wavewrap { flex: 1; position: relative; overflow-y: auto; }
 #wavecanvas { display: block; width: 100%; }
+#nopcb { color: var(--muted); padding: 6px 10px; font-size: 12px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+#nopcb[hidden] { display: none; }
 #hint { color: var(--muted); padding: 6px 10px; font-size: 12px; border-top: 1px solid var(--line); }
 #board { flex: 1 1 0; display: flex; flex-direction: column;
   min-width: 0; }

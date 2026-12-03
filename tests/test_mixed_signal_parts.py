@@ -200,7 +200,7 @@ def test_square_harmonics():
     assert sk.square_harmonic(2, 3.3, duty=0.45) > 0.2
 
 
-def test_si5351_programmed_over_i2c_drives_rf():
+def test_si5351_programmed_over_i2c_drives_rf(tmp_path):
     f0 = 7.040150e6
     regs, f_exact = _plan(f0)
 
@@ -230,6 +230,23 @@ def test_si5351_programmed_over_i2c_drives_rf():
     edge = np.sinc(f_exact * 1e-9 / 0.6) / np.sinc(3 * f_exact * 1e-9 / 0.6)
     assert p1[-1] - p3 == pytest.approx(20 * np.log10(3 * edge), abs=1e-6)
     assert rf.dbm("clk0", f=2 * f0).y[-1] < -200  # 50 % duty: no even harmonic
+    # its frequency error is saved with the run, and starts once the output is on
+    name = "U3 CLK0 offset from 7.04015 MHz"
+    t, y = res.block("U3").extra_signals(4e-3)[name[3:]][:2]
+    assert t[0] >= t_on and t[-1] == 4e-3 and y == pytest.approx([f_exact - f0] * len(y), abs=1e-6)
+    from quirket.results import load, save
+
+    w, unit = load(save(res, tmp_path / "r.qres")).series[name]
+    assert unit == "Hz" and w.y[-1] == pytest.approx(f_exact - f0, abs=1e-6)
+
+
+def test_si5351_offset_skips_brief_settings():
+    u = sk.Si5351A("U3", tones={"CLK1": [10e6, 30e6]})
+    on = lambda f: [{"enabled": f > 0, "f": f}] * 3
+    u._timeline = [(0.0, on(0.0)), (0.1, on(10e6 + 1)), (0.2, on(10e6 + 900)), (0.2001, on(10e6 + 4))]
+    out = u.extra_signals(0.5)
+    assert out["CLK1 offset from 10 MHz"] == ([0.1, 0.2, 0.2001, 0.5], [1, 1, 4, 4], "Hz")
+    assert out["CLK1 offset from 30 MHz"][1] == [3, 3, 12, 12]
 
 
 # ATmega328P -------------------------------------------------------------------------------------
