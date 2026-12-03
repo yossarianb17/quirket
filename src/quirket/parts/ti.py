@@ -2,7 +2,8 @@
 
 AM26C31: TI SLLS103P (revised March 2024). AM26C32: TI SLLS104M (revised October 2023).
 SN74LVC2G17: TI SCES381O (revised November 2026). SN74LVC1G14: TI SCES218AA (revised October
-2025).
+2025). SN74AC74: TI SCAS521H (revised June 2025). SN74CBT3253: TI SCDS123B (SN74CBT3253C,
+revised January 2007).
 Model notes and fits: vault/Shared/Models/AM26C31.md, vault/Shared/Models/AM26C32.md.
 """
 
@@ -239,3 +240,281 @@ class SN74LVC1G14(_Schmitt):
     vt_hi = Param(1.685, "V", "VT+ at VCC 3 V, middle of 1.5-1.87 V (SCES218AA 5.5)")
     vt_lo = Param(0.99, "V", "VT- at VCC 3 V, middle of 0.84-1.14 V (SCES218AA 5.5)")
     t_pd = Param(3.05e-9, "s", "tpd at 3.3 V, middle of 1.5-4.6 ns (SCES218AA 5.6)")
+
+
+# Supply-dependent timing -------------------------------------------------------------------
+def at_vcc(vcc: float, v_lo: float, x_lo: float, v_hi: float, x_hi: float) -> float:
+    """A datasheet figure given at two supplies, linear in VCC between them and held at the
+    nearer one outside (a model choice: the datasheets give only the two columns)."""
+    if vcc <= v_lo:
+        return x_lo
+    if vcc >= v_hi:
+        return x_hi
+    return x_lo + (x_hi - x_lo) * (vcc - v_lo) / (v_hi - v_lo)
+
+
+class SN74AC74(Block):
+    """Dual positive-edge D flip-flop with preset and clear, 14-pin (SCAS521H sec. 4: 1CLR 1,
+    1D 2, 1CLK 3, 1PRE 4, 1Q 5, 1Q' 6, GND 7, 2Q' 8, 2Q 9, 2PRE 10, 2CLK 11, 2D 12, 2CLR 13,
+    VCC 14). Function table 7-1; PRE and CLR both low give Q = Q' = H.
+
+    Timing is read at the supply each event sees (``VCC`` pin voltage; ``vcc`` before the
+    operating point), linear between the 3.3 V and 5 V columns. A D change less than ``t_su``
+    before a clock edge is not seen (the flip-flop keeps the earlier D): the model's choice for
+    a setup violation, which the datasheet does not describe. Each violation, a clock above
+    f_max and a pulse below t_w is listed by :meth:`problems`. Outputs are logic levels; drive
+    strength and supply current are not modelled."""
+
+    category = "ic"
+
+    CLR1 = Digital(number="1")
+    D1 = Digital(number="2")
+    CLK1 = Digital(number="3")
+    PRE1 = Digital(number="4")
+    Q1 = Digital(out=True, number="5")
+    QN1 = Digital(out=True, number="6")
+    GND = Analog(number="7")
+    QN2 = Digital(out=True, number="8")
+    Q2 = Digital(out=True, number="9")
+    PRE2 = Digital(number="10")
+    CLK2 = Digital(number="11")
+    D2 = Digital(number="12")
+    CLR2 = Digital(number="13")
+    VCC = Analog(number="14")
+
+    vcc = Param(5.0, "V", "supply assumed until the operating point gives the VCC pin's")
+    f_max_33 = Param(95e6, "Hz", "f_max at 3.3 V +/-0.3 V, SN74 min over -40..85 C (SCAS521H 5.5, 5.7)")
+    f_max_5 = Param(125e6, "Hz", "f_max at 5 V +/-0.5 V, SN74 min (SCAS521H 5.6, 5.8)")
+    t_su_33 = Param(4.5e-9, "s", "setup, data before CLK rise, 3.3 V, SN74 (SCAS521H 5.5)")
+    t_su_5 = Param(3e-9, "s", "setup, data before CLK rise, 5 V, SN74 (SCAS521H 5.6)")
+    t_h = Param(0.5e-9, "s", "hold, data after CLK rise (SCAS521H 5.5, 5.6)")
+    t_w_33 = Param(7e-9, "s", "pulse width CLK high or low, PRE or CLR low, 3.3 V, SN74 (5.5)")
+    t_w_5 = Param(5e-9, "s", "pulse width, 5 V, SN74 (SCAS521H 5.6)")
+    t_pd_33 = Param(8e-9, "s", "CLK to Q, 3.3 V, 25 C typ (SCAS521H 5.7)")
+    t_pd_5 = Param(6e-9, "s", "CLK to Q, 5 V, 25 C typ (SCAS521H 5.8)")
+    t_pd_pc_33 = Param(9.25e-9, "s", "PRE or CLR to Q, 3.3 V, 25 C typ, mean of tPLH 8 and tPHL "
+                       "10.5 ns (SCAS521H 5.7)")
+    t_pd_pc_5 = Param(7e-9, "s", "PRE or CLR to Q, 5 V, 25 C typ, mean of 6 and 8 ns (5.8)")
+    vcc_min = Param(2.0, "V", "recommended VCC min (SCAS521H 5.2)")
+    vcc_max = Param(6.0, "V", "recommended VCC max (SCAS521H 5.2)")
+    init = Param((0, 0), "", "Q of each flip-flop at power-up (the datasheet gives none)")
+
+    UNITS = ("1", "2")
+
+    def __init__(self, name, **kw):
+        super().__init__(name, **kw)
+        self.state = {}
+        self.log: list[tuple[float, str, str]] = []  # (t, unit, problem)
+        self.edges: dict[str, list[float]] = {u: [] for u in self.UNITS}
+
+    def supply(self) -> float:
+        v = self.voltage(self.VCC)
+        return float(self.vcc) if v is None else v
+
+    def timing(self, what: str, vcc: float | None = None) -> float:
+        """A supply-dependent figure (``t_su``, ``t_w``, ``t_pd``, ``t_pd_pc``) at ``vcc``, or at
+        the supply the part sees now."""
+        p = self._params
+        v = self.supply() if vcc is None else vcc
+        return at_vcc(v, 3.3, p[what + "_33"], 5.0, p[what + "_5"])
+
+    def f_max(self, vcc: float | None = None) -> float:
+        v = self.supply() if vcc is None else vcc
+        return at_vcc(v, 3.3, self.f_max_33, 5.0, self.f_max_5)
+
+    def _pin(self, kind, u):
+        return self.pin(f"{kind}{u}")
+
+    def _out(self, u, q, after):
+        st = self.state[u]
+        st["q"] = q
+        qn = q if q == "X" else (1 if q == 0 else 0)
+        if st["pre"] == 0 and st["clr"] == 0:
+            q, qn = 1, 1
+        self._pin("Q", u).set(q, after=after)
+        self._pin("QN", u).set(qn, after=after)
+
+    def _flag(self, u, text):
+        self.log.append((self.now, u, text))
+
+    def handlers(self):
+        yield from super().handlers()
+        for u in self.UNITS:
+            yield f"CLK{u}", lambda lv, t, u=u: self._clk(u, lv, t)
+            yield f"D{u}", lambda lv, t, u=u: self._d(u, lv, t)
+            yield f"PRE{u}", lambda lv, t, u=u: self._async(u, "pre", lv, t)
+            yield f"CLR{u}", lambda lv, t, u=u: self._async(u, "clr", lv, t)
+
+    async def process(self):
+        for k, u in enumerate(self.UNITS):
+            self.state.setdefault(u, {"d": "X", "d_prev": "X", "d_t": -1.0, "clk": "X",
+                                      "clk_t": -1.0, "pre": 1, "clr": 1, "q": "X",
+                                      "low_t": None})
+            st = self.state[u]
+            for kind in ("pre", "clr"):
+                lv = self._pin(kind.upper(), u).value
+                if lv in (0, 1):
+                    st[kind] = lv
+            q = int(self.init[k]) if st["pre"] == 1 and st["clr"] == 1 else (
+                1 if st["pre"] == 0 else 0)
+            self._out(u, q, 0.0)
+
+    def _st(self, u):
+        return self.state.setdefault(u, {"d": "X", "d_prev": "X", "d_t": -1.0, "clk": "X",
+                                         "clk_t": -1.0, "pre": 1, "clr": 1, "q": "X",
+                                         "low_t": None})
+
+    def _d(self, u, lv, t):
+        st = self._st(u)
+        if t - st["clk_t"] < self.t_h and st["clk"] == 1 and st["clk_t"] >= 0:
+            self._flag(u, f"D changed {(t - st['clk_t']) * 1e9:.2f} ns after CLK rose "
+                          f"(hold {self.t_h * 1e9:g} ns)")
+        first = st["d"] not in (0, 1)  # its level at power-up: not a change to time
+        st["d_prev"], st["d"], st["d_t"] = st["d"], lv, (-1.0 if first else t)
+
+    def _clk(self, u, lv, t):
+        st = self._st(u)
+        prev, st["clk"] = st["clk"], lv
+        tw = self.timing("t_w")
+        if lv == 1 and prev == 0:
+            e = self.edges[u]
+            v = self.voltage(self.VCC)
+            if not e and v is not None and not (self.vcc_min <= v <= self.vcc_max):
+                self._flag(u, f"VCC {v:.2f} V outside {self.vcc_min:g}-{self.vcc_max:g} V")
+            if e:
+                per = t - e[-1]
+                fm = self.f_max()
+                if per < 1.0 / fm * (1 - 1e-9):
+                    self._flag(u, f"clock {1e-6 / per:.1f} MHz above f_max {fm / 1e6:.1f} MHz "
+                                  f"at {self.supply():.2f} V")
+            if st["low_t"] is not None and t - st["low_t"] < tw * (1 - 1e-9):
+                self._flag(u, f"CLK low {(t - st['low_t']) * 1e9:.2f} ns < t_w {tw * 1e9:.2f} ns")
+            e.append(t)
+            st["clk_t"] = t
+            if st["pre"] != 1 or st["clr"] != 1:
+                return
+            tsu = self.timing("t_su")
+            d = st["d"]
+            if t - st["d_t"] < tsu * (1 - 1e-9) and st["d_t"] >= 0:
+                self._flag(u, f"D changed {(t - st['d_t']) * 1e9:.2f} ns before CLK rose "
+                              f"(setup {tsu * 1e9:.2f} ns): the earlier D is kept")
+                d = st["d_prev"]
+            self._out(u, d if d in (0, 1) else "X", self.timing("t_pd"))
+        elif lv == 0 and prev == 1:
+            if st["clk_t"] >= 0 and t - st["clk_t"] < tw * (1 - 1e-9):
+                self._flag(u, f"CLK high {(t - st['clk_t']) * 1e9:.2f} ns < t_w {tw * 1e9:.2f} ns")
+            st["low_t"] = t
+
+    def _async(self, u, kind, lv, t):
+        st = self._st(u)
+        st[kind] = lv
+        if st["pre"] == 0 and st["clr"] == 1:
+            self._out(u, 1, self.timing("t_pd_pc"))
+        elif st["clr"] == 0 and st["pre"] == 1:
+            self._out(u, 0, self.timing("t_pd_pc"))
+        elif st["clr"] == 0 and st["pre"] == 0:
+            self._out(u, st["q"], self.timing("t_pd_pc"))
+
+    def problems(self) -> list[tuple[float, str, str]]:
+        """(time, flip-flop '1' or '2', what) for each timing or supply problem seen."""
+        return list(self.log)
+
+
+class SN74CBT3253(Block):
+    """Dual 1-of-4 FET multiplexer/demultiplexer, 16-pin (SCDS123B: 1OE 1, S1 2, 1B4 3, 1B3 4,
+    1B2 5, 1B1 6, 1A 7, GND 8, 2A 9, 2B1 10, 2B2 11, 2B3 12, 2B4 13, S0 14, 2OE 15, VCC 16).
+    S1 S0 = 00, 01, 10, 11 connect A to B1, B2, B3, B4; OE high opens all four.
+
+    Each path is a switch of ``r_on`` (SCDS123B lists the C variant; same pin-out and table),
+    turning over ``t_ramp`` after ``t_sel``; the pins carry their off capacitance. r_on is fixed
+    (the datasheet gives it at VCC 4-4.5 V only); a supply outside 4-5.5 V is listed by
+    :meth:`problems`, since r_on and the pass range are not specified there."""
+
+    category = "switch"
+
+    OE1 = Digital(number="1")
+    S1 = Digital(number="2")
+    B4_1 = Analog(number="3")
+    B3_1 = Analog(number="4")
+    B2_1 = Analog(number="5")
+    B1_1 = Analog(number="6")
+    A1 = Analog(number="7")
+    GND = Analog(number="8")
+    A2 = Analog(number="9")
+    B1_2 = Analog(number="10")
+    B2_2 = Analog(number="11")
+    B3_2 = Analog(number="12")
+    B4_2 = Analog(number="13")
+    S0 = Digital(number="14")
+    OE2 = Digital(number="15")
+    VCC = Analog(number="16")
+
+    r_on = Param(5.0, "ohm", "on resistance typ, VCC 4.5 V, VI 2.4 V, -15 mA (SCDS123B p.5; "
+                 "3 ohm at VI 0)")
+    t_sel = Param(3.7e-9, "s", "select to output, middle of 1.5-5.9 ns (SCDS123B p.5, tpd(s))")
+    t_ramp = Param(1e-9, "s", "switch turn-on and turn-off ramp (a model choice)")
+    c_a = Param(14e-12, "F", "A port off capacitance Cio(OFF) (SCDS123B p.5)")
+    c_b = Param(5.5e-12, "F", "B port off capacitance Cio(OFF) (SCDS123B p.5)")
+    vcc_min = Param(4.0, "V", "recommended VCC min (SCDS123B p.4)")
+    vcc_max = Param(5.5, "V", "recommended VCC max (SCDS123B p.4)")
+
+    def __init__(self, name, **kw):
+        super().__init__(name, **kw)
+        self.log: list[tuple[float, str, str]] = []
+        self.sw: dict[str, list] = {}
+        self.sel: dict[str, int | None] = {"1": None, "2": None}
+
+    def build(self, b):
+        for u in ("1", "2"):
+            a = self.pin(f"A{u}")
+            self.sw[u] = []
+            if a.connected:
+                b.capacitor(a, "GND", self.c_a)
+            for k in range(1, 5):
+                bp = self.pin(f"B{k}_{u}")
+                if not bp.connected:
+                    self.sw[u].append(None)
+                    continue
+                b.capacitor(bp, "GND", self.c_b)
+                self.sw[u].append(b.switch(a, bp, self.r_on, t_ramp=self.t_ramp)
+                                  if a.connected else None)
+
+    def handlers(self):
+        yield from super().handlers()
+        for p in ("S0", "S1", "OE1", "OE2"):
+            yield p, lambda lv, t: self._update()
+
+    async def process(self):
+        self._update()
+
+    def _check_vcc(self):
+        v = self.voltage(self.VCC)
+        if v is None or getattr(self, "_vcc_checked", False):
+            return
+        self._vcc_checked = True
+        if not (self.vcc_min <= v <= self.vcc_max):
+            self.log.append((self.now, "", (f"VCC {v:.2f} V outside {self.vcc_min:g}-"
+                                          f"{self.vcc_max:g} V: r_on not specified there")))
+
+    def selected(self, u: str) -> int | None:
+        """The B path (1-4) unit ``u`` connects now, or None (OE high or a select unknown)."""
+        s0, s1, oe = self.S0.value, self.S1.value, self.pin(f"OE{u}").value
+        if oe not in (0, 1) or s0 not in (0, 1) or s1 not in (0, 1) or oe == 1:
+            return None
+        return 1 + s0 + 2 * s1
+
+    def _update(self):
+        if self._kernel is None:
+            return
+        self._check_vcc()
+        for u in ("1", "2"):
+            new = self.selected(u)
+            if new == self.sel[u]:
+                continue
+            for k, h in enumerate(self.sw.get(u, []), start=1):
+                if h is not None:
+                    h.set(1 if k == new else 0, after=self.t_sel)
+            self.sel[u] = new
+
+    def problems(self) -> list[tuple[float, str, str]]:
+        return list(self.log)

@@ -16,10 +16,16 @@ before a frequency-domain test reads its state. Nothing here knows a board. Exam
     RXD = {uart = "48 65 6c", baud = 115200, high = 3.3}    # 8N1 bytes, hex (or prbs = n)
 
     ANT = {rf = 2.4e9, dbm = -60}                           # an RF generator (dbm may be (t, dBm) points)
+    RFIN = {sine = 7.1e6, dbm = -50}                        # the same as a waveform in the transient
     OUT = {load = 50}                                       # a matched load, in ohms
+    AUDIO = {r = 10e3}                                      # a resistor to ground (any analog net)
 
     [bench.band_L.params.U5]           # part settings for this bench only
     gain_db = 12
+
+    [bench.band_L.blocks]              # assembly options: [blocks] entries for this bench only
+    R29 = { skip = "not fitted on this build" }
+    R30 = "default"                    # drop the project's entry: the usual rules map R30
 
     [[bench.band_L.fixture]]           # fixtures and [stimulus] entries work as at top level
     ...
@@ -30,7 +36,10 @@ before a frequency-domain test reads its state. Nothing here knows a board. Exam
     at = [12e-6, 32e-6]                # marked times in the bench's run (frequency-domain tests)
 
 A drive on a net whose pins are all digital becomes a :class:`~quirket.digital.Pattern` (level
-1 above half the drive's high level); on any other net, an ideal voltage source to ground.
+1 above half the drive's high level); on any other net, an ideal voltage source to ground. An
+``rf`` generator is solved as an envelope on the RF side; a ``sine`` generator (same settings:
+``sine = Hz``, ``dbm``, ``z0``) is a waveform behind its ``z0`` in the transient, for a board
+that mixes, switches or samples the signal (a sampling mixer, an ADC).
 Decision: vault/Milestones/M7-app/Decisions/App - RF board import.md (test benches).
 """
 
@@ -43,9 +52,10 @@ from itertools import pairwise
 
 from quirket.digital.uart import prbs_bytes, uart_frame
 
-WAVE_KEYS = ("dc", "pwl", "clock", "bits", "uart", "rf", "load")
+WAVE_KEYS = ("dc", "pwl", "clock", "bits", "uart", "rf", "sine", "load", "r")
 RF_OFF = -200.0  # dBm, drawn for a generator that is off
-BENCH_KEYS = {"drive", "params", "fixture", "stimulus", "settle", "stop", "doc", "test"}
+BENCH_KEYS = {"drive", "params", "fixture", "stimulus", "settle", "stop", "doc", "test",
+              "blocks"}
 
 
 @dataclass
@@ -59,6 +69,7 @@ class Bench:
     stop: float | None = None
     doc: str = ""
     tests: list = field(default_factory=list)  # [[bench.NAME.test]]: {type, setting = value}
+    blocks: dict = field(default_factory=dict)  # [bench.NAME.blocks]: [blocks] entries replaced
 
     @classmethod
     def from_config(cls, name: str, cfg: dict) -> Bench:
@@ -76,7 +87,8 @@ class Bench:
         return cls(name, dict(cfg.get("drive", {})), dict(cfg.get("params", {})),
                    list(cfg.get("fixture", [])), dict(cfg.get("stimulus", {})),
                    float(cfg.get("settle", 20e-6)), None if stop in (None, "auto") else float(stop),
-                   str(cfg.get("doc", "")), [dict(t) for t in tests])
+                   str(cfg.get("doc", "")), [dict(t) for t in tests],
+                   dict(cfg.get("blocks", {})))
 
     def last_event(self) -> float:
         """Time of the last scheduled change across the drives (clocks count as none)."""
@@ -101,8 +113,8 @@ def lanes(drive: dict, stop: float, max_points: int = 4000) -> list[dict]:
             out.append({"net": net, "kind": kind, "error": str(e)})
             continue
         row = {"net": net, "kind": kind}
-        if kind in ("rf", "load"):
-            row["unit"] = "dBm" if kind == "rf" else "ohm"
+        if kind in ("rf", "sine", "load", "r"):
+            row["unit"] = "ohm" if kind in ("load", "r") else "dBm"
         if len(pts) > max_points:
             vs = [v for _t, v in pts]
             row.update(dense=True, lo=min(vs), hi=max(vs), t0=pts[1][0] if len(pts) > 1 else 0.0)
@@ -167,8 +179,16 @@ def waveform(spec, stop: float, where: str = "drive") -> list[tuple[float, float
     if len(kind) != 1:
         raise ValueError(f"{where}: give exactly one of {list(WAVE_KEYS)}")
     kind = kind[0]
-    if kind in ("rf", "load"):
+    if kind in ("rf", "sine", "load"):
         return _rf_points(spec, kind, where)
+    if kind == "r":
+        if set(spec) != {"r"}:
+            raise ValueError(f"{where}: r (a resistor to ground) has no setting "
+                             f"{sorted(set(spec) - {'r'})}")
+        ohms = _f(spec["r"], where)
+        if not (ohms > 0 and math.isfinite(ohms)):
+            raise ValueError(f"{where}: ohms must be more than 0")
+        return [(0.0, ohms)]
     high = _f(spec.get("high", 3.3), f"{where} high")
     low = _f(spec.get("low", 0.0), f"{where} low")
     delay = _f(spec.get("delay", 0.0), f"{where} delay")
@@ -216,19 +236,19 @@ def waveform(spec, stop: float, where: str = "drive") -> list[tuple[float, float
 
 def _rf_points(spec, kind, where) -> list[tuple[float, float]]:
     """(t, dBm) points of an RF generator, or a load's ohms: checked, as lanes draw them."""
-    extra = set(spec) - ({"rf", "dbm", "z0"} if kind == "rf" else {"load"})
+    extra = set(spec) - ({kind, "dbm", "z0"} if kind in ("rf", "sine") else {"load"})
     if extra:
         raise ValueError(f"{where}: {kind} has no setting {sorted(extra)}")
-    z0 = _f(spec.get("z0", 50.0) if kind == "rf" else spec["load"], where)
+    z0 = _f(spec.get("z0", 50.0) if kind != "load" else spec["load"], where)
     if not (z0 > 0 and math.isfinite(z0)):
         raise ValueError(f"{where}: ohms must be more than 0")
     if kind == "load":
         return [(0.0, z0)]
-    carriers = [_f(f, where) for f in (spec["rf"] if isinstance(spec["rf"], list) else [spec["rf"]])]
+    carriers = [_f(f, where) for f in (spec[kind] if isinstance(spec[kind], list) else [spec[kind]])]
     if not carriers or not all(f > 0 and math.isfinite(f) for f in carriers):
-        raise ValueError(f"{where}: rf takes a carrier frequency in Hz, more than 0")
+        raise ValueError(f"{where}: {kind} takes a carrier frequency in Hz, more than 0")
     if "dbm" not in spec:
-        raise ValueError(f"{where}: rf needs dbm = ... (its power)")
+        raise ValueError(f"{where}: {kind} needs dbm = ... (its power)")
     d = spec["dbm"]
     try:
         pts = [(_f(t, where), _f(p, where)) for t, p in d] if isinstance(d, list) else [(0.0, _f(d, where))]
@@ -283,6 +303,27 @@ def apply_drives(circuit, bench: Bench, stop: float, copper=None, pins=None) -> 
         if net not in doms:
             raise ValueError(f"{where}: no net {net!r} in the circuit")
         name = "BENCH_" + re.sub(r"\W", "_", net0)
+        if isinstance(spec, dict) and "r" in spec:
+            from quirket.blocks import Resistor
+
+            if doms[net] == {"digital"}:
+                raise ValueError(f"{where}: {net} is a logic net; a resistor needs an analog net")
+            circuit.add(Resistor(name, a=net, b="GND", r=waveform(spec, stop, where)[0][1]))
+            added.append(name)
+            continue
+        if isinstance(spec, dict) and "sine" in spec:
+            from quirket.blocks import SineSource
+
+            if "rf" in doms[net]:
+                raise ValueError(f"{where}: {net} is an RF net; give it rf = ... (a sine is "
+                                 "for nets solved as waveforms)")
+            pts = waveform(spec, stop, where)
+            f = spec["sine"]
+            circuit.add(SineSource(name, p=net, n="GND", f=f if isinstance(f, list) else float(f),
+                                   z0=float(spec.get("z0", 50.0)),
+                                   p_dbm=[(t, None if p <= RF_OFF else p) for t, p in pts]))
+            added.append(name)
+            continue
         if isinstance(spec, dict) and ("rf" in spec or "load" in spec):
             from quirket.rf.blocks import RFLoad, RFSource
 

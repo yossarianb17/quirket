@@ -142,6 +142,37 @@ port of its firmware and its results stay in the project files.
 - **Who decided:** Claude, confirmed: no
 - **Supersedes:** none
 
+## 2026-12-03: third trial, a sampling mixer: switches, flip-flops, in-amps, a sine in time
+
+Sam (2026-12-03): "merge. let's find another board and keep learning lessons". The board was a
+published GPL-3 KiCad 7 receiver module (divide-by-4 flip-flop quadrature generator, FET
+multiplexer as a double-balanced sampling detector, MMIC gain block, transformer, in-amps,
+LDO references; assembly options by 0 ohm jumpers). Its files and results stay in the
+project files.
+
+- **What:** core `Switch` (a conductance a digital input ramps between r_off and r_on) and
+  `Amplifier` (VCVS with pole, output resistance and rail limits; its region moves one step at
+  a time so a clamp inside a feedback loop converges) elements; `Tones` source values and a
+  `SineSource` block; bench drives `sine = Hz` (a generator as a waveform behind z0, where
+  `rf` stays the envelope) and `r = ohms` (a resistor to ground); `Block.voltage(pin)` reads an analog voltage from the digital side
+  (the engine's supply probe), so a part's timing follows its supply; `[bench.NAME.blocks]`
+  replaces `[blocks]` entries per bench (`"default"` drops one): assembly options; a
+  `[blocks]` block entry takes `pins = { NAME = "number" }` for generic blocks; logic inputs on
+  an analog net with no logic driver read it through a `LogicInput` (2.0 / 0.8 V). Parts:
+  [[SN74AC74]], [[SN74CBT3253]], [[AD8226]], [[AP2120]], [[GALI-39]], a generic `Transformer`.
+- **Fixed on the way:** SPICE export gave two nets one name when they differed only in
+  characters SPICE rejects or in case (`IN-` / `IN+`), and split element names holding spaces
+  (a supply named "5 V"); run folders started in the same second collided.
+- **Why:** none of this existed; a sampling mixer is RF, digital timing and analog at once,
+  and only a transient with real waveforms through switches shows it.
+- **Evidence:** `tests/test_qsd_parts.py` (20 tests): switch and sine vs ngspice (0.1 % of the
+  held swing), amplifier and AD8226 vs ngspice (2 and 5 mV), in-amp gain within 0.1 % and
+  bandwidth within 15 % of Rev. D Table 2, GALI-39 S21 within 0.1 dB, flip-flop divide-by-4
+  in quadrature with its datasheet delay. The whole board (40 m bench, 60 us) against ngspice:
+  in-amp outputs within 1.3 mV of a 0.43 V swing.
+- **Who decided:** Claude, confirmed: no
+- **Supersedes:** the open item "a bench sets parameters but not a part's block".
+
 ## Open (found, not fixed)
 - A trace on a layer whose ground is a same-layer pour (no plane below) is modelled as R only,
   no inductance; at 50 MHz and up a few cm of trace matters. Needs a model choice.
@@ -149,8 +180,12 @@ port of its firmware and its results stay in the project files.
   2, 4 and 6 mA are modelled as 8 mA and flagged by `Si5351A.problems()`.
 - USB (V-USB on two GPIO pins) is not modelled; host requests reach firmware as timed commands.
 - No generic LED: an LED with no part number has no model (no VF to cite).
-- A bench sets parameters but not a part's block, so "as designed" (ideal) and "as built"
-  (wound coils) took two projects sharing one KiCad folder.
+- No native KiCad 6+ schematic (`.kicad_sch`) reader: a KiCad 7 board came in through
+  `netlist_from_pcb` (kicad-cli is not installed here).
+- No part tolerances or Monte Carlo: a claim about balance (I/Q, image rejection) from 1 %
+  parts cannot be tested; the model is exactly symmetric.
+- Mini-Circuits pages refuse automated fetches; GALI-39 uses the die sheet, the ADT4-6T has no
+  library part (a generic `Transformer` with guessed inductance in the project).
 
 ## History
 | date | decision | replaced because | who |

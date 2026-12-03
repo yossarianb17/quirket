@@ -23,16 +23,26 @@ from dataclasses import dataclass, field
 
 from quirket.blocks import Capacitor, Diode, Inductor, ISource, Resistor, VSource
 from quirket.io.kicad import Component, Rule, net_name, parse_value
+from quirket.parts.analog_devices import AD8226
 from quirket.parts.coils import AirCoil, ToroidCoil
-from quirket.parts.diodes import ap1117_fixed
+from quirket.parts.diodes import ap1117_fixed, ap2120_fixed
 from quirket.parts.microchip import ATmega328P, ATmega2560
+from quirket.parts.minicircuits import GALI39
 from quirket.parts.skyworks import Si5351A
-from quirket.parts.ti import am26c31_channels, am26c32_channels
+from quirket.parts.ti import SN74AC74, SN74CBT3253, am26c31_channels, am26c32_channels
 
 
-def bind_by_number(cls, ref: str, pins: dict, **params):
-    """One block of ``cls``, its pins wired by the ``number`` each pin declares."""
-    kw = {name: pins.get(p.number) for name, p in cls.pins().items() if p.number}
+def bind_by_number(cls, ref: str, pins: dict, pin_map: dict | None = None, **params):
+    """One block of ``cls``, its pins wired by the ``number`` each pin declares, or by
+    ``pin_map`` ({block pin name: board pin number}) where given (a generic block, or a part
+    in another package)."""
+    pin_map = {str(k): str(v) for k, v in (pin_map or {}).items()}
+    bad = sorted(set(pin_map) - set(cls.pins()))
+    if bad:
+        raise ValueError(f"{ref}: {cls.__name__} has no pin {bad[0]!r} (pins: "
+                         f"{', '.join(cls.pins())})")
+    kw = {name: pins.get(pin_map.get(name, p.number)) for name, p in cls.pins().items()
+          if pin_map.get(name, p.number)}
     return [cls(ref, **kw, **params)]
 
 
@@ -121,6 +131,26 @@ for _v, _code in ((1.5, "15"), (1.8, "18"), (2.5, "25"), (3.3, "33"), (5.0, "50"
     register(Part(f"AP1117-{_code}", [f"AP1117*{_code}*"], ap1117_fixed(_v),
                   f"Diodes AP1117 {_v} V LDO regulator, SOT-223 pin numbers (DS31009 Rev. 24-3)",
                   aliases=[f"diodes.AP1117-{_code}"]))
+for _v in ("1.2", "1.5", "1.8", "2.5", "3.3", "5.0"):
+    register(Part(f"AP2120N-{_v}", [f"AP2120N-{_v}*"], ap2120_fixed(float(_v)),
+                  f"Diodes AP2120 {_v} V low-noise LDO, SOT-23 (N) pin numbers (DS41206 Rev. 4-2)",
+                  aliases=[f"diodes.AP2120N-{_v}"]))
+register(Part("SN74AC74", ["SN74AC74*", "74AC74*"],
+              lambda ref, pins, **kw: bind_by_number(SN74AC74, ref, pins, **kw),
+              "TI dual D flip-flop, 14-pin; timing read at its supply, f_max / setup / hold "
+              "checked (SCAS521H)", aliases=["ti.SN74AC74"]))
+register(Part("SN74CBT3253", ["SN74CBT3253*", "74CBT3253*"],
+              lambda ref, pins, **kw: bind_by_number(SN74CBT3253, ref, pins, **kw),
+              "TI dual 1-of-4 FET multiplexer, 16-pin; switches of r_on (SCDS123B)",
+              aliases=["ti.SN74CBT3253"]))
+register(Part("AD8226", ["AD8226*"],
+              lambda ref, pins, **kw: bind_by_number(AD8226, ref, pins, **kw),
+              "Analog Devices instrumentation amplifier, SOIC/MSOP-8; gain from the board's RG "
+              "(Rev. D)", aliases=["adi.AD8226"]))
+register(Part("GALI-39", ["GALI-39*"],
+              lambda ref, pins, **kw: bind_by_number(GALI39, ref, pins, **kw),
+              "Mini-Circuits GALI-39 gain block, SOT-89; linear, DC bias (GALI-39-D+ REV. OR)",
+              aliases=["minicircuits.GALI-39"]))
 # hand-wound coils: no part number to match; picked with [blocks] L1 = { part = "AirCoil", ... }
 register(Part("AirCoil", [], lambda ref, pins, **kw: [AirCoil(ref, pins.get("1"), pins.get("2"), **kw)],
               "single-layer air-cored coil from its winding (turns, former, wire, pitch)",
@@ -431,5 +461,39 @@ def tie_rail_inputs(circuit, rails=("+5V", "+3V3", "VCC", "GND")):
                 ties[net] = circuit.add(Tie(f"TIE_{net}", y=tnet, rail=net,
                                             level=0 if net == "GND" else 1))
             blk._nets[pname] = tnet
+            moved.append(f"{blk.name}.{pname}")
+    return moved
+
+
+def bridge_analog_inputs(circuit):
+    """Read logic inputs on analog nets through a :class:`~quirket.blocks.LogicInput`.
+
+    A schematic may strap a logic input (a preset, an enable) to a net that is a supply only
+    after a filter or a jumper, so not a rail :func:`tie_rail_inputs` knows. Where a net has
+    analog pins, digital inputs and no digital output, each such net gets one ``LogicInput``
+    that watches its voltage, and the inputs move to its digital net ``<net>~in``. Returns the
+    pins moved, as ``block.pin``. Call after :func:`tie_rail_inputs` and every block is added.
+    """
+    from quirket.blocks import LogicInput, Tie
+
+    pins: dict[str, list] = {}
+    for blk in circuit.blocks.values():
+        for pname, pin in blk.pins().items():
+            net = blk._nets.get(pname)
+            if net:
+                pins.setdefault(net, []).append((blk, pname, pin))
+    moved = []
+    for net, on in pins.items():
+        if net in ("GND", "0", "gnd"):
+            continue
+        analog = [p for p in on if p[2].domain != "digital"]
+        inputs = [p for p in on if p[2].domain == "digital" and not p[2].out]
+        outputs = [p for p in on if p[2].domain == "digital" and p[2].out]
+        if not analog or not inputs or outputs or any(isinstance(b, Tie) for b, _, _ in on):
+            continue
+        dnet = f"{net}~in"
+        circuit.add(LogicInput(f"IN_{net}", a=net, y=dnet))
+        for blk, pname, _ in inputs:
+            blk._nets[pname] = dnet
             moved.append(f"{blk.name}.{pname}")
     return moved

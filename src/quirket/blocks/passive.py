@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import math
+
 from quirket.core.block import Analog, Block, Digital, Param
-from quirket.core.elements import PWL
+from quirket.core.elements import PWL, Tones
 
 
 class _TwoTerminal(Block):
@@ -142,6 +144,47 @@ class VPulse(VSource):
         b.vsource(self.p, self.n, PWL(pts), name=self.name)
 
 
+class SineSource(Block):
+    """A signal generator as a waveform: carrier(s) ``f`` at ``p_dbm`` available power behind
+    ``z0``. ``p_dbm`` is a number or ``(t, dBm)`` points (None for off), the amplitude linear
+    between points, as :class:`quirket.rf.blocks.RFSource` takes it; this one is solved in the
+    transient, so circuits that mix, switch or sample the signal see the waveform."""
+
+    category = "source"
+
+    p = Analog(number="1")
+    n = Analog(number="2")
+    f = Param(1e6, "Hz", "carrier frequency, or a list of carriers")
+    p_dbm = Param(-20.0, "dBm", "available power of each carrier, or [(t, dBm), ...]")
+    z0 = Param(50.0, "ohm", "source impedance")
+
+    def __init__(self, name, p=None, n=None, **kw):
+        if p is not None:
+            kw["p"] = p
+        if n is not None:
+            kw["n"] = n
+        super().__init__(name, **kw)
+
+    def amplitude(self, dbm) -> float:
+        """Open-circuit peak volts for ``dbm`` available into ``z0``."""
+        if dbm is None or dbm == -math.inf:
+            return 0.0
+        return 2.0 * math.sqrt(2.0 * float(self.z0) * 1e-3 * 10 ** (float(dbm) / 10))
+
+    def build(self, b):
+        fs = self.f if isinstance(self.f, (list, tuple)) else [self.f]
+        pd = self.p_dbm
+        if isinstance(pd, (list, tuple)):
+            amp = PWL([(t, self.amplitude(d)) for t, d in pd])
+            if len(amp.t) == 1:
+                amp = amp.v[0]
+        else:
+            amp = self.amplitude(pd)
+        mid = b.node("emf")
+        b.vsource(mid, self.n, Tones([(float(f), amp) for f in fs]), name=self.name)
+        b.resistor(mid, self.p, self.z0)
+
+
 class ISource(Block):
     """DC current ``dc`` flowing from p through the source to n."""
 
@@ -178,6 +221,24 @@ class Pull(Block):
 
     async def process(self):
         self.y.set(self.level)
+
+
+class LogicInput(Block):
+    """A logic input on a net that analog parts hold (a strap to a filtered supply, a divider):
+    the net's voltage read against input thresholds, high above ``v_ih`` and low below ``v_il``
+    (hysteresis between), on its own digital net. ``quirket.library.bridge_analog_inputs``
+    inserts these. The default thresholds are the TTL levels CMOS logic at 3.3-5 V accepts; a
+    clock or data signal with timing to keep wants its receiving part's own thresholds."""
+
+    category = "connector"
+
+    a = Analog(number="1")
+    y = Digital(out=True, number="2")
+    v_ih = Param(2.0, "V", "input high threshold")
+    v_il = Param(0.8, "V", "input low threshold")
+
+    def build(self, b):
+        b.watch(self.a, self.v_ih, self.v_il, lambda level, t: self.y.set(level))
 
 
 class Tie(Block):

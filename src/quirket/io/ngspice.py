@@ -99,6 +99,7 @@ def sparams(circuit, nodes: list[str], f_start: float, f_stop: float, points: in
         e.active = False
     try:
         base = circuit.spice()
+        names = circuit.spice_names
     finally:
         for e in replaced:
             e.active = True
@@ -107,15 +108,15 @@ def sparams(circuit, nodes: list[str], f_start: float, f_stop: float, points: in
         extra = []
         for k, n in enumerate(nodes):
             if k == j:
-                extra += [f"VQPORT{k} QPORT{k} 0 DC 0 AC 1", f"RQPORT{k} QPORT{k} {nm(n)} {z0:.15g}"]
+                extra += [f"VQPORT{k} QPORT{k} 0 DC 0 AC 1", f"RQPORT{k} QPORT{k} {names.get(n, nm(n))} {z0:.15g}"]
             else:
-                extra.append(f"RQPORT{k} {nm(n)} 0 {z0:.15g}")
+                extra.append(f"RQPORT{k} {names.get(n, nm(n))} 0 {z0:.15g}")
         extra.append(".options rshunt=1e12")  # a DC path for nodes between series capacitors
         extra.append(f".ac {sweep} {int(points)} {f_start:.15g} {f_stop:.15g}")
         f, d = run_ac(base.replace(".end", "\n".join(extra) + "\n.end"))
         if s is None:
             freqs, s = f, np.zeros((f.size, len(nodes), len(nodes)), complex)
         for i, n in enumerate(nodes):
-            v = d[nm(n).lower()]
+            v = d[names.get(n, nm(n)).lower()]
             s[:, i, j] = 2 * v - 1 if i == j else 2 * v
     return Network(freqs, s, z0, name=f"{circuit.name} (ngspice)")

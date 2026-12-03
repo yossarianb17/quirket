@@ -73,6 +73,41 @@ class PWL:
         return "PWL(" + " ".join(f"{t:.15g} {v:.15g}" for t, v in pts) + ")"
 
 
+class Tones:
+    """Sum of sines, ``sum_k a_k(t) sin(2 pi f_k t)``, each amplitude a float or a PWL of time
+    (an RF generator in the transient: its carriers as waveforms). ``corners()`` are the
+    amplitude breakpoints; ``max_step()`` keeps 20 steps a period of the highest carrier."""
+
+    def __init__(self, tones):
+        self.tones = [(float(f), a if isinstance(a, PWL) else float(a)) for f, a in tones]
+        if not self.tones or any(f <= 0 for f, _ in self.tones):
+            raise ValueError("Tones: give (frequency > 0, amplitude) pairs")
+
+    def __call__(self, t):
+        return sum((a(t) if isinstance(a, PWL) else a) * math.sin(2 * math.pi * f * t)
+                   for f, a in self.tones)
+
+    def corners(self):
+        return sorted({c for _, a in self.tones if isinstance(a, PWL) for c in a.corners()})
+
+    def max_step(self):
+        return 1.0 / (20.0 * max(f for f, _ in self.tones))
+
+    def spice(self):
+        if len(self.tones) == 1 and not isinstance(self.tones[0][1], PWL):
+            f, a = self.tones[0]
+            return f"SIN(0 {a:.15g} {f:.15g})"
+        terms = []
+        for f, a in self.tones:
+            if isinstance(a, PWL):
+                pts = ", ".join(f"{t:.15g}, {v:.15g}" for t, v in zip(a.t, a.v))
+                amp = f"pwl(time, {pts})" if len(a.t) > 1 else f"{a.v[0]:.15g}"
+            else:
+                amp = f"{a:.15g}"
+            terms.append(f"{amp}*sin({2 * math.pi * f:.15g}*time)")
+        return "B:" + " + ".join(terms)
+
+
 class Element:
     n_branch = 0
     nonlinear = False
@@ -269,12 +304,18 @@ class VSource(Element):
         b[self.br[0]] += self.v(t)
 
     def breakpoints(self):
-        return self.value.corners() if isinstance(self.value, PWL) else []
+        return self.value.corners() if isinstance(self.value, (PWL, Tones)) else []
+
+    def max_step(self):
+        return self.value.max_step() if isinstance(self.value, Tones) else math.inf
 
     def spice(self, nm):
         val = self.value
-        src = val.spice() if isinstance(val, PWL) else f"DC {float(val):.15g}"
-        return [f"V{self.name} {nm(self.nodes[0])} {nm(self.nodes[1])} {src}"]
+        src = val.spice() if isinstance(val, (PWL, Tones)) else f"DC {float(val):.15g}"
+        p, n = nm(self.nodes[0]), nm(self.nodes[1])
+        if src.startswith("B:"):  # a behavioural source (amplitude envelopes)
+            return [f"B{self.name} {p} {n} V={src[2:]}"]
+        return [f"V{self.name} {p} {n} {src}"]
 
 
 class ISource(Element):
@@ -491,6 +532,133 @@ class SwitchedStage(Element):
             f"B{self.name}_up {hi} {out} I=V({hi},{out})*V({ctl}){en}*{self.g_up:.15g}",
             f"B{self.name}_dn {out} {lo} I=V({out},{lo})*(1-V({ctl})){en}*{self.g_dn:.15g}",
         ]
+
+
+class Switch(SwitchedStage):
+    """Analog switch between ``a`` and ``b``: conductance g_off + (g_on - g_off) s(t), with s(t)
+    the piecewise-linear control (0 open, 1 closed) a digital input sets through
+    :meth:`command` (a FET pass gate or a relay). In SPICE, one B source controlled by a PWL."""
+
+    def __init__(self, name, a, b, r_on, r_off, t_ramp, s0=0.0):
+        Element.__init__(self, name, [a, b])
+        self.g_on, self.g_off = 1.0 / r_on, (1.0 / r_off if r_off else 0.0)
+        self.t_ramp = float(t_ramp)
+        self.s = PWL([(0.0, s0)])
+        self.e = None
+        self.started = False
+
+    def stamp_tv(self, t, G):
+        a, b = self.ix
+        G.conductance(a, b, self.g_off + (self.g_on - self.g_off) * self.s(t))
+
+    def spice(self, nm):
+        a, b = (nm(n) for n in self.nodes)
+        ctl = "s_" + "".join(ch if ch.isalnum() else "_" for ch in self.name)
+        return [f"V{self.name}_s {ctl} 0 {self.s.spice()}",
+                (f"B{self.name} {a} {b} I=V({a},{b})*({self.g_off:.15g}+"
+                f"{self.g_on - self.g_off:.15g}*V({ctl}))")]
+
+
+class Amplifier(Element):
+    """Voltage amplifier: ``out`` = ``ref`` + gain (``inp`` - ``inn``), through a single pole at
+    ``f_pole`` (none if 0) and an output resistance ``r_out``; with supply nodes ``hi``/``lo`` the
+    output is held within [v(lo) + swing_lo, v(hi) - swing_hi]. Inputs draw no current. The
+    output current returns through ``lo`` (ground without supplies); ``i_q`` flows from ``hi``
+    to ``lo``. Piecewise linear: linear, or clamped at either rail.
+
+    The pole is an internal node ``x``: x + tau dx/dt = ref + gain (inp - inn)."""
+
+    nonlinear = True
+    n_branch = 1
+
+    def __init__(self, name, inp, inn, ref, out, gain, f_pole=0.0, r_out=0.0, hi=None,
+                 lo=None, swing_hi=0.0, swing_lo=0.0, i_q=0.0, x=None):
+        self.clamped = hi is not None and lo is not None
+        self.has_pole = bool(f_pole)
+        nodes = [inp, inn, ref, out, hi or "0", lo or "0", x or "0"]
+        super().__init__(name, nodes)
+        self.gain, self.f_pole, self.r_out = float(gain), float(f_pole), float(r_out)
+        self.swing_hi, self.swing_lo, self.i_q = float(swing_hi), float(swing_lo), float(i_q)
+        self.region = "linear"
+
+    def stamp_static(self, G, C):
+        p, n, r, _o, _hi, _lo, x = self.ix
+        if self.has_pole:  # node x: (x - ref - gain (p - n)) + tau dx/dt = 0, scaled 1 S
+            G.add(x, x, 1.0)
+            G.add(x, r, -1.0)
+            G.add(x, p, -self.gain)
+            G.add(x, n, self.gain)
+            C.add(x, x, 1.0 / (2 * math.pi * self.f_pole))
+
+    def _target(self, x):
+        p, n, r, _o, _hi, _lo, xi = self.ix
+        if self.has_pole:
+            return _v(x, xi)
+        return _v(x, r) + self.gain * (_v(x, p) - _v(x, n))
+
+    def stamp_nl(self, x, G, f, x_old=None):
+        p, n, r, o, hi, lo, xi = self.ix
+        k = self.br[0]
+        # KCL: branch current k flows out of the amplifier into ``out``, from ``lo``
+        G.add(o, k, -1.0)
+        G.add(lo, k, 1.0)
+        if self.i_q:
+            if hi >= 0:
+                f[hi] += self.i_q
+            if lo >= 0:
+                f[lo] -= self.i_q
+        # branch row: v(out) - r_out i = target (current out of the amp lowers v(out))
+        G.add(k, o, 1.0)
+        G.add(k, k, self.r_out)
+        tgt = self._target(x)
+        top = _v(x, hi) - self.swing_hi
+        bot = _v(x, lo) + self.swing_lo
+        # Regions change one step at a time (low <-> linear <-> high): inside a feedback loop a
+        # clamped output opens the loop, so the next iterate's target lands far past the other
+        # rail; going through the linear region first lets Newton close the loop again.
+        want = ("high" if tgt > top else "low" if tgt < bot else "linear") if self.clamped \
+            else "linear"
+        if {want, self.region} == {"high", "low"}:
+            want = "linear"
+        self.region = want
+        if want == "high":
+            G.add(k, hi, -1.0)
+            f[k] += self.swing_hi
+        elif want == "low":
+            G.add(k, lo, -1.0)
+            f[k] -= self.swing_lo
+        else:
+            if self.has_pole:
+                G.add(k, xi, -1.0)
+            else:
+                G.add(k, r, -1.0)
+                G.add(k, p, -self.gain)
+                G.add(k, n, self.gain)
+
+    def stamp_ac(self, w, Y):
+        """Nothing: AC linearises :meth:`stamp_nl` at the operating point (clamps included)."""
+
+    def spice(self, nm):
+        p, n, r, o, hi, lo, xi = (nm(v) for v in self.nodes)
+        base = "".join(ch if ch.isalnum() else "_" for ch in self.name)
+        lines = []
+        if self.has_pole:
+            tgt = f"V({xi})"
+            lines += [f"B{self.name}_x 0 {xi} I=V({r})+{self.gain:.15g}*(V({p})-V({n}))",
+                      f"R{self.name}_x {xi} 0 1",
+                      f"C{self.name}_x {xi} 0 {1.0 / (2 * math.pi * self.f_pole):.15g}"]
+        else:
+            tgt = f"(V({r})+{self.gain:.15g}*(V({p})-V({n})))"
+        if self.clamped:
+            tgt = (f"min(max({tgt}, V({lo})+{self.swing_lo:.15g}), "
+                   f"V({hi})-{self.swing_hi:.15g})")
+        a = "o_" + base
+        lines += [f"B{self.name} {a} {lo} V={tgt}-V({lo})",
+                  f"V{self.name}_s {a} {a}_s 0",
+                  f"R{self.name}_o {a}_s {o} {max(self.r_out, 1e-6):.15g}"]
+        if self.i_q:
+            lines.append(f"I{self.name}_q {hi} {lo} DC {self.i_q:.15g}")
+        return lines
 
 
 class TLine(Element):

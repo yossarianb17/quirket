@@ -3,6 +3,9 @@
 AP1117 (1 A low-dropout positive regulator): datasheet DS31009 Rev. 24-3, March 2015. Model
 note: vault/Shared/Models/AP1117.md. The part is marked "not recommended for new design" (use
 AZ1117C/E) in that revision.
+
+AP2120 (150 mA low-noise LDO): datasheet DS41206 Rev. 4-2, June 2019 (not recommended for new
+design; end of life by PCN-2740). Model note: vault/Shared/Models/AP2120.md.
 """
 
 from __future__ import annotations
@@ -41,5 +44,37 @@ def ap1117_fixed(vout: float):
     def make(ref, pins, **kw):
         kw.setdefault("vout", vout)
         return [AP1117(ref, GND=pins.get("1"), VOUT=pins.get("2"), VIN=pins.get("3"), **kw)]
+
+    return make
+
+
+class AP2120(Block):
+    """AP2120 fixed-output LDO, SOT-23 'N' pins (DS41206 p.2: 1 GND, 2 VOUT, 3 VIN).
+
+    The same DC regulator element as :class:`AP1117`, with AP2120-2.5 typical figures."""
+
+    category = "power"
+    RAIL_PINS = ("VOUT",)
+
+    GND = Analog(number="1")
+    VOUT = Analog(number="2")
+    VIN = Analog(number="3")
+
+    vout = Param(2.5, "V", "output voltage, AP2120-2.5 typ (DS41206 p.8: 2.45 / 2.50 / 2.55 V)")
+    v_drop = Param(0.2, "V", "dropout typ at 100 mA (DS41206 p.8: 20 mV at 10 mA, 300 mV at "
+                   "150 mA)")
+    r_out = Param(0.15, "ohm", "load regulation typ 12 mV over 1-80 mA (DS41206 p.8)")
+    i_q = Param(25e-6, "A", "quiescent current typ at VIN 3.5 V, no load (DS41206 p.8)")
+
+    def build(self, b):
+        b.regulator(self.VIN, self.VOUT, self.GND, self.vout, self.v_drop, self.r_out, self.i_q)
+
+
+def ap2120_fixed(vout: float):
+    """Library maker for AP2120N-x.x (SOT-23): ``vout`` from the suffix."""
+
+    def make(ref, pins, **kw):
+        kw.setdefault("vout", vout)
+        return [AP2120(ref, GND=pins.get("1"), VOUT=pins.get("2"), VIN=pins.get("3"), **kw)]
 
     return make
