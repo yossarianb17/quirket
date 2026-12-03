@@ -24,7 +24,9 @@ from dataclasses import dataclass, field
 from quirket.blocks import Capacitor, Diode, Inductor, ISource, Resistor, VSource
 from quirket.io.kicad import Component, Rule, net_name, parse_value
 from quirket.parts.coils import AirCoil, ToroidCoil
-from quirket.parts.microchip import ATmega2560
+from quirket.parts.diodes import ap1117_fixed
+from quirket.parts.microchip import ATmega328P, ATmega2560
+from quirket.parts.skyworks import Si5351A
 from quirket.parts.ti import am26c31_channels, am26c32_channels
 
 
@@ -107,6 +109,18 @@ register(Part("QPC6044", ["QPC6044*"], _qpc6044,
 register(Part("ATmega2560", ["ATMEGA2560*"],
               lambda ref, pins, **kw: bind_by_number(ATmega2560, ref, pins, **kw),
               "Microchip ATmega2560, TQFP-100 pin numbers", aliases=["microchip.ATmega2560"]))
+register(Part("ATmega328P", ["ATMEGA328*"],
+              lambda ref, pins, **kw: bind_by_number(ATmega328P, ref, pins, **kw),
+              "Microchip ATmega328/P, TQFP-32 pin numbers; firmware as Python, TWI controller",
+              aliases=["microchip.ATmega328P"]))
+register(Part("Si5351A", ["SI5351A*"],
+              lambda ref, pins, **kw: bind_by_number(Si5351A, ref, pins, **kw),
+              "Skyworks Si5351A I2C clock generator, 10-MSOP; outputs as RF square-wave harmonics",
+              aliases=["skyworks.Si5351A"]))
+for _v, _code in ((1.5, "15"), (1.8, "18"), (2.5, "25"), (3.3, "33"), (5.0, "50")):
+    register(Part(f"AP1117-{_code}", [f"AP1117*{_code}*"], ap1117_fixed(_v),
+                  f"Diodes AP1117 {_v} V LDO regulator, SOT-223 pin numbers (DS31009 Rev. 24-3)",
+                  aliases=[f"diodes.AP1117-{_code}"]))
 # hand-wound coils: no part number to match; picked with [blocks] L1 = { part = "AirCoil", ... }
 register(Part("AirCoil", [], lambda ref, pins, **kw: [AirCoil(ref, pins.get("1"), pins.get("2"), **kw)],
               "single-layer air-cored coil from its winding (turns, former, wire, pitch)",
@@ -280,9 +294,10 @@ def default_rules(params: dict | None = None) -> list[Rule]:
 
     # 4. built-in passives
     def passive(comp, pins):
-        cls, _ = _TWO_PIN[_passive_kind(comp)]
-        return [cls(comp.ref, pins.get("1"), pins.get("2"), _value(comp.value),
-                    **_user_params(comp, params))]
+        cls, key = _TWO_PIN[_passive_kind(comp) or _prefix(comp.ref)]
+        up = _user_params(comp, params)
+        value = up.pop(key) if key in up else _value(comp.value)  # [params] may give a bare part its value
+        return [cls(comp.ref, pins.get("1"), pins.get("2"), value, **up)]
 
     def is_connector(c):
         return c.lib.lower().startswith("connector") or _prefix(c.ref) in ("J", "P", "CN", "X")
@@ -292,7 +307,18 @@ def default_rules(params: dict | None = None) -> list[Rule]:
                 or _prefix(c.ref) in ("H", "MH", "TP", "FID", "LOGO", "REF**"))
 
     def is_crystal(c):
-        return "crystal" in c.part.lower() or "resonator" in c.part.lower() or _prefix(c.ref) == "Y"
+        """A crystal, resonator or oscillator module (``X`` is used for these as well as for
+        connectors: the symbol, footprint or value decides)."""
+        text = f"{c.lib}:{c.part} {c.footprint}".lower()
+        return (any(w in text for w in ("crystal", "resonator", "oscillator"))
+                or _prefix(c.ref) == "Y"
+                or (_prefix(c.ref) == "X" and re.search(r"\d\s*mhz", c.value.lower()) is not None))
+
+    def bare_passive(c):
+        """A resistor, capacitor or inductor drawn with no value (just "R")."""
+        lib_part = c.part.split(":")[-1]
+        return (_prefix(c.ref) in _TWO_PIN and c.value.strip().upper() in ("", "R", "C", "L", "~")
+                and (c.lib in ("Device", "") or not lib_part or lib_part.upper().startswith(_prefix(c.ref))))
 
     return [
         Rule("Quirket field", lambda c: bool(_field(c, "Quirket").strip()), quirket_field),
@@ -302,10 +328,14 @@ def default_rules(params: dict | None = None) -> list[Rule]:
         Rule("0 ohm link", is_zero_ohm,
              lambda c, p: ("0 ohm link: its two nets are one node" if p.get("1") == p.get("2")
                            else [Resistor(c.ref, p.get("1"), p.get("2"), JUMPER_R)])),
-        Rule("passive", lambda c: _passive_kind(c) is not None, passive),
+        Rule("passive", lambda c: (_passive_kind(c) is not None and not bare_passive(c)) or (
+            bare_passive(c) and _TWO_PIN[_prefix(c.ref)][1] in _user_params(c, params)), passive),
+        Rule("no value", bare_passive,
+             lambda c, p: f"no value on the schematic ({c.value or 'blank'}); give one in [params] "
+                          f"({c.ref} = {{ {_TWO_PIN[_prefix(c.ref)][1]} = ... }}) or [blocks]"),
+        Rule("crystal", is_crystal, lambda c, p: "no analog model; the clock is a part parameter"),
         Rule("connector", is_connector,
              lambda c, p: "board edge; a fixture or supply attaches to its nets"),
-        Rule("crystal", is_crystal, lambda c, p: "no analog model; the clock is a part parameter"),
         Rule("mechanical", is_mechanical, lambda c, p: "mechanical part, no electrical model"),
         Rule("no model", lambda c: True,
              lambda c, p: f"no model for {c.value or c.part!r} in the part library"),

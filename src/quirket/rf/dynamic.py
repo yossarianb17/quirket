@@ -219,7 +219,7 @@ def integrate(env, dt: float, stop: float | None = None, fit_bw: float | None = 
     """Envelope transient of the RF network from 0 to ``stop`` (default: the run) at step
     ``dt``. ``fit_bw`` (Hz, default 0.5 / dt, at most 0.9 f_c and inside every S-parameter
     block's data) is the half-width of the band the element models are fitted over.
-    Returns (t, xc (carriers, t, nodes), amps, keys, models per carrier)."""
+    Returns (t, xc (carriers, t, nodes), amps (carriers, t, sources), keys, models per carrier)."""
     stop = float(env.res.stop if stop is None else stop)
     n_steps = math.ceil(stop / dt - 1e-9)
     t = np.arange(n_steps + 1) * dt
@@ -232,8 +232,10 @@ def integrate(env, dt: float, stop: float | None = None, fit_bw: float | None = 
         first.setdefault(k, float(x))
     for x, k in zip(t[1:] - 0.5 * dt, step_keys[1:], strict=True):
         first.setdefault(k, float(x))
-    amps = np.array([[complex(s.amp(float(x))) for s in env.sources] for x in t]).reshape(
-        t.size, len(env.sources))
+    from quirket.rf.envelope import source_amp
+
+    amps = np.array([[[source_amp(s, float(x), fc) for s in env.sources] for x in t]
+                     for fc in env.carriers]).reshape(len(env.carriers), t.size, len(env.sources))
     n_nodes = env.engine.n_nodes
     xc = np.zeros((len(env.carriers), t.size, n_nodes), dtype=complex)
     all_models = []
@@ -267,9 +269,9 @@ def integrate(env, dt: float, stop: float | None = None, fit_bw: float | None = 
                 continue
             p, n = s.ix
             if p >= 0:
-                b[:, p] += amps[:, k] / s.z0
+                b[:, p] += amps[ci, :, k] / s.z0
             if n >= 0:
-                b[:, n] -= amps[:, k] / s.z0
+                b[:, n] -= amps[ci, :, k] / s.z0
         C = sysm.C.tocsc()
         lu = sysm.lu
         sk = step_keys

@@ -97,6 +97,11 @@ class Builder:
             value = E.PWL(value)
         return self._add(E.ISource(name or self._name("I"), self._n(p), self._n(n), value))
 
+    def regulator(self, vin, out, gnd, vnom, v_drop, r_out=0.0, i_q=0.0, name=None):
+        """Linear regulator (see :class:`quirket.core.elements.Regulator`)."""
+        return self._add(E.Regulator(name or self._name("U"), self._n(vin), self._n(out),
+                                     self._n(gnd), vnom, v_drop, r_out, i_q))
+
     def diode(self, a, k, i_s=1e-14, n=1.0, cj=0.0, name=None):
         return self._add(E.Diode(name or self._name("D"), self._n(a), self._n(k), i_s, n, cj))
 
@@ -130,6 +135,34 @@ class Builder:
         else:
             p, n = self._n(expr), "GND"
         self.c._watches.append((p, n, float(high), float(low), on_change, init, self.block.name))
+
+
+RSHUNT = 1e9  # ohm: ties a net with no DC path to ground (as ngspice's rshunt option)
+
+
+def floating_nets(elements) -> list[str]:
+    """Nets with no DC path to ground (only capacitors, current sources or nothing join them
+    to the rest), e.g. the far side of a coupling capacitor whose load is left out. The
+    transient's matrix is singular on such a net; :meth:`Circuit._setup` ties each to ground
+    through ``RSHUNT``."""
+    parent: dict[str, str] = {}
+
+    def find(n):
+        while parent.setdefault(n, n) != n:
+            parent[n] = parent[parent[n]]
+            n = parent[n]
+        return n
+
+    nodes = []
+    for e in elements:
+        ns = ["GND" if n in E.GROUND else n for n in e.nodes]
+        nodes += ns
+        if isinstance(e, (E.Capacitor, E.ISource, E.RFPort)):
+            continue
+        for a in ns[1:]:
+            parent[find(a)] = find(ns[0])
+    root = find("GND")
+    return sorted({n for n in nodes if n != "GND" and find(n) != root})
 
 
 class Circuit:
@@ -252,6 +285,10 @@ class Circuit:
         self._rf_elements = []
         if partition and self.rf_nets:
             elements, self._rf_elements = self._partition()
+        self.floating = floating_nets(elements)
+        if self.floating:  # a net reached only through capacitors has no DC level: tie it
+            elements = [*elements, *(E.Resistor(f"RSHUNT_{n}", n, "GND", RSHUNT)
+                                     for n in self.floating)]
         kernel = Kernel()
         for blk in self.blocks.values():
             blk._kernel = kernel

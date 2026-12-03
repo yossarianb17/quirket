@@ -9,3 +9,6 @@ page or figure), the block class that implements it, and validation status.
 - [[ATmega2560]]: MCU, behavioral (M2)
 - [[LTST-C191KGKT]]: green LED, diode fit (M3, rev C)
 - [[Wound coils]]: air-cored and toroid coils from their winding (M7)
+- [[Si5351A]]: I2C clock generator, outputs as RF harmonics (M7)
+- [[ATmega328P]]: MCU, behavioural, TWI (M7)
+- [[AP1117]]: LDO regulator (M7)

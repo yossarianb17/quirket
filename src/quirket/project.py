@@ -471,6 +471,10 @@ class Project:
             self.bench_blocks = apply_drives(circuit, bench, until, self.copper_nodes(),
                                              pins=self.pin_names())
         rails = ("GND", *(s["net"] for s in cfg.get("supply", [])))
+        # a regulator's output is a rail as much as a bench supply is (blocks name such pins)
+        made = [blk._nets.get(pn) for blk in circuit.blocks.values()
+                for pn in getattr(blk, "RAIL_PINS", ())]
+        rails = (*rails, *sorted({n for n in made if n} - set(rails)))
         if self.layout is not None:  # a power net's pin nodes are rails too
             rails = (*rails, *sorted(self.layout.power_nodes - set(rails)))
         self.ties = tie_rail_inputs(circuit, rails)

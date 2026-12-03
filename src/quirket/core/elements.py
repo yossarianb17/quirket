@@ -306,6 +306,54 @@ class ISource(Element):
         return [f"I{self.name} {nm(self.nodes[0])} {nm(self.nodes[1])} {src}"]
 
 
+class Regulator(Element):
+    """Series linear regulator: ``out`` - ``gnd`` = min(vnom, max(0, in - gnd - v_drop)) less
+    ``r_out`` times the output current, which is drawn from ``in``; ``i_q`` flows from ``in`` to
+    ``gnd`` as well (ground current). Piecewise linear: regulating, in dropout, or off."""
+
+    nonlinear = True
+    n_branch = 1
+
+    def __init__(self, name, vin, out, gnd, vnom, v_drop, r_out=0.0, i_q=0.0):
+        super().__init__(name, [vin, out, gnd])
+        self.vnom, self.v_drop = float(vnom), float(v_drop)
+        self.r_out, self.i_q = float(r_out), float(i_q)
+        self.region = "regulating"
+
+    def stamp_nl(self, x, G, f, x_old=None):
+        i_n, o, g = self.ix
+        k = self.br[0]
+        head = _v(x, i_n) - _v(x, g) - self.v_drop
+        self.region = ("regulating" if head >= self.vnom else "dropout" if head > 0
+                       else "off")
+        # KCL: the branch current k flows from ``in`` into ``out``; i_q from ``in`` to ``gnd``
+        G.add(i_n, k, 1.0)
+        G.add(o, k, -1.0)
+        if i_n >= 0:
+            f[i_n] += self.i_q
+        if g >= 0:
+            f[g] -= self.i_q
+        # branch row: v(out) - v(gnd) + r_out i = v_set
+        G.add(k, o, 1.0)
+        G.add(k, g, -1.0)
+        G.add(k, k, self.r_out)
+        if self.region == "regulating":
+            f[k] -= self.vnom
+        elif self.region == "dropout":
+            G.add(k, i_n, -1.0)
+            G.add(k, g, 1.0)
+            f[k] += self.v_drop
+
+    def spice(self, nm):
+        i_n, o, g = (nm(n) for n in self.nodes)
+        a, b = nm(self.name + "_set"), nm(self.name + "_sense")
+        return [f"B{self.name} {a} {g} V=min({self.vnom:.15g}, max(0, V({i_n},{g})-{self.v_drop:.15g}))",
+                f"V{self.name}_s {a} {b} 0",
+                f"R{self.name}_o {b} {o} {max(self.r_out, 1e-6):.15g}",
+                f"F{self.name} {i_n} {g} V{nm(self.name)}_s 1",
+                f"I{self.name}_q {i_n} {g} DC {self.i_q:.15g}"]
+
+
 def pnjlim(vnew, vold, vt, vcrit):
     """SPICE junction voltage limiting."""
     if vnew > vcrit and abs(vnew - vold) > 2 * vt:
@@ -681,7 +729,11 @@ class RFPort(Element):
             Y.conductance(self.ix[0], self.ix[1], 1.0 / self.z0)
 
     def spice(self, nm):
-        raise NotImplementedError(f"{self.name}: RF port has no SPICE form")
+        """Its termination: ``z0`` (a source's carriers have no SPICE form; in AC and
+        S-parameter work it is the termination only)."""
+        if not self.active:
+            return []
+        return [f"R{self.name} {nm(self.nodes[0])} {nm(self.nodes[1])} {self.z0:.15g}"]
 
 
 class StateSParam(SParamElement):

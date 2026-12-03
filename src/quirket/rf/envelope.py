@@ -55,6 +55,15 @@ class Probe:
         return list(self.res.d(net).events)
 
 
+def source_amp(src, t: float, fc: float) -> complex:
+    """Open-circuit peak phasor of RF source ``src`` at time ``t`` on carrier ``fc``. An
+    ``amp`` callable with ``per_tone = True`` takes ``(t, fc)``: a source whose tones differ in
+    level (a clock's harmonics); otherwise every tone of the source has ``amp(t)``."""
+    if getattr(src.amp, "per_tone", False):
+        return complex(src.amp(t, fc))
+    return complex(src.amp(t))
+
+
 def _stateful(circuit):
     return [b for b in circuit.blocks.values() if hasattr(b, "rf_update")]
 
@@ -119,7 +128,8 @@ class Envelope:
         self.t = self._times(n_points)
         n_nodes = self.engine.n_nodes
         self.xc = np.zeros((len(self.carriers), self.t.size, n_nodes), dtype=complex)
-        self.amps = np.zeros((self.t.size, len(self.sources)), dtype=complex)
+        self.amps_c = np.zeros((len(self.carriers), self.t.size, len(self.sources)),
+                               dtype=complex)
         self.keys = []
         if self.fc is None:
             self.x = np.zeros((self.t.size, n_nodes), dtype=complex)
@@ -127,9 +137,11 @@ class Envelope:
         for i, t in enumerate(self.t):
             key = self.set_state(float(t))
             self.keys.append(key)
-            a = np.array([complex(s.amp(float(t))) for s in self.sources])
-            self.amps[i] = a
-            self.xc[:, i, :] = self._unit_solution(key)[:, :n_nodes, :] @ a
+            unit = self._unit_solution(key)
+            for c, fc in enumerate(self.carriers):
+                a = np.array([source_amp(s, float(t), fc) for s in self.sources])
+                self.amps_c[c, i] = a
+                self.xc[c, i, :] = unit[c, :n_nodes, :] @ a
         self.x = self.xc[0]  # the first (lowest) carrier, for single-carrier use
         self.n_states = len(self._cache)
 
@@ -171,7 +183,7 @@ class Envelope:
 
         out = object.__new__(type(self))
         out.__dict__.update(self.__dict__)
-        out.t, out.xc, out.amps, out.keys, out.fits = integrate(self, dt, stop, fit_bw, tol)
+        out.t, out.xc, out.amps_c, out.keys, out.fits = integrate(self, dt, stop, fit_bw, tol)
         out.x = out.xc[0] if len(out.carriers) else np.zeros((out.t.size, self.engine.n_nodes))
         out.dt = float(dt)
         return out
@@ -211,16 +223,27 @@ class Envelope:
         p = np.abs(self.phasor(net, f)) ** 2 / (2.0 * z)
         return Waveform(self.t, 10.0 * np.log10(np.maximum(p, 1e-30) / 1e-3), f"P({net})")
 
-    def available_dbm(self, source: str) -> Waveform:
-        """Available power of an RF source block (dBm) over the sample times."""
+    @property
+    def amps(self):
+        """Source phasors (t, sources), each source on its own first tone."""
+        if not self.carriers:
+            return np.zeros((self.t.size, len(self.sources)), dtype=complex)
+        cols = [self.amps_c[self.carriers.index(float(s.f[0])), :, k]
+                for k, s in enumerate(self.sources)]
+        return np.stack(cols, axis=1) if cols else np.zeros((self.t.size, 0), dtype=complex)
+
+    def available_dbm(self, source: str, f=None) -> Waveform:
+        """Available power of an RF source block (dBm) over the sample times, on carrier ``f``
+        (default: the source's first tone)."""
         k = [s.block for s in self.sources].index(source)
         z = self.sources[k].z0
-        p = np.abs(self.amps[:, k]) ** 2 / (8.0 * z)
+        a = self.amps[:, k] if f is None else self.amps_c[self._carrier(f), :, k]
+        p = np.abs(a) ** 2 / (8.0 * z)
         return Waveform(self.t, 10.0 * np.log10(np.maximum(p, 1e-30) / 1e-3), f"Pavs({source})")
 
     def gain_db(self, net: str, source: str, z: float = 50.0, f=None) -> Waveform:
         """Transducer gain from ``source`` (available power) to the power into ``z`` at ``net``."""
-        g = self.dbm(net, z, f).y - self.available_dbm(source).y
+        g = self.dbm(net, z, f).y - self.available_dbm(source, f).y
         return Waveform(self.t, g, f"G({source}->{net})")
 
     def demodulate(self, net: str, t):
