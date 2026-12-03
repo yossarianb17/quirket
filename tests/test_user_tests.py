@@ -221,3 +221,86 @@ def test_the_app_lists_saves_and_runs_a_projects_test(app, proj):
     assert m["status"] == "done", m
     assert m["summary"]["pass"] is True and "mine.txt" in m["files"]
     assert "Reaches the level" in call("report", {"id": r["id"]})["html"]
+
+
+def test_settings_without_a_default_can_be_numbers(proj):
+    from quirket.testing import read
+
+    (d,) = read("tests/a.py", "def f(t, net, level: float, n: int, on: bool): pass").values()
+    assert {k: p["kind"] for k, p in d["params"].items() if "kind" in p} == {
+        "net": "str", "level": "float", "n": "int", "on": "bool"}
+    ok = {"net": "OUT", "level": "1e3", "n": "2", "on": "true"}
+    assert testing.values(d, ok) == {"net": "OUT", "level": 1e3, "n": 2, "on": True}
+    for bad in ({"level": "x"}, {"n": ""}, {"on": "maybe"}):
+        with pytest.raises(ValueError):
+            testing.values(d, {**ok, **bad})
+
+
+def test_skeletons_are_unfinished_and_name_no_board(proj):
+    """The shape of a kind of test: it runs, and the judgement is left to its writer."""
+    import ast
+
+    from quirket.app.skeletons import all_
+
+    values = {"net": "OUT", "first": "IN", "second": "OUT", "level": "1.0", "source": "IN", "output": "OUT",
+              "start": "1e5", "stop": "1e6", "modulation": "qpsk", "carrier": "1e6", "rate": "1e4",
+              "power_dbm": "-60"}
+    for s in all_()["skeletons"]:
+        code = s["code"].replace("NAME", "mine")
+        assert "TODO" in code
+        tree = ast.parse(code)
+        fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef))
+        assert not fn.args.defaults, s["key"]  # no net, frequency or limit of its own
+        calls = {getattr(n.func, "attr", "") for n in ast.walk(tree) if isinstance(n, ast.Call)}
+        assert "check" not in calls, s["key"]
+        (proj / "tests" / "sk.py").write_text(code)
+        key = "tests/sk.py:mine"
+        params = {k: values[k] for k in testing.find(proj)[key]["params"] if k not in ("bench", "layout")}
+        out = proj / ("out_" + s["key"])
+        out.mkdir()
+        summary = testing.run(proj / "quirket.toml", out, key, {**params, "bench": "step"})["summary"]
+        assert "pass" not in summary, s["key"]
+
+
+def test_the_app_writes_test_files_and_nothing_else(app, proj):
+    call, _ = app
+    new = {"file": "tests/new.py", "code": "def a(t, level: float):\n    pass\n", "base": None}
+    assert call("save_test", new)["trust"]["folder"] == str(proj.resolve())
+    assert not (proj / "tests" / "new.py").exists()
+    call("trust", {"folder": str(proj)})
+    for bad in ("new.py", "tests/../new.py", "tests/a/b.py", "tests/x.txt", "../tests/x.py", "tests/CON:a.py", "tests/a.b.py"):
+        for action in ("save_test", "delete_test", "test_check"):
+            assert "a test file is" in call(action, {**new, "file": bad})["error"]
+        assert "a test file is" in call("test_source?file=" + bad)["error"]
+    assert "a" in call("test_check", new)["tests"]["tests/new.py:a"]["title"]
+    bad = call("test_check", {**new, "code": "x = 1\ndef a(t:"})["tests"]["tests/new.py"]
+    assert bad["line"] == 2 and "line 2" in bad["error"]
+    assert not (proj / "tests" / "new.py").exists()  # checking writes nothing
+
+    assert call("save_test", {**new, "code": "def a(t:"})["error"]
+    assert call("save_test", new)["file"] == "tests/new.py"
+    assert "tests/new.py:a" in call("tests") and call("test_source?file=tests/new.py")["code"] == new["code"]
+    assert "already exists" in call("save_test", new)["error"]
+    (proj / "tests" / "new.py").write_text("# edited elsewhere\n")
+    assert "changed outside" in call("save_test", {**new, "base": new["code"]})["error"]
+    assert (proj / "tests" / "new.py").read_text() == "# edited elsewhere\n"
+    call("save_test", {**new, "base": "# edited elsewhere\n"})
+    call("undo", {})
+    assert (proj / "tests" / "new.py").read_text() == "# edited elsewhere\n"
+    call("delete_test", {"file": "tests/new.py"})
+    assert not (proj / "tests" / "new.py").exists()
+    call("undo", {})
+    assert (proj / "tests" / "new.py").exists()
+
+
+def test_a_failed_test_says_which_line(app, proj):
+    call, _ = app
+    (proj / "tests" / "bad.py").write_text("def a(t):\n    x = 1\n    t.run().v('NOPE')\n")
+    call("trust", {"folder": str(proj)})
+    r = call("run", {"test": "tests/bad.py:a", "params": {"bench": "step"}})
+    for _ in range(400):
+        m = call("run?id=" + r["id"])
+        if m["status"] != "running":
+            break
+        time.sleep(0.1)
+    assert m["status"] == "failed" and m["line"] == 3

@@ -23,6 +23,7 @@ from __future__ import annotations
 import ast
 import json
 import math
+import re
 from pathlib import Path
 
 import numpy as np
@@ -48,6 +49,12 @@ def _choices(node):
     return None
 
 
+def _kind(a) -> str:
+    """What a setting with no default holds: text, unless its annotation says a number."""
+    k = getattr(a.annotation, "id", "")
+    return k if k in ("float", "int", "bool") else "str"
+
+
 def _text(v) -> str:
     if isinstance(v, float) and float(f"{v:g}") == v:
         return f"{v:g}".replace("e+0", "e").replace("e-0", "e-").replace("e+", "e")  # 2.4e9, not 2400000000.0
@@ -68,42 +75,61 @@ def _form(fn: ast.FunctionDef) -> dict:
         if d is not None and not isinstance(value, (bool, int, float, str)):
             raise ValueError(f"{a.arg}: a default must be a number, text, True or False")
         p = {"label": a.arg.replace("_", " "), "default": "" if d is None else _text(value),
-             "kind": "str" if d is None else type(value).__name__, "required": d is None}
-        ch = ["true", "false"] if isinstance(value, bool) else _choices(a.annotation)
+             "kind": _kind(a) if d is None else type(value).__name__, "required": d is None}
+        ch = ["true", "false"] if p["kind"] == "bool" else _choices(a.annotation)
         if ch:
             p["choices"] = {c: c for c in ch}
         form[a.arg] = p
     return form
 
 
-def find(root) -> dict[str, dict]:
-    """The project's tests: ``{"tests/file.py:function": {title, doc, params, user}}``. Files are
-    read, not run. A file or test that cannot be used carries ``error``."""
+def read(rel: str, code: str | None, root=None) -> dict[str, dict]:
+    """The tests in one file's text (``code``, or the file itself when None). Nothing is run."""
     from quirket.app.runs import BENCH_PARAM, COPPER_PARAM
 
     out = {}
+    try:
+        tree = ast.parse((Path(root) / rel).read_text(encoding="utf-8") if code is None else code)
+    except (SyntaxError, ValueError, OSError, RecursionError, MemoryError) as e:
+        line = e.lineno if isinstance(e, SyntaxError) else None
+        where = f"line {line}: {e.msg}" if isinstance(e, SyntaxError) else str(e)
+        return {rel: {"title": rel, "doc": "", "params": {}, "user": True, "file": rel, "line": line,
+                      "error": f"{rel}, {where}"}}
+    for fn in tree.body:
+        if not isinstance(fn, ast.FunctionDef) or fn.name.startswith("_"):
+            continue
+        if not fn.args.args or fn.args.args[0].arg != "t":
+            continue
+        d = {"title": fn.name.replace("_", " "), "doc": ast.get_docstring(fn) or "", "user": True,
+             "file": rel, "line": fn.lineno, "params": {"bench": BENCH_PARAM, "layout": COPPER_PARAM}}
+        try:
+            d["params"] = {**d["params"], **_form(fn)}
+        except ValueError as e:
+            d["error"] = f"{rel}, {fn.name}: {e}"
+        out[f"{rel}:{fn.name}"] = d
+    return out
+
+
+def find(root) -> dict[str, dict]:
+    """The project's tests: ``{"tests/file.py:function": {title, doc, params, user, file, line}}``.
+    Files are read, not run. A file or test that cannot be used carries ``error``."""
+    out = {}
     base = Path(root) / FOLDER
     for f in sorted(base.glob("*.py")) if base.is_dir() else []:
-        rel = f"{FOLDER}/{f.name}"
-        try:
-            tree = ast.parse(f.read_text(encoding="utf-8"))
-        except (SyntaxError, ValueError, OSError, RecursionError, MemoryError) as e:
-            where = f"line {e.lineno}: {e.msg}" if isinstance(e, SyntaxError) else str(e)
-            out[rel] = {"title": rel, "doc": "", "params": {}, "user": True, "error": f"{rel}, {where}"}
-            continue
-        for fn in tree.body:
-            if not isinstance(fn, ast.FunctionDef) or fn.name.startswith("_"):
-                continue
-            if not fn.args.args or fn.args.args[0].arg != "t":
-                continue
-            d = {"title": fn.name.replace("_", " "), "doc": ast.get_docstring(fn) or "", "user": True,
-                 "params": {"bench": BENCH_PARAM, "layout": COPPER_PARAM}}
-            try:
-                d["params"] = {**d["params"], **_form(fn)}
-            except ValueError as e:
-                d["error"] = f"{rel}, {fn.name}: {e}"
-            out[f"{rel}:{fn.name}"] = d
+        out.update(read(f"{FOLDER}/{f.name}", None, root))
     return out
+
+
+def test_file(root, rel: str) -> Path:
+    """``tests/NAME.py`` of a project as a path; anything else is refused."""
+    base = (Path(root) / FOLDER).resolve()
+    f = (Path(root) / rel).resolve()
+    if not re.fullmatch(FOLDER + r"/[A-Za-z]\w*\.py", rel, re.ASCII) or f.parent != base or Path(root).resolve() not in f.parents:
+        raise ValueError(f"{rel}: a test file is {FOLDER}/NAME.py, NAME being letters, digits and _")
+    return f
+
+
+test_file.__test__ = False  # not a pytest function
 
 
 def values(test: dict, params: dict) -> dict:
@@ -250,6 +276,13 @@ class Test:
         self.warnings: list[str] = []
 
     # running
+    def benches(self) -> list[str]:
+        """The names of the project's test benches."""
+        from quirket import project as qp
+        from quirket.bench import benches
+
+        return list(benches(qp.load(self.project_path).config))
+
     def run(self, bench=None, stop=None, setup=None, layout=None) -> Board:
         """Run the board in time and give it back. ``bench``: another bench than the test's;
         ``setup(circuit, node)``: adds blocks before the run (an RF source, a load), ``node(net)``

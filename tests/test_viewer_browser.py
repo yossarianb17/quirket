@@ -162,3 +162,76 @@ def test_the_app_asks_once_before_a_projects_python_runs(page, tmp_path):
         assert errors == []
     finally:
         srv.shutdown()
+
+
+RC_NET = '''(export (version "E") (components (comp (ref "R1") (value "1k")) (comp (ref "C1") (value "1n")))
+(nets (net (code "1") (name "/IN") (node (ref "R1") (pin "1")))
+(net (code "2") (name "/OUT") (node (ref "R1") (pin "2")) (node (ref "C1") (pin "1")))
+(net (code "3") (name "GND") (node (ref "C1") (pin "2")))))'''
+RC_TOML = '''[board]
+name = "rc"
+netlist = "a.net"
+
+[bench.step]
+stop = 10e-6
+
+[bench.step.drive]
+IN = { pwl = [[0, 0], [1e-6, 0], [1.001e-6, 3.3]] }
+
+[run]
+bench = "step"
+'''
+
+
+def test_a_test_is_written_run_and_kept_in_the_app(page, tmp_path):
+    from quirket import trust
+    from quirket.app.api import AppState
+    from quirket.viewer.server import serve
+
+    (tmp_path / "quirket.toml").write_text(RC_TOML)
+    (tmp_path / "a.net").write_text(RC_NET)
+    srv, url = serve(None, open_browser=False, block=False, app=AppState(str(tmp_path)), page="lab.html")
+    f = tmp_path / "tests" / "signal_test.py"
+    try:
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(url + f"?key={trust.key()}")
+        page.locator('[data-s="Tests"]').click()
+        # Quirket's own tests: one small menu, each a form of its own
+        assert page.locator("#bt-quick option").count() == 8 and page.locator(".cards .card").count() == 0
+        page.locator("#bt-quick").select_option("transient")
+        assert page.locator('[data-run="transient"]').count() == 1
+
+        page.locator("#ts-new").click()
+        page.locator('[data-ts-start="signal"]').click()
+        page.locator(".tsed .cm-content").wait_for()
+        page.locator('[data-ts-v="net"]').fill("OUT")  # the form follows the code
+        assert page.locator("#bt-tl polyline").count() == 1  # the bench's stimulus, above the code
+        assert not f.exists()
+        page.locator("#ts-run").click()
+        page.locator("#tryes").click()  # writing and running Python needs the folder's trust
+        page.locator('#insp [data-chart]').wait_for(timeout=60_000)  # results beside the code
+        assert f.exists() and "def signal_test(t, net)" in f.read_text()
+        assert page.locator(".tsed").count() == 1 and "At the end" in page.locator("#insp").inner_text()
+
+        page.locator(".tsed .cm-content").click()
+        page.keyboard.press("Control+End")
+        page.keyboard.type("def x(t:")
+        page.locator("#ts-goerr").wait_for()  # a mistake is said as it is typed
+        for _ in range(8):
+            page.keyboard.press("Backspace")
+        page.keyboard.type("    t.check(0)")
+        page.locator("#ts-run").click()
+        page.locator("#ts-goline").wait_for(timeout=60_000)
+        page.locator("#ts-goline").click()
+        assert "t.check(0)" in page.locator(".tsed .cm-line").all()[-1].inner_text()
+
+        page.locator("#ts-tobench").click()
+        page.locator("#bt-save").click()
+        page.locator("#bt-save[disabled]").wait_for()
+        assert page.locator('[data-bt-code="tests/signal_test.py"]').count() == 1
+        toml = (tmp_path / "quirket.toml").read_text()
+        assert "tests/signal_test.py:signal_test" in toml and 'net = "OUT"' in toml
+        assert errors == []
+    finally:
+        srv.shutdown()

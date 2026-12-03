@@ -705,6 +705,32 @@ class Workspace:
         return [{"name": p.name, "description": p.description, "patterns": p.patterns}
                 for p in sorted({id(p): p for p in LIBRARY.values()}.values(), key=lambda p: p.name)]
 
+    def test_source(self, file: str) -> dict:
+        from quirket.testing import test_file
+
+        return {"file": file, "code": test_file(self.root, file).read_text(encoding="utf-8")}
+
+    def save_test(self, file: str, code: str, base: str | None) -> dict:
+        """Save a file of the project's tests. ``base``: its text as the editor opened it, None
+        for a new file; a file that is not as the editor saw it is left alone."""
+        from quirket.testing import test_file
+
+        f = test_file(self.root, file)
+        compile(code, file, "exec", dont_inherit=True)
+        now = f.read_text(encoding="utf-8") if f.exists() else None
+        if now != base:
+            raise ValueError(f"{file} already exists: give the new test another name" if base is None
+                             else f"{file} has changed outside this editor: copy your changes, then press Reload")
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(code, encoding="utf-8", newline="\n")
+        return {"file": file}
+
+    def delete_test(self, file: str) -> dict:
+        from quirket.testing import test_file
+
+        test_file(self.root, file).unlink()
+        return {"file": file}
+
     def save_source(self, file: str, code: str) -> dict:
         """Save edits to a block file that belongs to this project (library files are read-only)."""
         f = self._safe(file)

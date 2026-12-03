@@ -141,8 +141,9 @@ function testsPage(){
   if (M.kind === "none" || !M.boards.length) return `<div class="page"><h2>Test benches</h2><p class="note">Open a workspace with at least one board first.</p></div>`;
   if (!TESTS) return `<div class="page"><h2>Test benches</h2><p class="note">Loading…</p></div>`;
   const L = benchList(), names = Object.keys(L).sort(nat);
-  const special = k => k === "__other" || k === "__run";
-  if (BS.sel === null || (!special(BS.sel) && !BS.drafts[BS.sel] && !L[BS.sel])) BS.sel = M.benches.default || names[0] || "__other";
+  forThisProject();
+  const special = k => k === "__start" || k === "__run" || k.startsWith("test:") || k.startsWith("quick:");
+  if (BS.sel === null || (!special(BS.sel) && !BS.drafts[BS.sel] && !L[BS.sel])) BS.sel = M.benches.default || names[0] || "__start";
   if (!special(BS.sel) && !BS.drafts[BS.sel]) openBench(BS.sel);
   const drafts = Object.values(BS.drafts).filter(d => !d.old);
   const busy = RUNS.find(r => r.status === "running");
@@ -154,23 +155,27 @@ function testsPage(){
     <div class="tbnew"><button class="btn pri" id="bt-new">+ New bench</button>
       ${BS.menu ? `<div class="tbmenu">${outlines().map(([k, l, doc]) => `<div data-bt-outline="${k}"><b>${esc(l)}</b><span class="note">${esc(doc)}</span></div>`).join("")}
         ${draft() ? `<div data-bt-outline="copy"><b>Copy of ${esc(draft().name)}</b><span class="note">The bench open now, under a new name.</span></div>` : ""}</div>` : ""}</div>
-    <div class="tbsep"></div>
-    ${pick("__other", "Other tests (one-off)")}${pick("__run", "Run settings")}</div>`;
+    ${testsRail(pick)}${pick("__run", "Run settings")}</div>`;
   let main;
-  if (BS.sel === "__other") main = otherTests(busy);
+  if (BS.sel === "__start") main = startPage();
+  else if (isTestSel()) main = testMain();
+  else if (BS.sel.startsWith("quick:")) main = quickTest(busy);
   else if (BS.sel === "__run") main = `<div class="tbmain"><h2>Run settings</h2>${runSettings()}</div>`;
   else main = benchMain(busy);
   return `<div class="tb">${rail}${main}</div>
     <datalist id="runlist">${RUNS.filter(r => (r.files || []).includes("result.qres")).map(r => `<option value="${esc(r.id)}">`).join("")}</datalist>
     <datalist id="netlist">${allNets().slice(0, 400).map(n => `<option value="${esc(n)}">`).join("")}</datalist>`;
 }
-function otherTests(busy){
-  return `<div class="tbmain"><h2>Other tests</h2><p class="sub">Run any test once with settings typed here, without saving it to a bench. Each run is saved in <span class="mono">runs/</span> and listed on Results.</p>
+/* one of Quirket's own tests, run once with settings typed here */
+function quickTest(busy){
+  const [k, t, why] = testOrder().find(x => x[0] === BS.sel.slice(6)) || [];
+  if (!t) return '<div class="tbmain"><p class="note">Pick a quick test.</p></div>';
+  const field = ([pk, p]) => `<tr><td class="sub" title="${esc(p.label)}">${esc(p.label.split(" (")[0])}</td><td><div class="row" style="margin:0;flex-wrap:nowrap">${p.choices ? `<select class="txt" id="tp-${k}-${pk}" data-tp="${k}.${pk}">${Object.entries(choicesOf(p)).map(([v, l]) => `<option value="${esc(v)}"${(testVals[k + "." + pk] ?? testDefault(k, pk, p)) === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>` : `<input class="txt" id="tp-${k}-${pk}" data-tp="${k}.${pk}" value="${esc(testVals[k + "." + pk] ?? testDefault(k, pk, p))}" size="18"${pk === "ports" || pk === "nets" ? ` list="netlist" placeholder="${esc(netHint())}"` : pk.startsWith("run_") ? ' list="runlist" placeholder="a transient run id"' : ""}>`}${pk === "reference" ? `<button class="btn" data-browse="tp-${k}-${pk}">Browse…</button>` : ""}</div></td></tr>`;
+  return `<div class="tbmain"><h2>Quick test: ${esc(t.title)}</h2><p class="sub">${esc(t.doc)}</p>
     ${busy ? runCard(busy) : ""}${M.error ? `<p class="err">The project does not build: ${esc(M.error)}</p>` : ""}
-    <div class="cards" style="margin-top:10px">${testOrder().map(([k, t, why]) => `<div class="card"${why ? ' style="opacity:.55"' : ""}><b>${esc(t.title)}</b><p class="note">${esc(t.doc)}</p>
-      ${why ? `<p class="note warn">${esc(why)}</p>` : ""}
-      <table>${Object.entries(t.params).map(([pk, p]) => `<tr><td class="sub" title="${esc(p.label)}">${esc(p.label.split(" (")[0])}</td><td><div class="row" style="margin:0;flex-wrap:nowrap">${p.choices ? `<select class="txt" id="tp-${k}-${pk}" data-tp="${k}.${pk}">${Object.entries(choicesOf(p)).map(([v, l]) => `<option value="${esc(v)}"${(testVals[k + "." + pk] ?? testDefault(k, pk, p)) === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>` : `<input class="txt" id="tp-${k}-${pk}" data-tp="${k}.${pk}" value="${esc(testVals[k + "." + pk] ?? testDefault(k, pk, p))}" size="18"${pk === "ports" || pk === "nets" ? ` list="netlist" placeholder="${esc(netHint())}"` : pk.startsWith("run_") ? ' list="runlist" placeholder="a transient run id"' : ""}>`}${pk === "reference" ? `<button class="btn" data-browse="tp-${k}-${pk}">Browse…</button>` : ""}</div></td></tr>`).join("")}</table>
-      <div class="row"><button class="btn pri" data-run="${esc(k)}"${busy || M.error || why ? " disabled" : ""}>Run</button></div></div>`).join("")}</div></div>`;
+    <div class="card" style="max-width:520px">${why ? `<p class="note warn">${esc(why)}</p>` : ""}
+      <table>${Object.entries(t.params).map(field).join("")}</table>
+      <div class="row"><button class="btn pri" data-run="${esc(k)}"${busy || M.error || why ? " disabled" : ""}>Run</button></div></div></div>`;
 }
 function benchMain(busy){
   const d = draft(); if (!d) return '<div class="tbmain"><p class="note">Pick a bench, or make one with + New bench.</p></div>';
@@ -241,9 +246,9 @@ function niceTicks(stop){
   const raw0 = stop / 6, p = 10 ** Math.floor(Math.log10(raw0)), step = [1, 2, 5, 10].map(m => m * p).find(s => s >= raw0);
   const out = []; for (let t = 0; t <= stop * 1.0001; t += step) out.push(t); return out;
 }
-function drawTimeline(){
-  const el = $("bt-tl"), d = draft(); if (!el || !d) return;
-  const pv = BS.pv[BS.sel] || {}, lanes = pv.lanes || [], stop = pv.stop || +d.b.stop || 1e-4;
+function drawTimeline(d = draft(), pv = BS.pv[BS.sel] || {}, readOnly = false){
+  const el = $("bt-tl"); if (!el || !d) return;
+  const lanes = pv.lanes || [], stop = pv.stop || +d.b.stop || 1e-4;
   const settle = +(d.b.settle ?? 20e-6), marks = marksOf(d);
   const W = Math.max(400, el.clientWidth), L = 150, R = 14, LH = 38, top = 22, H = top + Math.max(1, lanes.length) * LH + 22;
   const x = t => L + (t / stop) * (W - L - R);
@@ -286,6 +291,7 @@ function drawTimeline(){
     c.setAttribute("x1", X); c.setAttribute("x2", X); ct.setAttribute("x", X + 4); ct.textContent = siT(tOf(ev)) + "s";
   };
   svg.onmouseleave = () => { $("bt-cur").setAttribute("visibility", "hidden"); $("bt-curt").setAttribute("visibility", "hidden"); };
+  if (readOnly) return;
   svg.onclick = ev => {
     if (ev.target.closest(".mark") || ev.clientX - svg.getBoundingClientRect().left < L) return;
     addMark(+tOf(ev).toPrecision(3));
@@ -377,7 +383,8 @@ function testLine(t){
     `${((T.params[k] || {}).label || k).split(" (")[0]}: ${k === "at" ? atList(t).map(x => siT(x) + "s").join(", ") : Array.isArray(v) ? v.join(", ") : v}`).join(" · ") || "default settings";
 }
 function benchInspector(){
-  if (BS.sel === "__other" || BS.sel === "__run" || !draft()) return sideHelp();
+  if (isTestSel()) return testInspector();
+  if (!draft()) return sideHelp();
   const d = draft(), busy = RUNS.find(r => r.status === "running"), tests = d.b.test || [];
   const avail = Object.entries(TESTS).filter(([, t]) => "bench" in t.params || t.error), broken = avail.filter(([, t]) => t.error);
   const opts = own => avail.filter(([, t]) => !!t.user === own).map(([k, t]) => `<option value="${esc(k)}"${t.error ? " disabled" : ""}>${esc(t.title)}${t.error ? " (has an error)" : ""}</option>`).join("");
@@ -388,10 +395,12 @@ function benchInspector(){
         <div class="note">${esc(testLine(t))}</div>
         <div class="row"><button class="btn pri" data-bt-run="${i}"${busy || M.error || !T ? " disabled" : ""}>Run</button>
           <button class="btn" data-bt-edit="${i}">${BS.openTest === i ? "Done" : "Edit"}</button>
+          ${T?.user ? `<button class="btn" data-bt-code="${esc(T.file)}">Code</button>` : ""}
           ${r ? `<button class="btn" data-bt-res="${esc(r.id)}">Results →</button>` : ""}
           <button class="btn" data-bt-trm="${i}" title="Remove this test from the bench" style="margin-left:auto">×</button></div>
         ${BS.openTest === i && T ? testForm(t, T, i) : ""}</div>`; }).join("") : '<p class="note">None yet. A test saved here runs on this bench\'s drives and settle time.</p>'}
-    <div class="row"><select class="txt" id="bt-addtest"><option value="">+ Add a test…</option><optgroup label="This project's tests">${opts(true) || "<option disabled>None yet: write a function in tests/*.py</option>"}</optgroup><optgroup label="Quirket's tests">${opts(false)}</optgroup></select>
+    <div class="row"><select class="txt" id="bt-addtest"><option value="">+ Add a test…</option><optgroup label="Your tests">${opts(true) || "<option disabled>None yet</option>"}</optgroup><optgroup label="Quick tests">${opts(false)}</optgroup></select>
+      <button class="btn" id="bt-write" title="Start a test that runs on this bench">Write a test…</button>
       <button class="btn pri" id="bt-runall"${!tests.length || busy || M.error ? " disabled" : ""}>Run all on this bench</button></div>
     ${broken.map(([, t]) => `<p class="note err">${esc(t.error)}</p>`).join("")}
     ${BS.queue.length ? `<p class="note">${plural(BS.queue.length, "test")} waiting to run.</p>` : ""}
@@ -406,7 +415,10 @@ function testForm(t, T, i){
     <tr><td class="sub">Name</td><td><input class="txt" data-bt-tp="${i}.name" value="${esc(t.name || "")}" placeholder="${esc(T.title)}" size="18"></td></tr></table>`;
 }
 function mountBenchInspector(){
+  if (isTestSel()) return mountTestInspector();
   const d = draft(); if (!d) return;
+  document.querySelectorAll("[data-bt-code]").forEach(b => b.onclick = () => openTest(b.dataset.btCode));
+  if ($("bt-write")) $("bt-write").onclick = () => newTestFor(d.old || "");
   document.querySelectorAll("[data-bt-edit]").forEach(b => b.onclick = () => { const i = +b.dataset.btEdit; BS.openTest = BS.openTest === i ? null : i; inspector(); });
   document.querySelectorAll("[data-bt-trm]").forEach(b => b.onclick = () => { d.b.test.splice(+b.dataset.btTrm, 1); if (!d.b.test.length) delete d.b.test; BS.openTest = null; touched(d); drawTimeline(); inspector(); preview(); });
   document.querySelectorAll("[data-bt-res]").forEach(b => b.onclick = () => { selRun = b.dataset.btRes; viewerRun = null; tab = "Results"; render(); });
@@ -474,14 +486,16 @@ async function deleteBench(){
 /* ---------------------------------------------------------------- wiring */
 function mountTests(){
   document.querySelectorAll("[data-bt-pick]").forEach(e => e.onclick = () => {
-    const k = e.dataset.btPick; BS.menu = false;
-    if (k === "__other" || k === "__run" || BS.drafts[k]){ BS.sel = k; BS.delArm = false; BS.openTest = null; render(); if (BS.drafts[k]) preview(); }
+    const k = e.dataset.btPick; BS.menu = TS.menu = TS.delArm = false;
+    if (k.startsWith("test:")) return openTest(k.slice(5));
+    if (k === "__run" || BS.drafts[k]){ BS.sel = k; BS.delArm = false; BS.openTest = null; render(); if (BS.drafts[k]) preview(); }
     else { openBench(k); render(); }
   });
-  if ($("bt-new")) $("bt-new").onclick = () => { BS.menu = !BS.menu; render(); };
+  if ($("bt-new")) $("bt-new").onclick = () => { BS.menu = !BS.menu; TS.menu = false; render(); };
+  mountTestsRail();
   document.querySelectorAll("[data-bt-outline]").forEach(e => e.onclick = () => newBench(e.dataset.btOutline));
   if ($("cancelrun")) $("cancelrun").onclick = cancelRun;
-  // other tests and run settings (as before)
+  // quick tests and run settings
   document.querySelectorAll("[data-tp]").forEach(i => i.oninput = i.onchange = () => testVals[i.dataset.tp] = i.value);
   document.querySelectorAll("#view [data-browse]").forEach(b => b.onclick = () => browse(b.dataset.browse, false));
   if ($("tomlopen2")) $("tomlopen2").onclick = () => tomlEditor();
@@ -499,7 +513,8 @@ function mountTests(){
     try { const m = await api("run", {test: k, params}); toast(`Started ${m.title}`, true); await loadRuns(); render(); poll(m.id); }
     catch (e) { toast(e.message); }
   });
-  const d = draft(); if (!d || BS.sel === "__other" || BS.sel === "__run") return;
+  if (isTestSel()) return mountTestEditor();
+  const d = draft(); if (!d) return;
   // header
   $("bt-name").oninput = () => { d.name = $("bt-name").value.trim(); touched(d); preview(); };
   $("bt-doc").oninput = () => { const v = $("bt-doc").value; if (v) d.b.doc = v; else delete d.b.doc; touched(d); preview(); };
@@ -544,7 +559,7 @@ function mountTests(){
   }
   requestAnimationFrame(() => { drawTimeline(); drawSparks(); drawChecks(); });
 }
-window.addEventListener("resize", () => { if (tab === "Tests") drawTimeline(); });
+window.addEventListener("resize", () => { if (tab === "Tests") isTestSel() ? testStimulus() : drawTimeline(); });
 
 /* "Frequency-domain test at A" in a transient run's viewer: mark that time on the run's bench */
 window.addEventListener("message", e => {
