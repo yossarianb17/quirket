@@ -339,6 +339,7 @@ class Project:
     stimulus: dict = field(default_factory=dict)  # the stimulus the last build used
     setup: object = None  # f(circuit), called on the built circuit before a run (a user test's)
     bench_blocks: list = field(default_factory=list)  # the drive blocks the bench added
+    pin_nets: dict = field(default_factory=dict)  # {(ref, pin): net} of the last build
 
     @property
     def root(self) -> Path:
@@ -417,6 +418,10 @@ class Project:
                 raise ValueError(f"covered_by joins {sorted(laid)}, which [layout] models as "
                                  "copper; leave those nets out of [layout]")
             netlist = merge_nets(netlist, merges)
+        from quirket.io.kicad import net_name as _qnet
+
+        self.pin_nets = {(r, p): _qnet(n) for r, c in netlist.components.items()
+                         for p, n in c.pins.items() if n}
         if lay_nets or lay_power:
             from quirket.layout.netlist import split_netlist
 
@@ -463,7 +468,8 @@ class Project:
             start_end = max(start_end, bench.last_event())
             run_stop = cfg.get("run", {}).get("stop", "auto")
             until = bench.stop or (start_end + 20e-6 if run_stop == "auto" else float(run_stop))
-            self.bench_blocks = apply_drives(circuit, bench, until, self.copper_nodes())
+            self.bench_blocks = apply_drives(circuit, bench, until, self.copper_nodes(),
+                                             pins=self.pin_names())
         rails = ("GND", *(s["net"] for s in cfg.get("supply", [])))
         if self.layout is not None:  # a power net's pin nodes are rails too
             rails = (*rails, *sorted(self.layout.power_nodes - set(rails)))
@@ -574,12 +580,32 @@ class Project:
             self.layout_override = {**base, "nets": "all",
                                     "power": "all" if choice == "traces+power" else []}
 
+    def pin_net(self, name: str) -> tuple[str, str, str] | None:
+        """``(ref, pin, net)`` when ``name`` is a part's pin written ``REF.PIN`` (``J1.1``) and
+        no net has that name; else None. Unnamed nets (``Net-(C1-Pad2)``) are reached this way."""
+        pin_nets = getattr(self, "pin_nets", None) or {}
+        if "." not in name or name in set(pin_nets.values()):
+            return None
+        ref, _, pin = name.rpartition(".")
+        net = pin_nets.get((ref, pin))
+        return (ref, pin, net) if net else None
+
+    def pin_names(self) -> dict[str, str]:
+        """``{"REF.PIN": node}`` for every connected pin of the last build."""
+        nets = set(self.pin_nets.values())
+        return {f"{r}.{p}": self.pin_node(r, p, n) for (r, p), n in self.pin_nets.items()
+                if f"{r}.{p}" not in nets}
+
     def port_node(self, net: str) -> str:
-        """The node a test port named ``net`` goes on. A net whose copper is modelled has a node
-        per pin: the connector's pin (a J / P / X / CN part) when there is one, else the node
-        that keeps the bare net name. Any other name is used as it is."""
+        """The node a test port named ``net`` goes on. ``REF.PIN`` (``J1.1``) names the net on
+        that pin, at the pin itself where the net's copper is modelled. A net whose copper is
+        modelled has a node per pin: the connector's pin (a J / P / X / CN part) when there is
+        one, else the node that keeps the bare net name. Any other name is used as it is."""
         import re
 
+        pin = Project.pin_net(self, net)
+        if pin is not None:
+            return Project.pin_node(self, *pin)
         m = self.layout.models.get(net) if self.layout is not None else None
         if m is None:
             return net

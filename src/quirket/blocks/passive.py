@@ -33,27 +33,56 @@ class Resistor(_TwoTerminal):
 
 
 class Capacitor(_TwoTerminal):
+    """A capacitor; ``esl`` and ``esr`` (0: none) put the part's own series inductance and
+    resistance in series with it, so it resonates at 1 / (2 pi sqrt(esl c))."""
 
     category = "capacitor"
     a = Analog(number="1")
     b = Analog(number="2")
     c = Param(1e-9, "F", "capacitance")
+    esl = Param(0.0, "H", "equivalent series inductance (0: none)")
+    esr = Param(0.0, "ohm", "equivalent series resistance (0: none)")
     _value_param = "c"
 
     def build(self, b):
-        b.capacitor(self.a, self.b, self.c, name=self.name)
+        x = self.a
+        if self.esl:
+            b.inductor(x, b.node("esl"), self.esl, name=f"{self.name}.esl")
+            x = b.node("esl")
+        if self.esr:
+            b.resistor(x, b.node("esr"), self.esr, name=f"{self.name}.esr")
+            x = b.node("esr")
+        b.capacitor(x, self.b, self.c, name=self.name)
+
+
+def _lossy_inductor(blk, b, ind, rs, cp, rp):
+    """``ind`` in series with ``rs``, with ``cp`` and ``rp`` across both (0: left out)."""
+    if rs:
+        b.inductor(blk.a, b.node("rs"), ind, name=blk.name)
+        b.resistor(b.node("rs"), blk.b, rs, name=f"{blk.name}.rs")
+    else:
+        b.inductor(blk.a, blk.b, ind, name=blk.name)
+    if cp:
+        b.capacitor(blk.a, blk.b, cp, name=f"{blk.name}.cp")
+    if rp:
+        b.resistor(blk.a, blk.b, rp, name=f"{blk.name}.rp")
 
 
 class Inductor(_TwoTerminal):
+    """An inductor; ``rs`` (winding resistance) in series, ``cp`` (self-capacitance, sets the
+    self-resonance) and ``rp`` (core loss) across it. 0 leaves each out."""
 
     category = "inductor"
     a = Analog(number="1")
     b = Analog(number="2")
     l = Param(1e-6, "H", "inductance")
+    rs = Param(0.0, "ohm", "series (winding) resistance (0: none)")
+    cp = Param(0.0, "F", "self-capacitance across the part (0: none)")
+    rp = Param(0.0, "ohm", "parallel (core loss) resistance (0: none)")
     _value_param = "l"
 
     def build(self, b):
-        b.inductor(self.a, self.b, self.l, name=self.name)
+        _lossy_inductor(self, b, self.l, self.rs, self.cp, self.rp)
 
 
 class Diode(_TwoTerminal):

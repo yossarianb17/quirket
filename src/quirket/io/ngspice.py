@@ -70,3 +70,41 @@ def run_ac(netlist: str) -> tuple[np.ndarray, dict[str, np.ndarray]]:
             continue
         out[name.lower()] = np.asarray(vec._data, dtype=complex)
     return f, out
+
+
+def sparams(circuit, nodes: list[str], f_start: float, f_stop: float, points: int = 201,
+            z0: float = 50.0, sweep: str = "lin"):
+    """S-parameters between ``nodes`` of ``circuit`` from ngspice ``.ac`` (a Network): the
+    circuit's SPICE netlist, each port terminated in ``z0`` and driven in turn by a 1 V AC
+    source behind ``z0``, so S_jj = 2 V_j - 1 and S_ij = 2 V_i. ``sweep``: lin, or dec
+    (``points`` per decade)."""
+    import re
+
+    from quirket.core.elements import GROUND
+    from quirket.rf.network import Network
+
+    def nm(n):
+        return "0" if n in GROUND else re.sub(r"[^A-Za-z0-9_]", "_", n)
+
+    if sweep not in ("lin", "dec"):
+        raise ValueError(f"sweep {sweep!r}: lin or dec")
+    if not hasattr(circuit, "_elements"):
+        circuit._elaborate()  # a circuit not yet run or swept
+    base = circuit.spice()
+    s, freqs = None, None
+    for j in range(len(nodes)):
+        extra = []
+        for k, n in enumerate(nodes):
+            if k == j:
+                extra += [f"VQPORT{k} QPORT{k} 0 DC 0 AC 1", f"RQPORT{k} QPORT{k} {nm(n)} {z0:.15g}"]
+            else:
+                extra.append(f"RQPORT{k} {nm(n)} 0 {z0:.15g}")
+        extra.append(".options rshunt=1e12")  # a DC path for nodes between series capacitors
+        extra.append(f".ac {sweep} {int(points)} {f_start:.15g} {f_stop:.15g}")
+        f, d = run_ac(base.replace(".end", "\n".join(extra) + "\n.end"))
+        if s is None:
+            freqs, s = f, np.zeros((f.size, len(nodes), len(nodes)), complex)
+        for i, n in enumerate(nodes):
+            v = d[nm(n).lower()]
+            s[:, i, j] = 2 * v - 1 if i == j else 2 * v
+    return Network(freqs, s, z0, name=f"{circuit.name} (ngspice)")

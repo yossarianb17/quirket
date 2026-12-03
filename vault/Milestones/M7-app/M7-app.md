@@ -6,11 +6,11 @@ release_of_record: none yet
 ---
 # M7-app
 
-> Summary layer, 3.5 KB max. Detail: [[App - plan]].
+> Summary, 3.5 KB max. Detail: [[App - plan]].
 
 ## Goal
-Quirket as a general app anyone can use: drop board files in, fill every part with a block,
-see the system as blocks inside blocks, run tests, read the results. Boards are examples
+Quirket as a general app anyone can use: drop board files in, give every part a block, see
+the system as blocks in blocks, run tests, read results. Boards are examples
 that drive new tools and grow the block library.
 
 ## Requirements (Sam's words, dated)
@@ -36,7 +36,7 @@ that drive new tools and grow the block library.
 | F | Settings, raw TOML, undo, cancel, UX pass | app run = CLI run with the progress hook | [[Run 20261202-m7d-recheck]] |
 | G | Part models, BER test, run report | see [[App - parts and results]] | [[Run 20261202-m7g-checks]] |
 | H | Layout views: trace map, routes, plane drop, copper on/off | H1-H4; H2, H3 failed as written, H2b/H3b (Sam) | [[Run 20261202-m7h-checks2]] |
-| I | [[App - components]], [[App - RF board import]], [[App - test benches]] | tests | pytest |
+| I | [[App - components]], [[App - RF board import]], [[App - test benches]], [[App - outside board trial]] | tests | pytest |
 
 ## Design today
 - Workflow, answers, technology: [[App - plan]]
