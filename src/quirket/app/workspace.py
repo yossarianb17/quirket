@@ -155,6 +155,9 @@ class Workspace:
             m["benches"] = self.benches()
             return m
         except Exception as e:  # noqa: BLE001 - shown in the app; the files stay editable
+            from quirket.trust import TrustError
+
+            ask = {"trust": e.info()} if isinstance(e, TrustError) else {}
             cfg = self.config()
             specs = cfg.get("board", []) if k == "system" else [cfg.get("board", {})]
             boards = [{"name": b.get("name", self.root.name), "kind": "error", "parts": [],
@@ -162,7 +165,7 @@ class Workspace:
                                                                      "touchstone") if x in b), "")}
                       for b in specs]
             return {"kind": k, "name": self.root.name, "path": str(self.path), "root": str(self.root),
-                    "boards": boards, "links": [], "classes": {}, "error": f"{type(e).__name__}: {e}"}
+                    "boards": boards, "links": [], "classes": {}, "error": f"{type(e).__name__}: {e}", **ask}
 
     def benches(self) -> dict:
         """{name: {doc, drives, settle, stop}} of the project's test benches, and the default."""

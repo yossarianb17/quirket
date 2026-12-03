@@ -9,10 +9,30 @@ async function api(path, body){
     {method: "POST", headers: {...H, "Content-Type": "application/json"}, body: JSON.stringify(body)};
   const r = await fetch("/api/app/" + path, opt);
   const j = await r.json();
-  if (j && j.error) throw new Error(j.error);
+  if (j && j.error && !(path.startsWith("run?") && j.id)) throw Object.assign(new Error(j.error), {trust: j.trust});
   if (j && j.history) setHistory(j.history);
   return j;
 }
+/* A project's own Python runs only after the user says, once per folder on this computer, that
+   they trust it. Returns whether they did. */
+function askTrust(t){
+  return new Promise(done => {
+    const m = $("modal");
+    m.innerHTML = `<div class="dlg" role="dialog" aria-label="Trust this folder?"><div class="pad"><b>Run the Python in this folder?</b>
+      <p>This project has its own Python (<span class="mono">${esc(t.what)}</span>). Python can do anything you can on this computer, so only trust projects from people you trust.</p>
+      <p class="mono" style="word-break:break-all">${esc(t.folder)}</p>
+      <p class="sub">Nothing from it has run. You will be asked once for this folder.</p></div>
+      <div class="pad row"><button class="btn pri" id="tryes">Trust this folder</button><button class="btn" id="trno">Not now</button></div></div>`;
+    m.hidden = false;
+    $("trno").focus();
+    $("trno").onclick = () => { m.hidden = true; done(false); };
+    $("tryes").onclick = async () => {
+      m.hidden = true;
+      try { await api("trust", {folder: t.folder}); done(true); } catch (e) { toast(e.message); done(false); }
+    };
+  });
+}
+const declined = new Set();  // folders answered "not now": not asked again until the page reloads
 /* undo and redo of edits made in the app (the server keeps the files' contents before and after) */
 let HIST = {undo: null, redo: null};
 function setHistory(h){
@@ -80,7 +100,11 @@ function part(b, ref){ return board(b)?.parts.find(p => p.ref === ref); }
 
 async function reload(){
   try { M = await api("model"); }
-  catch (e) { M = {kind: "error", boards: [], links: [], classes: {}, error: e.message}; }
+  catch (e) { M = {kind: "error", boards: [], links: [], classes: {}, error: e.message, trust: e.trust}; }
+  if (M.trust && !declined.has(M.trust.folder)){
+    if (await askTrust(M.trust)) return reload();
+    declined.add(M.trust.folder);
+  }
   vb = null;  // boards may have moved (a new link changes the columns): fit again
   await loadRuns();
   $("pname").textContent = M.kind === "none" ? "no project open" : `${M.name || ""}${M.kind === "system" ? " (system)" : ""}`;
@@ -1288,6 +1312,7 @@ function poll(id){
     }
     $("status").textContent = "";
     clearInterval(polling); polling = null;
+    if (m.trust && await askTrust(m.trust)) toast("Folder trusted. Run the test again.", true);
     if (m.save_error) toast(`The run's manifest could not be saved: ${m.save_error}`);
     await loadRuns();
     if (BS.queue.length && m.status === "done"){ toast(`${m.title} finished in ${m.seconds} s`, true); if (await nextInQueue()) return; }

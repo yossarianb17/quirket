@@ -67,6 +67,7 @@ nets = ["SIG"]
 
 
 def test_clicks_on_the_waveforms_place_the_cursors(page, system_run):
+    from quirket import trust
     from quirket.viewer.server import serve
     from quirket.viewer.session import open_result
 
@@ -74,8 +75,11 @@ def test_clicks_on_the_waveforms_place_the_cursors(page, system_run):
     try:
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
-        page.goto(url + "?nets=a/SIG,b/SIG")
-        page.wait_for_function("S.rows && S.rows.length > 0")
+        page.goto(url + f"?key={trust.key()}&nets=a/SIG,b/SIG")
+        for _ in range(100):  # not wait_for_function: the page's policy refuses eval
+            if page.evaluate("typeof S !== 'undefined' && S.rows && S.rows.length > 0"):
+                break
+            page.wait_for_timeout(100)
         page.wait_for_timeout(300)
         box = page.locator("#wavecanvas").bounding_box()
         t0, t1 = page.evaluate("[S.t0, S.t1]")
@@ -104,6 +108,57 @@ def test_clicks_on_the_waveforms_place_the_cursors(page, system_run):
         for k in range(2):
             pb = panes.nth(k).bounding_box()
             page.mouse.click(pb["x"] + pb["width"] / 2, pb["y"] + pb["height"] / 2)
+        assert errors == []
+    finally:
+        srv.shutdown()
+
+
+MINE = '''from pathlib import Path
+
+Path(__file__).with_name("RAN").write_text("x")
+
+
+def fx(c, **kw):
+    pass
+'''
+MINE_TOML = '''[system]
+name = "s"
+
+[[board]]
+name = "a"
+netlist = "a.net"
+
+[[board.fixture]]
+type = "mine.py:fx"
+'''
+MINE_NET = '''(export (version "E") (components (comp (ref "R1") (value "1k")))
+(nets (net (code "1") (name "/A") (node (ref "R1") (pin "1")))))'''
+
+
+def test_the_app_asks_once_before_a_projects_python_runs(page, tmp_path):
+    from quirket import trust
+    from quirket.app.api import AppState
+    from quirket.viewer.server import serve
+
+    d = tmp_path / "proj"
+    d.mkdir()
+    (d / "mine.py").write_text(MINE)
+    (d / "quirket.toml").write_text(MINE_TOML)
+    (d / "a.net").write_text(MINE_NET)
+    srv, url = serve(None, open_browser=False, block=False, app=AppState(str(d)), page="lab.html")
+    try:
+        errors = []
+        page.on("console", lambda m: errors.append(m.text) if "Content Security Policy" in m.text else None)
+        page.goto(url + f"?key={trust.key()}")
+        page.locator("#trno").click()
+        assert not (d / "RAN").exists()
+        page.reload()
+        page.locator("#tryes").click()
+        page.wait_for_timeout(1500)
+        assert trust.trusted(d / "mine.py") and (d / "RAN").exists()
+        page.reload()
+        page.wait_for_timeout(1000)
+        assert page.locator("#tryes").count() == 0
         assert errors == []
     finally:
         srv.shutdown()

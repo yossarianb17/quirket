@@ -147,14 +147,16 @@ FIXTURES = {"rs422_far_end": rs422_far_end, "arduino_mega": arduino_mega}
 def load_block_class(root: Path, spec: str):
     """``"blocks/thing.py:Thing"`` (a file under the project, relative to ``root``) or
     ``"package.module:Thing"``: the block class it names."""
-    import importlib
     import importlib.util
+
+    from quirket import trust
 
     where, _, cls = spec.rpartition(":")
     if not where or not cls:
         raise ValueError(f"{spec!r}: expected 'file.py:Class' or 'module:Class'")
     if where.endswith(".py"):
         f = (Path(root) / where).resolve()
+        trust.require_file(f, root)
         mod_name = "quirket_project_" + "_".join(f.with_suffix("").parts[-3:]).replace("-", "_")
         spec_ = importlib.util.spec_from_file_location(mod_name, f)
         if spec_ is None or spec_.loader is None:
@@ -165,7 +167,7 @@ def load_block_class(root: Path, spec: str):
         sys.modules[mod_name] = mod  # so inspect (the app's code view) finds its source
         spec_.loader.exec_module(mod)
     else:
-        mod = importlib.import_module(where)
+        return trust.load_module_attr(spec, root)
     return getattr(mod, cls)
 
 
