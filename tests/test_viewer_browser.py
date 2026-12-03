@@ -235,3 +235,28 @@ def test_a_test_is_written_run_and_kept_in_the_app(page, tmp_path):
         assert errors == []
     finally:
         srv.shutdown()
+
+
+def test_a_run_opens_with_its_rf_path_and_moving_signals_shown(page, tmp_path):
+    from quirket import Circuit, trust
+    from quirket.bench import Bench, apply_drives
+    from quirket.blocks import Resistor
+    from quirket.results import save
+    from quirket.viewer.server import serve
+    from quirket.viewer.session import open_result
+
+    c = Circuit("t")
+    c.add(Resistor("R1", a="A", b="B", r=50.0))
+    apply_drives(c, Bench.from_config("x", {"drive": {"A": {"rf": 1e9, "dbm": -30}, "B": {"load": 50}}}), 1e-6)
+    f = tmp_path / "r.qres"
+    save(c.run(1e-6), f)
+    srv, url = serve(open_result(f), port=0, open_browser=False, block=False, path=str(f))
+    try:
+        page.goto(url + f"?key={trust.key()}")
+        for _ in range(100):
+            if page.evaluate("typeof S !== 'undefined' && S.rows && S.rows.length > 1"):
+                break
+            page.wait_for_timeout(100)
+        assert page.evaluate("S.rows.map(r => r.net)") == ["rf:A", "rf:B"]
+    finally:
+        srv.shutdown()

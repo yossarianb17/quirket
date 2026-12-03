@@ -15,6 +15,9 @@ before a frequency-domain test reads its state. Nothing here knows a board. Exam
     DATA = {bits = "1011 0010", rate = 1e6, high = 3.3}     # NRZ bits (or prbs = n)
     RXD = {uart = "48 65 6c", baud = 115200, high = 3.3}    # 8N1 bytes, hex (or prbs = n)
 
+    ANT = {rf = 2.4e9, dbm = -60}                           # an RF generator (dbm may be (t, dBm) points)
+    OUT = {load = 50}                                       # a matched load, in ohms
+
     [bench.band_L.params.U5]           # part settings for this bench only
     gain_db = 12
 
@@ -33,13 +36,15 @@ Decision: vault/Milestones/M7-app/Decisions/App - RF board import.md (test bench
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 from itertools import pairwise
 
 from quirket.digital.uart import prbs_bytes, uart_frame
 
-WAVE_KEYS = ("dc", "pwl", "clock", "bits", "uart")
+WAVE_KEYS = ("dc", "pwl", "clock", "bits", "uart", "rf", "load")
+RF_OFF = -200.0  # dBm, drawn for a generator that is off
 BENCH_KEYS = {"drive", "params", "fixture", "stimulus", "settle", "stop", "doc", "test"}
 
 
@@ -96,6 +101,8 @@ def lanes(drive: dict, stop: float, max_points: int = 4000) -> list[dict]:
             out.append({"net": net, "kind": kind, "error": str(e)})
             continue
         row = {"net": net, "kind": kind}
+        if kind in ("rf", "load"):
+            row["unit"] = "dBm" if kind == "rf" else "ohm"
         if len(pts) > max_points:
             vs = [v for _t, v in pts]
             row.update(dense=True, lo=min(vs), hi=max(vs), t0=pts[1][0] if len(pts) > 1 else 0.0)
@@ -160,6 +167,8 @@ def waveform(spec, stop: float, where: str = "drive") -> list[tuple[float, float
     if len(kind) != 1:
         raise ValueError(f"{where}: give exactly one of {list(WAVE_KEYS)}")
     kind = kind[0]
+    if kind in ("rf", "load"):
+        return _rf_points(spec, kind, where)
     high = _f(spec.get("high", 3.3), f"{where} high")
     low = _f(spec.get("low", 0.0), f"{where} low")
     delay = _f(spec.get("delay", 0.0), f"{where} delay")
@@ -205,6 +214,33 @@ def waveform(spec, stop: float, where: str = "drive") -> list[tuple[float, float
     return _nrz(bits, rate, high, low, delay, rise)
 
 
+def _rf_points(spec, kind, where) -> list[tuple[float, float]]:
+    """(t, dBm) points of an RF generator, or a load's ohms: checked, as lanes draw them."""
+    extra = set(spec) - ({"rf", "dbm", "z0"} if kind == "rf" else {"load"})
+    if extra:
+        raise ValueError(f"{where}: {kind} has no setting {sorted(extra)}")
+    z0 = _f(spec.get("z0", 50.0) if kind == "rf" else spec["load"], where)
+    if not (z0 > 0 and math.isfinite(z0)):
+        raise ValueError(f"{where}: ohms must be more than 0")
+    if kind == "load":
+        return [(0.0, z0)]
+    carriers = [_f(f, where) for f in (spec["rf"] if isinstance(spec["rf"], list) else [spec["rf"]])]
+    if not carriers or not all(f > 0 and math.isfinite(f) for f in carriers):
+        raise ValueError(f"{where}: rf takes a carrier frequency in Hz, more than 0")
+    if "dbm" not in spec:
+        raise ValueError(f"{where}: rf needs dbm = ... (its power)")
+    d = spec["dbm"]
+    try:
+        pts = [(_f(t, where), _f(p, where)) for t, p in d] if isinstance(d, list) else [(0.0, _f(d, where))]
+    except TypeError:
+        raise ValueError(f"{where}: dbm takes a number or [time, dBm] points") from None
+    if not pts or any(b[0] < a[0] for a, b in pairwise(pts)):
+        raise ValueError(f"{where}: dbm times must rise")
+    if any(math.isnan(p) or p == math.inf or not math.isfinite(t) for t, p in pts):
+        raise ValueError(f"{where}: dbm must be a number")
+    return [(t, max(p, RF_OFF)) for t, p in pts]
+
+
 def _hex(x, where) -> bytes:
     if isinstance(x, list):
         return bytes(int(v) for v in x)
@@ -241,10 +277,22 @@ def apply_drives(circuit, bench: Bench, stop: float, copper=None) -> list[str]:
             doms.setdefault(net, set()).add("analog")  # copper: an analog node
         if net not in doms:
             raise ValueError(f"{where}: no net {net!r} in the circuit")
-        if "rf" in doms[net]:
-            raise ValueError(f"{where}: {net} is an RF net; drive a control or supply net")
-        pts = waveform(spec, stop, where)
         name = "BENCH_" + re.sub(r"\W", "_", net0)
+        if isinstance(spec, dict) and ("rf" in spec or "load" in spec):
+            from quirket.rf.blocks import RFLoad, RFSource
+
+            pts = waveform(spec, stop, where)
+            if "rf" in spec:
+                f = spec["rf"]
+                circuit.add(RFSource(name, out=net, f=f if isinstance(f, list) else float(f), z0=float(spec.get("z0", 50.0)),
+                                     p_dbm=[(t, None if p <= RF_OFF else p) for t, p in pts]))
+            else:
+                circuit.add(RFLoad(name, inp=net, z0=float(spec["load"])))
+            added.append(name)
+            continue
+        if "rf" in doms[net]:
+            raise ValueError(f"{where}: {net} is an RF net; give it rf = ... or load = ..., or drive a control or supply net")
+        pts = waveform(spec, stop, where)
         if doms[net] == {"digital"}:
             hi = max(v for _t, v in pts) or 1.0
             lv = [int(v > 0.5 * hi) for _t, v in pts]

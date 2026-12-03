@@ -1328,7 +1328,7 @@ function poll(id){
 function fmtA(a){ return fmt(a) + "A"; }
 let stateSel = {};  // run id -> the board state shown
 function stateHead(s){
-  if (!s.bench || s.results) return "";  // a user test shows its own bench line
+  if (!s.bench || s.results || s.t_s === undefined) return s.bench && !s.results ? `<p class="note">Test bench <b>${esc(s.bench)}</b>.</p>` : "";  // a user test shows its own bench line
   const st = Object.entries(s.state || {}).map(([k, v]) => `${esc(k)} ${esc(v)}`).join(", ");
   return `<p class="note">Board state from test bench <b>${esc(s.bench)}</b> at ${fmt(s.t_s)}s${st ? `: ${st}` : ""}.</p>
     ${(s.changing || []).length ? `<p class="note" style="color:var(--k-needs)">Still switching at this time: ${s.changing.map(esc).join(", ")}. The result uses a part-way state; mark a later time for a settled one.</p>` : ""}`;
@@ -1591,7 +1591,7 @@ window.addEventListener("message", e => {
 let rfFocus = false;
 function showViewer(){
   const v = $("viewer"); if (!v) return;
-  v.innerHTML = `<iframe src="/?run=${encodeURIComponent(viewerRun)}" title="Waveform and board viewer" style="width:100%;height:78vh;border:1px solid var(--line);border-radius:8px;margin-top:10px;background:var(--bg)"></iframe>`;
+  v.innerHTML = `<div class="row"><a class="btn" id="fullview" target="_blank" href="/?run=${encodeURIComponent(viewerRun)}" style="text-decoration:none">Open in a full window</a></div><iframe src="/?run=${encodeURIComponent(viewerRun)}" title="Waveform and board viewer" style="width:100%;height:78vh;border:1px solid var(--line);border-radius:8px;margin-top:10px;background:var(--bg)"></iframe>`;
 }
 function runInspector(){
   const r = RUNS.find(x => x.id === selRun);

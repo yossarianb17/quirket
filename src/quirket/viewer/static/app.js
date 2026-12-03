@@ -1998,10 +1998,17 @@ async function openData(keep = []) {
   $("split-rf").classList.toggle("off", !S.info.rf);
   if (S.info.rf) setupSnapControls();
   const view = (S.info.meta && S.info.meta.view) || {};
+  const chosen = keep.length > 0 || !!view.nets || new URLSearchParams(location.search).has("nets");
   if (!keep.length && view.nets) keep = view.nets.map((net) => ({ net }));
   if (!keep.length && S.info.rf) keep = S.info.nets.filter((n) => n.kind === "rf" && n.pins.some((p) => S.info.rf.ports.includes(p.split(".")[0]))).map((n) => ({ net: n.name }));
+  if (!chosen) {  // show what happens in the run, not an empty plot
+    const moving = S.info.nets.filter((n) => n.kind === "analog" && n.board && n.vmax - n.vmin > 0.01)
+      .sort((p, q) => (q.vmax - q.vmin) - (p.vmax - p.vmin)).slice(0, 6);
+    keep = keep.concat(moving.map((n) => ({ net: n.name })));
+  }
   if (typeof view.a === "number") S.cursorA = view.a;
   if (view.board && S.board) setBoardMode(view.board);
+  else if (S.info.rf && S.board && !chosen) setBoardMode("rf");
   for (const k of keep) {
     if (!netEntry(k.net) && !(S.info.rf && S.info.rf.base[k.net]) && !(k.net.startsWith("i:") && S.info.currents.includes(k.net.slice(2)))) continue;
     await addRow(k.net);
