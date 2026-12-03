@@ -111,7 +111,7 @@ class ViewerData:
                          "board": n in on_board, "vmin": _r(col.min()), "vmax": _r(col.max())})
         for n in sorted(self._digital - set(self._analog)):
             nets.append({"name": n, "kind": "digital", "pins": groups.get(n, []),
-                         "board": n in on_board})
+                         "board": n in on_board, "changes": len(res.d(n).events)})
         if "GND" in on_board:  # the reference node is not a recorded column but is on boards
             nets.insert(0, {"name": "GND", "kind": "analog", "pins": groups.get("GND", []),
                             "board": True, "vmin": 0.0, "vmax": 0.0})

@@ -235,3 +235,68 @@ def test_a_test_is_written_run_and_kept_in_the_app(page, tmp_path):
         assert errors == []
     finally:
         srv.shutdown()
+
+
+def test_a_run_opens_with_its_rf_path_and_moving_signals_shown(page, tmp_path):
+    from quirket import Circuit, trust
+    from quirket.bench import Bench, apply_drives
+    from quirket.blocks import Resistor
+    from quirket.results import save
+    from quirket.viewer.server import serve
+    from quirket.viewer.session import open_result
+
+    c = Circuit("t")
+    c.add(Resistor("R1", a="A", b="B", r=50.0))
+    apply_drives(c, Bench.from_config("x", {"drive": {"A": {"rf": 1e9, "dbm": -30}, "B": {"load": 50}}}), 1e-6)
+    f = tmp_path / "r.qres"
+    save(c.run(1e-6), f)
+    srv, url = serve(open_result(f), port=0, open_browser=False, block=False, path=str(f))
+    try:
+        page.goto(url + f"?key={trust.key()}")
+        for _ in range(100):
+            if page.evaluate("typeof S !== 'undefined' && S.rows && S.rows.length > 1"):
+                break
+            page.wait_for_timeout(100)
+        assert page.evaluate("S.rows.map(r => r.net)") == ["rf:A", "rf:B"]
+    finally:
+        srv.shutdown()
+
+
+def test_rf_view_shows_the_control_signals_too(page, tmp_path):
+    """Colouring a board by RF power keeps the other signals on the plot visible on it, brighter
+    the higher they are; a digital net that changes opens on the plot like an analog one."""
+    from quirket import trust
+    from quirket.project import load
+    from quirket.viewer.server import serve
+    from quirket.viewer.session import open_result
+
+    f = tmp_path / "quirket.toml"
+    f.write_text(f"""
+[board]
+netlist = "{(MINI / 'mini.net').as_posix()}"
+pcb = "{(MINI / 'mini.kicad_pcb').as_posix()}"
+[run]
+stop = 1e-6
+bench = "b"
+[bench.b.drive]
+SIG = {{ pwl = [[0, 0], [0.5e-6, 0], [0.501e-6, 3.3]] }}
+""")
+    load(f).run(save_to=tmp_path / "result.qres")
+    srv, url = serve(open_result(tmp_path / "result.qres"), port=0, open_browser=False, block=False,
+                     path=str(tmp_path / "result.qres"))
+    try:
+        page.goto(url + f"?key={trust.key()}")
+        for _ in range(100):
+            if page.evaluate("typeof S !== 'undefined' && !!S.board && S.rows && S.rows.length > 0"):
+                break
+            page.wait_for_timeout(100)
+        assert page.evaluate("S.rows.some(r => r.net === 'SIG')")
+        at = "(async t => {{ S.cursorA = t; setBoardMode('rf'); await loadValues(); const k = Object.keys(S.board.board_to_sim).find(n => S.board.board_to_sim[n] === 'SIG'); return netStyle(k); }})({})"
+        low, high = page.evaluate(at.format("0.2e-6")), page.evaluate(at.format("0.9e-6"))
+        own = page.evaluate("S.rows.find(r => r.net === 'SIG').color")
+        assert low["lit"] and high["lit"] and low["color"] == high["color"] == own
+        assert high["alpha"] > 0.9 and 0.2 < low["alpha"] < 0.5
+        page.evaluate("S.info.nets.push({name: 'D', kind: 'digital'}); S.rows.push({net: 'D', kind: 'digital'})")
+        assert [page.evaluate(f"rowLevel(S.rows[S.rows.length - 1], {v})") for v in (0, 1, "'Z'")] == [0, 1, 0.5]
+    finally:
+        srv.shutdown()

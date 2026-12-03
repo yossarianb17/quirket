@@ -17,8 +17,11 @@ const KINDS = {
   bits: {label: "Bits", fields: [["bits", "Bits (or prbs N)", ""], ["rate", "Rate", "bit/s"], ["high", "High", "V"], ["delay", "Delay", "s"]],
     make: () => ({bits: "10110010", rate: 1e6, high: 3.3})},
   uart: {label: "UART", fields: [["uart", "Bytes, hex (or prbs N)", ""], ["baud", "Baud", ""], ["high", "High", "V"], ["delay", "Delay", "s"]],
-    make: () => ({uart: "48 69", baud: 115200, high: 3.3, delay: 5e-6})}};
-const TEXT_FIELDS = new Set(["bits", "uart", "pwl"]);
+    make: () => ({uart: "48 69", baud: 115200, high: 3.3, delay: 5e-6})},
+  rf: {label: "RF signal", fields: [["rf", "Carrier", "Hz"], ["dbm", "Power, dBm (or t, dBm; t, dBm)", ""], ["z0", "Source ohms", ""]],
+    make: () => ({rf: 1e9, dbm: -30})},
+  load: {label: "RF load", fields: [["load", "Ohms", ""]], make: () => ({load: 50})}};
+const TEXT_FIELDS = new Set(["bits", "uart", "pwl", "dbm"]);
 const clone = x => JSON.parse(JSON.stringify(x ?? null));
 
 /* numbers as people type them: 10u, 10 µs, 1.5k, 2 MHz, 3.3 V, 1e-6 */
@@ -41,7 +44,7 @@ function kindOf(spec){
     const [a, b, c] = spec.pwl;
     if (+a[0] === 0 && +a[1] === +b[1] && +c[0] > +b[0]) return "step";
   }
-  return ["dc", "pwl", "clock", "bits", "uart"].find(k => k in spec) || "dc";
+  return ["dc", "pwl", "clock", "bits", "uart", "rf", "load"].find(k => k in spec) || "dc";
 }
 function rowOf(net, spec){
   const kind = kindOf(spec);
@@ -210,6 +213,8 @@ function driveForm(d){
 function fieldText(r, f, unit){
   const s = r.spec;
   if (f === "pwl") return (s.pwl || []).map(([t, v]) => `${siT(t)}, ${+(+v).toPrecision(6)}`).join("; ");
+  if (f === "dbm") return Array.isArray(s.dbm) ? s.dbm.map(([t, v]) => `${siT(t)}, ${v}`).join("; ") : String(s.dbm ?? "");
+  if (f === "rf" && Array.isArray(s.rf)) return s.rf.map(x => si(x, "Hz")).join(", ");
   if ((f === "bits" || f === "uart") && "prbs" in s) return `prbs ${s.prbs}`;
   if (s[f] === undefined) return "";
   return TEXT_FIELDS.has(f) ? String(s[f]) : si(s[f], unit);
@@ -221,13 +226,24 @@ function setField(r, f, txt){
     if (!pts.length || pts.some(p => p.length !== 2 || p.some(isNaN))) return false;
     s.pwl = pts; return true;
   }
+  if (f === "dbm"){
+    const one = parseSI(txt);
+    if (!isNaN(one)){ s.dbm = one; return true; }
+    const pts = txt.split(";").map(x => x.trim()).filter(Boolean).map(x => x.split(/[,\s]+/).filter(Boolean).map(parseSI));
+    if (!pts.length || pts.some(p => p.length !== 2 || p.some(isNaN))) return false;
+    s.dbm = pts; return true;
+  }
+  if (f === "rf" && txt.includes(",")){
+    const fs = txt.split(",").map(parseSI); if (fs.some(isNaN)) return false;
+    s.rf = fs; return true;
+  }
   if (f === "bits" || f === "uart"){
     const m = txt.match(/^prbs\s*(\d+)$/i);
     if (m){ s.prbs = +m[1]; if (!(f in s)) s[f] = ""; }  // the kind's key stays: it names the kind
     else { delete s.prbs; s[f] = txt; }
     return true;
   }
-  if (!txt){ if (["dc", "clock", "rate", "baud", "from", "to", "at"].includes(f)) return false; delete s[f]; return true; }
+  if (!txt){ if (["dc", "clock", "rate", "baud", "from", "to", "at", "rf", "load"].includes(f)) return false; delete s[f]; return true; }
   const v = parseSI(txt); if (isNaN(v)) return false;
   s[f] = v; return true;
 }
@@ -266,12 +282,13 @@ function drawTimeline(d = draft(), pv = BS.pv[BS.sel] || {}, readOnly = false){
       s += `<line x1="${L}" y1="${yv(ln.lo)}" x2="${x(ln.t0)}" y2="${yv(ln.lo)}" class="wave"/><rect x="${x(ln.t0)}" y="${yv(ln.hi)}" width="${Math.max(1, W - R - x(ln.t0))}" height="${Math.max(1, yv(ln.lo) - yv(ln.hi))}" class="dense"/>`;
       return;
     }
-    const pts = ln.pts || [], vs = pts.map(p => p[1]), lo = Math.min(0, ...vs), hi = Math.max(...vs, lo + 1e-12);
+    if (ln.unit === "ohm"){ s += `<text x="${L + 4}" y="${y0 + 18}" class="ax">${esc(ln.pts[0][1])} ohm to ground</text>`; return; }
+    const pts = ln.pts || [], vs = pts.map(p => p[1]), lo = ln.unit ? Math.min(...vs) - 10 : Math.min(0, ...vs), hi = Math.max(...vs, lo + 1e-12);
     const yv = v => y1 - (v - lo) / (hi - lo) * (y1 - y0 - 4);
     const xy = pts.filter(p => p[0] <= stop).map(p => `${x(p[0]).toFixed(1)},${yv(p[1]).toFixed(1)}`);
     const last = pts.filter(p => p[0] <= stop).pop() || pts[0];
     if (last) xy.push(`${x(stop).toFixed(1)},${yv(last[1]).toFixed(1)}`);
-    s += `<polyline points="${xy.join(" ")}" class="wave"/><text x="${W - R - 2}" y="${y0 + 8}" text-anchor="end" class="ax">${esc(si(hi, "V"))}</text>`;
+    s += `<polyline points="${xy.join(" ")}" class="wave"/><text x="${W - R - 2}" y="${y0 + 8}" text-anchor="end" class="ax">${esc(ln.unit ? `${hi} ${ln.unit}` : si(hi, "V"))}</text>`;
     let lastX = -1e9;
     for (const [t, lab] of ln.labels || []){ const X = x(t); if (t > stop || X - lastX < 34) continue; lastX = X;
       s += `<text x="${X + 2}" y="${y0 + 8}" class="blab">${esc(lab)}</text>`; }
@@ -324,7 +341,8 @@ function drawSparks(){
     if (!ln){ svg.innerHTML = ""; return; }
     if (ln.error){ svg.innerHTML = `<text x="2" y="16" class="lerr">error</text>`; return; }
     if (ln.dense){ svg.innerHTML = `<rect x="${2 + ln.t0 / stop * 116}" y="4" width="${116 - ln.t0 / stop * 116}" height="18" class="dense"/>`; return; }
-    const vs = ln.pts.map(p => p[1]), lo = Math.min(0, ...vs), hi = Math.max(...vs, lo + 1e-12);
+    if (ln.unit === "ohm"){ svg.innerHTML = ""; return; }
+    const vs = ln.pts.map(p => p[1]), lo = ln.unit ? Math.min(...vs) - 10 : Math.min(0, ...vs), hi = Math.max(...vs, lo + 1e-12);
     const pts = ln.pts.filter(p => p[0] <= stop).map(p => `${(2 + p[0] / stop * 116).toFixed(1)},${(23 - (p[1] - lo) / (hi - lo) * 19).toFixed(1)}`);
     const last = ln.pts.filter(p => p[0] <= stop).pop(); if (last) pts.push(`118,${(23 - (last[1] - lo) / (hi - lo) * 19).toFixed(1)}`);
     svg.innerHTML = `<polyline points="${pts.join(" ")}" class="wave"/>`;

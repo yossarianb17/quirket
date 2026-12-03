@@ -72,3 +72,33 @@ def test_benches_are_read_and_picked_from_the_project_config():
         benches({"bench": {"c": {"drives": {}}}})
     with pytest.raises(ValueError, match="no bench 'z'"):
         pick(cfg, "z")
+
+
+def test_a_bench_feeds_an_rf_signal_through_the_board():
+    from quirket.bench import Bench, apply_drives, lanes
+    from quirket.blocks import Resistor
+    from quirket.core.circuit import Circuit
+
+    drive = {"A": {"rf": 1e9, "dbm": [[0, -30], [1e-6, -30], [1.1e-6, -20]]}, "B": {"load": 50}}
+    b = Bench.from_config("x", {"drive": drive})
+    assert b.last_event() == pytest.approx(1.1e-6)
+    assert [(r["kind"], r["unit"]) for r in lanes(drive, 2e-6)] == [("rf", "dBm"), ("load", "ohm")]
+    c = Circuit("t")
+    c.add(Resistor("R1", a="A", b="B", r=50.0))
+    assert len(apply_drives(c, b, 2e-6)) == 2
+    r = c.run(2e-6)
+    # 50 ohm source, 50 ohm in series, 50 ohm load: two thirds of the matched voltage
+    want = 20 * np.log10(2 / 3)
+    assert float(r.rf.dbm("B").at(0.5e-6)) == pytest.approx(-30 + want, abs=0.01)
+    assert float(r.rf.dbm("B").at(1.9e-6)) == pytest.approx(-20 + want, abs=0.01)
+
+
+@pytest.mark.parametrize("spec, why", [
+    ({"rf": 1e9}, "needs dbm"), ({"rf": 0, "dbm": 0}, "carrier"), ({"rf": 1e9, "dbm": "x"}, "not a number"),
+    ({"rf": 1e9, "dbm": [[1, 0], [0, 0]]}, "must rise"), ({"load": 0}, "ohms"), ({"load": 50, "dc": 1}, "exactly one"),
+    ({"rf": 1e9, "dbm": 0, "power": 3}, "no setting")])
+def test_a_wrong_rf_drive_says_why(spec, why):
+    from quirket.bench import Bench
+
+    with pytest.raises(ValueError, match=why):
+        Bench.from_config("x", {"drive": {"A": spec}})
