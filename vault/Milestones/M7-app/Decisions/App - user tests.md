@@ -28,6 +28,16 @@ confirmed: partly
   built-ins as examples: "1 yes 2 yes"); details: Claude, confirmed: no
 - **Supersedes:** none
 
+## 2026-12-03: starter tests are skeletons, never tied to a board
+
+- **What:** anything Quirket ships to start a test from is a skeleton: the shape of a kind of
+  test, with the user's nets, signals, limits and judgement left to fill in. It names no board,
+  net, band or pass limit, and is not a finished test.
+- **Why:** a finished example carries one board's way of working into the app.
+- **Who decided:** Sam ("they should not be in any way. the examples could have skeletons for
+  how to build a type of test, but can't be fully implemented")
+- **Supersedes:** "the seven built-in tests as examples" above, as finished tests
+
 ## History
 | date | decision | replaced because | who |
 |---|---|---|---|
