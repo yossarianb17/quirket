@@ -348,12 +348,12 @@ def solver_options(rcfg: dict) -> dict:
 
 def _rel(entry, sys_root: Path, proj_root: Path):
     """A [blocks] entry written relative to the system file, made relative to the project."""
-    import os
+    from quirket.paths import relative
 
     def fix(spec):
         where, _, cls = spec.rpartition(":")
         if where.endswith(".py"):
-            where = os.path.relpath((sys_root / where).resolve(), proj_root)
+            where = relative(sys_root / where, proj_root)
         return f"{where}:{cls}"
 
     if isinstance(entry, str):
@@ -362,7 +362,7 @@ def _rel(entry, sys_root: Path, proj_root: Path):
     if "block" in out:
         out["block"] = fix(out["block"])
     if "touchstone" in out:
-        out["touchstone"] = os.path.relpath((sys_root / out["touchstone"]).resolve(), proj_root)
+        out["touchstone"] = relative(sys_root / out["touchstone"], proj_root)
     return out
 
 

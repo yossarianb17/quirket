@@ -295,9 +295,9 @@ class Workspace:
         self.path.write_text(text, encoding="utf-8")
 
     def _rel(self, p: Path) -> str:
-        import os
+        from quirket.paths import relative
 
-        return Path(os.path.relpath(Path(p).resolve(), self.root)).as_posix()
+        return relative(p, self.root)
 
     def add_board(self, source, name: str | None = None) -> dict:
         """Import a board: a project folder or quirket.toml, a .kicad_pro, a .net, or a

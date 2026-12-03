@@ -409,6 +409,18 @@ def test_a_manifest_that_cannot_be_saved_does_not_hang_the_run(app, monkeypatch)
     assert m["status"] == "done" and "held" in m["save_error"] and "result.qres" in m["files"]
 
 
+def test_a_path_on_another_drive_is_written_in_full(tmp_path, monkeypatch):
+    from quirket import paths
+
+    assert paths.relative(tmp_path / "a" / "x.net", tmp_path / "b") == "../a/x.net"
+
+    def other_drive(p, base):
+        raise ValueError("path is on mount 'D:', start on mount 'C:'")
+
+    monkeypatch.setattr(paths.os.path, "relpath", other_drive)
+    assert paths.relative(tmp_path / "x.net", tmp_path) == (tmp_path / "x.net").resolve().as_posix()
+
+
 def test_json_files_are_replaced_whole_and_retried(tmp_path, monkeypatch):
     from quirket.app import store
 

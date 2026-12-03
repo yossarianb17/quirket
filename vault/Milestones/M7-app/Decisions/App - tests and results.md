@@ -38,7 +38,8 @@ confirmed: no
     (`core/progress.py`), not from a replaced `Engine.run`. A watcher that fails is dropped.
   - The end status is shown only after its manifest is saved. If saving fails, the app still
     shows how the run ended and says the save failed.
-  - A block's source path in the model always uses `/`.
+  - A block's source path in the model always uses `/`. A file on another drive than the
+    project is written with its full path (`quirket/paths.py`; found by the Windows CI job).
 - **Why:** two processes shared small files that one rewrote while the other read them. Windows
   refuses that: 1 of 20 rev C runs failed on `_progress.json`, and a test run stayed "running".
   Considered: retrying the file access (hides the sharing), a socket (a port to guard, nothing
