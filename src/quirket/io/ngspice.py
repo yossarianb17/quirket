@@ -90,7 +90,18 @@ def sparams(circuit, nodes: list[str], f_start: float, f_stop: float, points: in
         raise ValueError(f"sweep {sweep!r}: lin or dec")
     if not hasattr(circuit, "_elements"):
         circuit._elaborate()  # a circuit not yet run or swept
-    base = circuit.spice()
+    from quirket.core.elements import RFPort
+
+    at_ports = {frozenset({"GND" if n in GROUND else n, "GND"}) for n in nodes}
+    replaced = [e for e in circuit._elements if isinstance(e, RFPort) and e.active
+                and frozenset("GND" if n in GROUND else n for n in e.nodes) in at_ports]
+    for e in replaced:  # the port replaces an RF source or load on its net, as in Quirket
+        e.active = False
+    try:
+        base = circuit.spice()
+    finally:
+        for e in replaced:
+            e.active = True
     s, freqs = None, None
     for j in range(len(nodes)):
         extra = []

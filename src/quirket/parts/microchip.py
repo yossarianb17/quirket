@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
+
 from quirket.core.block import Analog, Block, Digital, Param
 
 # TQFP-100 pin numbers (see the model note for the source table)
@@ -219,3 +221,107 @@ class ATmega2560(Block):
         pick = {f"USART{i}": u for i, u in enumerate(self.usart)}
         pick.update({f"SOFT{i}": u for i, u in enumerate(self.soft)})
         return [pick[name] for name in self.channel_order]
+
+
+# ATmega328P -----------------------------------------------------------------------------------
+# Atmel-42735B (ATmega328/P datasheet, 11/2016). Model note: vault/Shared/Models/ATmega328P.md.
+PINS_TQFP32 = {
+    "PD3": "1", "PD4": "2", "PD5": "9", "PD6": "10", "PD7": "11", "PD0": "30", "PD1": "31",
+    "PD2": "32", "PB0": "12", "PB1": "13", "PB2": "14", "PB3": "15", "PB4": "16", "PB5": "17",
+    "PC0": "23", "PC1": "24", "PC2": "25", "PC3": "26", "PC4": "27", "PC5": "28",
+}
+
+
+def atmega328_max_clock(vcc: float) -> float:
+    """Highest safe clock (Hz) at supply ``vcc``: the speed grade, linear between 4 MHz at
+    1.8 V, 10 MHz at 2.7 V and 20 MHz at 4.5 V (Atmel-42735B features list, p.1; the speed
+    grade figure in Sec. 32.3 draws the same corners)."""
+    pts = [(1.8, 4e6), (2.7, 10e6), (4.5, 20e6)]
+    if vcc < pts[0][0]:
+        return 0.0
+    if vcc >= pts[-1][0]:
+        return pts[-1][1]
+    return float(np.interp(vcc, [v for v, _ in pts], [f for _, f in pts]))
+
+
+def twi_bit_rate(f_cpu: float, scl_hz: float, prescaler: int = 1) -> tuple[int, float]:
+    """TWBR for an SCL rate and the rate it gives: SCL = f_cpu / (16 + 2 TWBR prescaler)
+    (Atmel-42735B Sec. 26.5.2, the TWI bit-rate generator)."""
+    twbr = max(0, min(255, round((f_cpu / scl_hz - 16) / (2 * prescaler))))
+    return twbr, f_cpu / (16 + 2 * twbr * prescaler)
+
+
+class ATmega328P(Block):
+    """ATmega328P, TQFP-32, behavioural at its pins: port pins driven by Python firmware, and
+    the TWI (I2C) controller on PC4 (SDA) / PC5 (SCL).
+
+    ``firmware`` is ``async def fw(mcu)``. It may call ``mcu.out(pin, level)`` (0, 1, or
+    'input' for a released pin), ``mcu.read(pin)``, ``await mcu.wait(seconds)``,
+    ``mcu.twi_init(scl_hz)`` and ``await mcu.twi.write(address, data)`` /
+    ``read`` / ``write_read`` (see :class:`quirket.digital.i2c.I2CController`). The CPU is not
+    emulated, so the firmware's own timing is what the Python code awaits.
+    """
+
+    category = "mcu"
+
+    VCC = Analog(number="4")
+    GND = Analog(number="3")
+    AVCC = Analog(number="18")
+    AREF = Analog(number="20")
+    ADC6 = Analog(number="19")
+    ADC7 = Analog(number="22")
+    XTAL1 = Analog(number="7")
+    XTAL2 = Analog(number="8")
+    RESET = Digital(number="29")
+    PD3 = Digital(out=True, number="1")
+    PD4 = Digital(out=True, number="2")
+    PD5 = Digital(out=True, number="9")
+    PD6 = Digital(out=True, number="10")
+    PD7 = Digital(out=True, number="11")
+    PD0 = Digital(out=True, number="30")
+    PD1 = Digital(out=True, number="31")
+    PD2 = Digital(out=True, number="32")
+    PB0 = Digital(out=True, number="12")
+    PB1 = Digital(out=True, number="13")
+    PB2 = Digital(out=True, number="14")
+    PB3 = Digital(out=True, number="15")
+    PB4 = Digital(out=True, number="16")
+    PB5 = Digital(out=True, number="17")
+    PC0 = Digital(out=True, number="23")
+    PC1 = Digital(out=True, number="24")
+    PC2 = Digital(out=True, number="25")
+    PC3 = Digital(out=True, number="26")
+    PC4 = Digital(out=True, number="27")
+    PC5 = Digital(out=True, number="28")
+
+    f_cpu = Param(16e6, "Hz", "CPU clock (from the crystal or oscillator on XTAL1)")
+    i_cc = Param(5e-3, "A", "supply current (assumption: Sec. 32 typical figures were not in "
+                 "the copy read; give a measured or datasheet value)")
+    twi_rate = Param(100e3, "Hz", "TWI SCL rate set at reset (firmware may call twi_init)")
+    firmware = Param(None, "", "async callable(mcu) run from t = 0")
+
+    def build(self, b):
+        b.isource(self.VCC, self.GND, self.i_cc)
+
+    def out(self, name: str, level):
+        """Drive a port pin: 0, 1, or 'input' (released, high impedance)."""
+        self.pin(name).set("Z" if level == "input" else int(level))
+
+    def read(self, name: str):
+        return self.pin(name).value
+
+    def wait(self, seconds: float):
+        return self.delay(seconds)
+
+    def twi_init(self, scl_hz: float, prescaler: int = 1) -> float:
+        """Set the TWI bit rate as the hardware would (TWBR rounding); returns the SCL rate."""
+        self.twbr, rate = twi_bit_rate(self.f_cpu, scl_hz, prescaler)
+        self.twi.rate = rate
+        return rate
+
+    async def process(self):
+        from quirket.digital.i2c import I2CController
+
+        self.twi = I2CController(self, self.PC5, self.PC4, self.twi_rate)
+        if self.firmware is not None:
+            await self.firmware(self)

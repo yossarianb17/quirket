@@ -143,3 +143,8 @@ One row per decision, appended, never rewritten. Detail lives in the milestone's
 | 2026-12-03 | M7-app | tests | `quirket test` runs a project's test from the command line; `quirket import PROJECT` reports the project's own mapping | [[App - outside board trial]] | Claude, confirmed: no |
 | 2026-12-03 | M7-app | verify | Verify S-parameters takes ngspice .ac as the reference | [[App - outside board trial]] | Claude, confirmed: no |
 | 2026-12-03 | M7-app | parts | Capacitor ESL/ESR, inductor Rs/Cp/Rp; AirCoil and ToroidCoil from their winding | [[App - outside board trial]] | Claude, confirmed: no |
+| 2026-12-03 | M7-app | parts | I2C bus module; Si5351A, ATmega328P, AP1117 blocks; core Regulator element | [[App - outside board trial]] | Claude, confirmed: no |
+| 2026-12-03 | M7-app | rf | An RF source may give each tone its own level (per-tone amplitude) | [[App - outside board trial]] | Claude, confirmed: no |
+| 2026-12-03 | M7-app | rf | S-parameter ports replace RF terminations on their own net (Quirket and ngspice) | [[App - outside board trial]] | Claude, confirmed: no |
+| 2026-12-03 | M7-app | engine | Nets with no DC path tied through 1 Gohm; regulator outputs are rails | [[App - outside board trial]] | Claude, confirmed: no |
+| 2026-12-03 | M7-app | import | Oscillator modules classed with crystals; value-less R/C/L flagged "no value" | [[App - outside board trial]] | Claude, confirmed: no |

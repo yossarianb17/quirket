@@ -84,6 +84,23 @@ def sparams(circuit, freqs, ports, z0=50.0, gmin=1e-12, unknown_tol_db=None) -> 
     pairs = [_pair(p) for p in ports]
     for p, q in pairs:
         _ix(index, p), _ix(index, q)
-    net = _sparams(engine, index, freqs, pairs, _as_z0(z0, len(pairs)), x_op, unknown_tol_db)
+    # A measurement port takes the place of an RF source or load on the same net (as a VNA
+    # cable replaces the generator at that connector); RF terminations elsewhere stay.
+    from quirket.core import elements as E
+
+    def key(a, b):
+        g = {"GND" if x in E.GROUND else x for x in (a, b)}
+        return frozenset(g)
+
+    at_ports = {key(p, q) for p, q in pairs}
+    replaced = [e for e in engine.el if isinstance(e, E.RFPort) and e.active
+                and key(*e.nodes) in at_ports]
+    for e in replaced:
+        e.active = False
+    try:
+        net = _sparams(engine, index, freqs, pairs, _as_z0(z0, len(pairs)), x_op, unknown_tol_db)
+    finally:
+        for e in replaced:
+            e.active = True
     net.name = f"{circuit.name}[{','.join(p for p, _ in pairs)}]"
     return net

@@ -71,12 +71,84 @@ Each gap below was fixed in Quirket, with a test, rather than worked around.
 - **Who decided:** Claude, confirmed: no
 - **Supersedes:** none
 
+## 2026-12-03: second trial, a mixed-signal board: I2C, clock synthesiser, MCU, regulator
+
+Sam (2026-12-03): "we need something that contains digital, analog, and rf mixed behavior."
+The board was a published GPL-3 KiCad 5 design (MCU programs a clock synthesiser over I2C,
+whose outputs go through LC low-pass filters to SMA jacks, powered by an LDO). Its files, the
+port of its firmware and its results stay in the project files.
+
+- **What:** new general parts and modules, each with a model note and tests:
+  `quirket.digital.i2c` (controller and target on open-drain pins, clock stretching, repeated
+  START, transfer logs; UM10204 timing), `Si5351A` ([[Si5351A]]: AN619 register decode, outputs
+  as square-wave harmonics on listed RF tones), `ATmega328P` ([[ATmega328P]]: TQFP-32 pins,
+  Python firmware, TWI with the TWBR rounding), `AP1117-xx` ([[AP1117]]) on a new core
+  `Regulator` element (min(Vnom, Vin - Vdrop), output current drawn from the input).
+- **Why:** none of these existed; a board that is digital, analog and RF at once needs a bus
+  between blocks, a part whose RF output follows digital state, and a supply that is not a bench
+  source.
+- **Evidence:** `tests/test_mixed_signal_parts.py`: regulator vs ngspice (1e-4 V); I2C write,
+  read back, NACK, missing pull-up, SCL rate; Si5351 P1/P2/P3 round trip, a 7.04015 MHz plan
+  within 0.03 Hz, fundamental power into 50 ohm against 2 VDDO / pi (1e-6 dB), 3rd harmonic
+  ratio; MCU firmware programs the Si5351 and reads it back.
+- **Who decided:** Claude, confirmed: no
+- **Supersedes:** none
+
+## 2026-12-03: an RF source may give each tone its own level
+
+- **What:** an `RFPort` amplitude callable with `per_tone = True` takes `(t, f)`; the envelope
+  (quasi-static and dynamic) keeps source phasors per carrier (`Envelope.amps_c`;
+  `available_dbm(source, f)`).
+- **Why:** a clock's harmonics are one source with a different level at each carrier. One port
+  per harmonic would have put the source impedance in parallel several times.
+- **Evidence:** RF and envelope tests unchanged; the Si5351 tests above.
+- **Who decided:** Claude, confirmed: no
+- **Supersedes:** none
+
+## 2026-12-03: S-parameter ports replace RF terminations on their own net
+
+- **What:** in `Circuit.sparams` and `ngspice.sparams`, an RF source or load (`RFPort`) on the
+  same net as a measurement port is left out for that sweep, as a VNA cable replaces the
+  generator at that connector; terminations elsewhere stay. An `RFPort` exports to SPICE as
+  its z0 resistor.
+- **Why:** closes the open item from the first trial: a bench's `load` drives (and now a part's
+  own RF output) loaded the ports, so a filter read 6 dB of loss.
+- **Evidence:** `test_sparams_port_replaces_rf_termination_on_its_net` (Quirket and ngspice).
+- **Who decided:** Claude, confirmed: no
+- **Supersedes:** the open item "S-parameters taken under a bench ... include those terminations"
+
+## 2026-12-03: a net with no DC path is tied to ground; a regulator's output is a rail
+
+- **What:** `Circuit._setup` finds nets reached only through capacitors, current sources or RF
+  ports (`floating_nets`) and ties each to ground through `RSHUNT` = 1 Gohm, listing them in
+  `circuit.floating` (as ngspice's `rshunt`). Blocks name output pins that make a supply rail
+  (`RAIL_PINS`, the AP1117's VOUT); the project treats those nets as rails, so pull-ups on
+  them become digital pulls.
+- **Why:** leaving out a part (an oscillator's divider) left a coupling capacitor floating and
+  the transient failed at t = 0 on a singular matrix; I2C pull-ups to an LDO's output were an
+  analog-digital clash.
+- **Evidence:** `test_floating_net_is_tied_and_runs`, `test_regulator_output_is_a_rail_for_pull_ups`.
+- **Who decided:** Claude, confirmed: no
+- **Supersedes:** none
+
+## 2026-12-03: oscillators and value-less passives at import
+
+- **What:** an oscillator module (`X` prefix with a MHz value, or "oscillator" in its symbol or
+  footprint) is classed with crystals, before connectors. A resistor, capacitor or inductor
+  whose value is only "R", "C" or "L" is flagged "no value" unless `[params]` gives it one.
+- **Why:** the board's 25 MHz and 16 MHz oscillators were reported as connectors, and LED
+  resistors drawn as "R" failed to parse.
+- **Evidence:** `test_library_maps_the_new_parts`.
+- **Who decided:** Claude, confirmed: no
+- **Supersedes:** none
+
 ## Open (found, not fixed)
 - A trace on a layer whose ground is a same-layer pour (no plane below) is modelled as R only,
   no inductance; at 50 MHz and up a few cm of trace matters. Needs a model choice.
-- S-parameters taken under a bench with `rf` / `load` drives include those terminations in
-  parallel with the ports (S21 6 dB low through a 50 ohm pair). Run without the bench, or decide
-  whether ports should replace a bench's drives on the same net.
+- Si5351 drive strengths below 8 mA: the datasheet gives the output impedance at 8 mA only, so
+  2, 4 and 6 mA are modelled as 8 mA and flagged by `Si5351A.problems()`.
+- USB (V-USB on two GPIO pins) is not modelled; host requests reach firmware as timed commands.
+- No generic LED: an LED with no part number has no model (no VF to cite).
 - A bench sets parameters but not a part's block, so "as designed" (ideal) and "as built"
   (wound coils) took two projects sharing one KiCad folder.
 
