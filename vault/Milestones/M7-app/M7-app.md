@@ -40,10 +40,10 @@ that drive new tools and grow the block library.
 
 ## Design today
 - Workflow, answers, technology: [[App - plan]]
-- Systems of boards, links, hierarchy in runs: [[App - system]]
+- Systems, links, hierarchy: [[App - system]]
 - Stage A gate (A2 failed as written; A2b accepted by Sam): [[App - stage A gate]]
 - App page, actions, files it writes: [[App - shell]]
-- Tests, run folders and manifests, results: [[App - tests and results]]
+- Tests, runs, results: [[App - tests and results]]
 - Verify (ngspice, CSV, Touchstone) and Compare: [[App - verification]]
 - Settings forms, raw TOML, undo, cancel, UX pass: [[App - editing and UX]]
 - Part models in [blocks], BER test, run report: [[App - parts and results]]
