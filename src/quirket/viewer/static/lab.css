@@ -152,3 +152,4 @@ input.txt.bad{border-color:var(--bad)}
 .chk{display:flex;gap:8px;font-size:12px;padding:2px 0}
 .chk span{width:12px;text-align:center;flex:none}
 .chk.ok span{color:var(--k-library)}.chk.warn span{color:var(--k-needs)}.chk.bad span{color:var(--bad)}.chk.note{color:var(--quiet)}
+.tbtest .form td:last-child{width:100%}.tbtest .form .txt{width:100%;max-width:100%;min-width:0}.tbtest .form{table-layout:fixed}.tbtest .form td:first-child{width:38%}
