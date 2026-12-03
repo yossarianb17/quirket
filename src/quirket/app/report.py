@@ -79,7 +79,7 @@ def chart(series: dict, xlabel: str, ylabel: str, logx=False, logy=False, ylim=N
         c = COLOURS[i % len(COLOURS)]
         d = " ".join(f"{'L' if j else 'M'}{X(x):.1f} {Y(y):.1f}" for j, (x, y) in
                      enumerate((x, y) for x, y in zip(xs, ys)
-                               if math.isfinite(y) and (not logy or y > 0) and (not ylim or fy(y) >= y0)))
+                               if math.isfinite(x) and math.isfinite(y) and (not logx or x > 0) and (not logy or y > 0) and (not ylim or fy(y) >= y0)))
         g.append(f'<path d="{d}" fill="none" stroke="{c}" stroke-width="1.6"/>')
         leg.append(f'<span><i style="background:{c}"></i>{esc(name)}</span>')
     g.append(f'<text x="{(L + W - R) / 2}" y="{H - 6}" text-anchor="middle">{esc(xlabel)}</text>'
@@ -110,10 +110,53 @@ def _copper(m: dict) -> str:
             + "".join(f"<li>{esc(x)}</li>" for x in w) + "</ul>")
 
 
+def _cell(v) -> str:
+    if v is None:
+        return "–"
+    if isinstance(v, bool):
+        return "yes" if v else "no"
+    return f"{v:.6g}" if isinstance(v, float) else esc(v)
+
+
+def _number(v, unit: str) -> str:
+    if v is None:
+        return "not a number"
+    if unit in ("", "dB", "dBm", "%") or isinstance(v, (bool, str)):  # no k, M, m in front of these
+        return f"{_cell(v)} {esc(unit)}".strip()
+    return esc(si(v, unit))
+
+
+def _results(s: dict) -> str:
+    out = ""
+    if "pass" in s:
+        out += f"<p class='{'ok' if s['pass'] else 'bad'}'>{'Pass' if s['pass'] else 'Fail'}</p>"
+    if s.get("bench"):
+        out += f"<p>Test bench <b>{esc(s['bench'])}</b>.</p>"
+    nan = float("nan")
+    for it in s["results"]:
+        k = it["kind"]
+        if k == "number":
+            out += f"<p>{esc(it['name'])}: <b>{_number(it['value'], it['unit'])}</b></p>"
+        elif k == "check":
+            out += (f"<p><span class='{'ok' if it['ok'] else 'bad'}'>{'Pass' if it['ok'] else 'FAIL'}</span> "
+                    f"{esc(it['name'])}{': ' + esc(it['detail']) if it['detail'] else ''}</p>")
+        elif k == "table":
+            out += f"<h2>{esc(it['name'])}</h2>" + table(it["columns"], [[_cell(c) for c in r] for r in it["rows"]])
+        elif k == "curve":
+            ser = {n: ([nan if v is None else v for v in xs], [nan if v is None else v for v in ys])
+                   for n, (xs, ys) in it["series"].items()}
+            out += f"<h2>{esc(it['name'])}</h2>" + chart(ser, it["x"], it["y"], logx=it["logx"], logy=it["logy"])
+        elif k == "note":
+            out += f"<p>{esc(it['text'])}</p>"
+    return out
+
+
 def _summary(m: dict) -> str:
     s, t = m.get("summary") or {}, m.get("test")
     if m.get("status") != "done":
         return f"<p class='bad'>Status {esc(m.get('status'))}: {esc(m.get('error', ''))}</p>"
+    if "results" in s:  # a test of the project's own: one display for all
+        return _results(s)
     if len(s.get("states") or []) > 1:  # one result per board state marked in the bench's run
         return "".join(f"<h2>Board state at {si(x['t_s'], 's')}</h2>" + _summary(
             {**m, "summary": x}) for x in s["states"])

@@ -22,6 +22,7 @@ import contextlib
 import datetime as dt
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -126,6 +127,13 @@ TESTS = {
                            "nets": {"label": "Nets, comma separated", "default": ""},
                            "slide_ps": {"label": "Time slide (ps)", "default": "50"}}},
 }
+
+
+def all_tests(project_path) -> dict:
+    """The app's tests and the project's own (read from its files, none of them run)."""
+    from quirket import testing
+
+    return {**TESTS, **(testing.find(Path(project_path).parent) if project_path else {})}
 
 
 def quirket_commit() -> str:
@@ -746,22 +754,32 @@ class Runs:
         return {"id": rid, "status": "cancelling"}
 
     def start(self, project_path: Path, test: str, params: dict) -> dict:
-        if test not in RUNNERS:
-            raise ValueError(f"unknown test {test!r}; tests: {sorted(RUNNERS)}")
-        extra = sorted(set(params or {}) - set(TESTS.get(test, {}).get("params", {})))
+        tests = all_tests(project_path)
+        if test not in tests:
+            raise ValueError(f"unknown test {test!r}; tests: {', '.join(tests)}")
+        spec = tests[test]
+        if spec.get("error"):
+            raise ValueError(spec["error"])
+        extra = sorted(set(params or {}) - set(spec["params"]))
         if extra:  # a setting the test does not have would be ignored without a word
-            raise ValueError(f"{TESTS[test]['title']} has no setting {', '.join(map(repr, extra))}; "
-                             f"its settings: {', '.join(TESTS[test]['params'])}")
+            raise ValueError(f"{spec['title']} has no setting {', '.join(map(repr, extra))}; "
+                             f"its settings: {', '.join(spec['params'])}")
+        if spec.get("user"):
+            from quirket import testing
+
+            testing.values(spec, params)  # a setting that cannot be used is said before the run
+            root = Path(project_path).parent
+            trust.require_file(root / test.rpartition(":")[0], root)
         with self._lock:
             if any(j["status"] == "running" for j in self.active.values()):
                 raise ValueError("a run is already in progress")
-            rid = dt.datetime.now().astimezone().strftime("%Y%m%d-%H%M%S") + "-" + test
+            rid = dt.datetime.now().astimezone().strftime("%Y%m%d-%H%M%S") + "-" + re.sub(r"\W+", "_", test.rpartition(":")[2])
             out = (Path(project_path).parent / "runs" / rid).resolve()
             k = 2
             while out.exists():
                 out, k = out.with_name(f"{rid}-{k}"), k + 1
             out.mkdir(parents=True)
-            man = {"id": out.name, "test": test, "title": TESTS[test]["title"], "params": params,
+            man = {"id": out.name, "test": test, "title": spec["title"], "params": params,
                    "project": str(project_path), "quirket": quirket_commit(),
                    "started": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
                    "t0": time.time(), "status": "running"}
@@ -890,7 +908,12 @@ def worker(argv=None) -> int:
 
     try:
         with watch(on_step):
-            res = RUNNERS[test](project_path, out, params)
+            if test in RUNNERS:
+                res = RUNNERS[test](project_path, out, params)
+            else:
+                from quirket import testing
+
+                res = testing.run(project_path, out, test, params)
     except Exception as e:  # noqa: BLE001 - handed back to the app as the run's error
         traceback.print_exc()
         res = {"error": f"{type(e).__name__}: {e}"}

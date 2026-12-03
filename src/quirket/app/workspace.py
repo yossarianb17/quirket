@@ -45,20 +45,22 @@ def _tables(text: str):
     return out
 
 
-def check_bench_tests(bench: str, tests) -> None:
+def check_bench_tests(bench: str, tests, project_path=None) -> None:
     """Each ``[[bench.NAME.test]]`` is a test the app has, with settings it takes (the bench
     itself is the test's bench)."""
-    from quirket.app.runs import TESTS
+    from quirket.app.runs import all_tests
+
+    have = all_tests(project_path) if tests else {}
 
     for k, t in enumerate(tests or []):
         where = f"bench {bench!r}, test {k + 1}"
         kind = t.get("type") if isinstance(t, dict) else None
-        if kind not in TESTS:
-            raise ValueError(f"{where}: type = {kind!r}; tests: {', '.join(TESTS)}")
-        known = set(TESTS[kind]["params"]) - {"bench"}
+        if kind not in have:
+            raise ValueError(f"{where}: type = {kind!r}; tests: {', '.join(have)}")
+        known = set(have[kind]["params"]) - {"bench"}
         extra = sorted(set(t) - known - {"type", "name"})
         if extra:
-            raise ValueError(f"{where}: {TESTS[kind]['title']} has no setting "
+            raise ValueError(f"{where}: {have[kind]['title']} has no setting "
                              f"{', '.join(map(repr, extra))}; its settings: {', '.join(sorted(known))}")
 
 
@@ -86,7 +88,7 @@ def render_bench(name: str, b: dict) -> str:
     return "\n".join(out) + "\n"
 
 
-def bench_preview(spec: dict | None = None, text: str | None = None) -> dict:
+def bench_preview(spec: dict | None = None, text: str | None = None, project_path=None) -> dict:
     """The Test benches page's view of a bench being edited, from its form (``spec``: name and
     the bench's values) or its TOML ``text``: both forms, what each drive looks like up to the
     bench's stop time (``lanes``), and the first problem found (``error``)."""
@@ -111,7 +113,7 @@ def bench_preview(spec: dict | None = None, text: str | None = None) -> dict:
         last = bench.last_event()
         stop = bench.stop or max(last * 1.25, bench.settle * 1.5, max(marks, default=0.0) * 1.1, 1e-9)
         out.update(stop=stop, settle=bench.settle, marks=marks, lanes=lanes(bench.drive, stop))
-        check_bench_tests(name, b.get("test", []))
+        check_bench_tests(name, b.get("test", []), project_path)
         Bench.from_config(name, b)
     except (ValueError, TypeError, tomllib.TOMLDecodeError) as e:
         out["error"] = str(e)
@@ -254,7 +256,7 @@ class Workspace:
         (name, b), = cfg["bench"].items()
         if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
             raise ValueError("bench name: letters, digits, '_' and '-' only")
-        check_bench_tests(name, b.get("test", []))
+        check_bench_tests(name, b.get("test", []), self.path)
         Bench.from_config(name, b)
         if name != old and name in self.config().get("bench", {}):
             raise ValueError(f"there is already a bench {name!r}")

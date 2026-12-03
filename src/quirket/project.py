@@ -337,6 +337,7 @@ class Project:
     fixture_types: object = None  # keep only these fixture types (a system's links replace the rest)
     fixtures: list = field(default_factory=list)  # the fixtures the last build attached
     stimulus: dict = field(default_factory=dict)  # the stimulus the last build used
+    setup: object = None  # f(circuit), called on the built circuit before a run (a user test's)
     bench_blocks: list = field(default_factory=list)  # the drive blocks the bench added
 
     @property
@@ -608,6 +609,8 @@ class Project:
 
     def run(self, save_to=None, **kw):
         circuit = self.build()
+        if self.setup is not None:
+            self.setup(circuit)
         rcfg = self.config.get("run", {})
         stop = rcfg.get("stop", "auto")
         if stop == "auto" and self.bench is not None and self.bench.stop:

@@ -1,0 +1,358 @@
+"""Tests a project defines itself.
+
+A test is a Python function in the project's ``tests/`` folder whose first argument is ``t``::
+
+    # tests/power.py
+    def rail_comes_up(t, net="VCC", volts=3.0):
+        \"\"\"Does the rail reach its voltage?\"\"\"
+        board = t.run()                       # the board, under the test's bench
+        v = board.v(net)
+        t.number("Final voltage", v.y[-1], "V")
+        t.curve("Rail", {net: v}, x="time (s)", y="V")
+        t.check("Reaches its voltage", v.y[-1] >= volts)
+
+The other arguments are the test's settings: the app makes the form from their names and
+defaults. Quirket knows nothing about what a test measures. A test reports numbers, checks,
+tables, curves and notes, and one display shows them all.
+
+Listing a project's tests reads the files without running them.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+
+FOLDER = "tests"
+_UNSET = object()
+MAX_POINTS = 2000  # of one curve in a result: what a screen can show
+
+
+# finding ------------------------------------------------------------------------------------
+def _default(node):
+    try:
+        return ast.literal_eval(node)
+    except (ValueError, TypeError, SyntaxError):
+        raise ValueError("a default must be a plain value (number, text, True or False)") from None
+
+
+def _choices(node):
+    """The choices of ``Literal["a", "b"]``."""
+    if isinstance(node, ast.Subscript) and getattr(node.value, "id", getattr(node.value, "attr", "")) == "Literal":
+        items = node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
+        return [str(_default(x)) for x in items]
+    return None
+
+
+def _text(v) -> str:
+    if isinstance(v, float) and float(f"{v:g}") == v:
+        return f"{v:g}".replace("e+0", "e").replace("e-0", "e-").replace("e+", "e")  # 2.4e9, not 2400000000.0
+    return str(v).lower() if isinstance(v, bool) else str(v)
+
+
+def _form(fn: ast.FunctionDef) -> dict:
+    if fn.args.vararg or fn.args.kwarg or fn.args.posonlyargs:
+        raise ValueError("give each setting its own named argument (no *args, **kwargs or /)")
+    args, given = fn.args.args, fn.args.defaults
+    pairs = list(zip(args, [None] * (len(args) - len(given)) + list(given), strict=True))[1:]
+    pairs += list(zip(fn.args.kwonlyargs, fn.args.kw_defaults, strict=True))
+    form = {}
+    for a, d in pairs:
+        if a.arg in ("bench", "layout", "type", "name"):
+            raise ValueError(f"{a.arg!r} is a setting every test has: use another name")
+        value = None if d is None else _default(d)
+        if d is not None and not isinstance(value, (bool, int, float, str)):
+            raise ValueError(f"{a.arg}: a default must be a number, text, True or False")
+        p = {"label": a.arg.replace("_", " "), "default": "" if d is None else _text(value),
+             "kind": "str" if d is None else type(value).__name__, "required": d is None}
+        ch = ["true", "false"] if isinstance(value, bool) else _choices(a.annotation)
+        if ch:
+            p["choices"] = {c: c for c in ch}
+        form[a.arg] = p
+    return form
+
+
+def find(root) -> dict[str, dict]:
+    """The project's tests: ``{"tests/file.py:function": {title, doc, params, user}}``. Files are
+    read, not run. A file or test that cannot be used carries ``error``."""
+    from quirket.app.runs import BENCH_PARAM, COPPER_PARAM
+
+    out = {}
+    base = Path(root) / FOLDER
+    for f in sorted(base.glob("*.py")) if base.is_dir() else []:
+        rel = f"{FOLDER}/{f.name}"
+        try:
+            tree = ast.parse(f.read_text(encoding="utf-8"))
+        except (SyntaxError, ValueError, OSError, RecursionError, MemoryError) as e:
+            where = f"line {e.lineno}: {e.msg}" if isinstance(e, SyntaxError) else str(e)
+            out[rel] = {"title": rel, "doc": "", "params": {}, "user": True, "error": f"{rel}, {where}"}
+            continue
+        for fn in tree.body:
+            if not isinstance(fn, ast.FunctionDef) or fn.name.startswith("_"):
+                continue
+            if not fn.args.args or fn.args.args[0].arg != "t":
+                continue
+            d = {"title": fn.name.replace("_", " "), "doc": ast.get_docstring(fn) or "", "user": True,
+                 "params": {"bench": BENCH_PARAM, "layout": COPPER_PARAM}}
+            try:
+                d["params"] = {**d["params"], **_form(fn)}
+            except ValueError as e:
+                d["error"] = f"{rel}, {fn.name}: {e}"
+            out[f"{rel}:{fn.name}"] = d
+    return out
+
+
+def values(test: dict, params: dict) -> dict:
+    """A form's text as the function's arguments, each of its default's type."""
+    out = {}
+    for k, p in test["params"].items():
+        if k in ("bench", "layout"):
+            continue
+        v = params.get(k, "")
+        if v in ("", None):
+            if p["required"]:
+                raise ValueError(f"{p['label']}: needs a value")
+            continue
+        if p.get("choices") and _text(v) not in p["choices"]:
+            raise ValueError(f"{p['label']}: choose one of {', '.join(p['choices'])}")
+        kind = p["kind"]
+        try:
+            if kind == "bool":
+                v = _text(v) == "true"
+            elif kind == "int":
+                x = float(v)
+                if x != int(x):
+                    raise ValueError
+                v = int(x)
+            elif kind == "float":
+                v = float(v)
+            else:
+                v = str(v)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError(f"{p['label']}: expected {'a whole number' if kind == 'int' else 'a number'}, "
+                             f"got {v!r}") from None
+        out[k] = v
+    return out
+
+
+# running ------------------------------------------------------------------------------------
+class Board:
+    """The board after a run under a bench: its signals, and its RF behaviour in the state it
+    had at a time of the run."""
+
+    def __init__(self, project, circuit, result):
+        self.project = project
+        self.circuit = circuit
+        self.result = result
+        self.bench = getattr(project, "bench", None)
+
+    def node(self, net: str) -> str:
+        """The circuit's name for a net of the board (``board/NET`` in a system)."""
+        return self.project.port_node(net)
+
+    def v(self, net: str):
+        """A net's voltage over time (a Waveform: ``.t``, ``.y``, ``.at(time)``, ``.crossings(level)``)."""
+        if net not in self.result._col:
+            net = self.node(net)
+        return self.result.v(net)
+
+    def d(self, net: str):
+        """A digital net's level over time."""
+        return self.result.d(net)
+
+    def i(self, source: str):
+        """Current through a source over time."""
+        return self.result.i(source)
+
+    def block(self, name: str):
+        """A block of the circuit (a UART receiver's bytes, say)."""
+        return self.circuit.blocks[name]
+
+    @property
+    def rf(self):
+        """The RF nets over time (an Envelope: ``.dbm(net)``, ``.phasor(net)``), when a source drives them."""
+        return self.result.rf
+
+    def settled(self) -> float:
+        """The bench's settle time, or the end of the run when that is earlier."""
+        return min(self.bench.settle, self.result.stop) if self.bench is not None else self.result.stop
+
+    def sparams(self, freqs, ports, at=None, z0=50.0):
+        """S-parameters between nets, with every switch and amplifier in the state it has at
+        time ``at`` (default: :meth:`settled`). A Network: ``.f``, ``.s[k, i, j]``."""
+        from quirket.rf.envelope import Probe, _stateful
+
+        at = self.settled() if at is None else float(at)
+        if not 0 <= at <= self.result.stop:
+            raise ValueError(f"at = {at:g} s is outside the run (0 to {self.result.stop:g} s)")
+        blocks = _stateful(self.circuit)
+        probe = Probe(self.result, at)
+        kept = {b.name: b.__dict__.get("rf_initial", _UNSET) for b in blocks}
+        states = {b.name: b.rf_update(at, probe) for b in blocks}
+        try:
+            for b in blocks:
+                b.rf_initial = states[b.name]
+            return self.circuit.sparams(np.atleast_1d(np.asarray(freqs, dtype=float)),
+                                        [self.node(p) for p in ports], z0=z0)
+        finally:
+            for b in blocks:
+                if kept[b.name] is _UNSET:
+                    b.__dict__.pop("rf_initial", None)
+                else:
+                    b.rf_initial = kept[b.name]
+
+    def gain_db(self, a: str, b: str, freqs, at=None):
+        """Gain from net ``a`` to net ``b`` in dB: one number for one frequency, else an array."""
+        s = self.sparams(freqs, [a, b], at).s[:, 1, 0]
+        g = 20.0 * np.log10(np.maximum(np.abs(s), 1e-30))
+        return float(g[0]) if np.ndim(freqs) == 0 else g
+
+    def path(self, a: str, b: str, carrier: float, bandwidth: float, at=None, points: int = 201):
+        """The path from ``a`` to ``b`` as a channel a modulated signal can go through
+        (:mod:`quirket.comms`), over ``bandwidth`` around ``carrier``."""
+        from quirket.comms.channel import network_channel
+
+        f = np.linspace(carrier - bandwidth / 2, carrier + bandwidth / 2, int(points))
+        return network_channel(self.sparams(f, [a, b], at), carrier)
+
+
+def _value(v):
+    """A number, true/false or text as JSON can hold it (None: not a number, or infinite)."""
+    if v is None or isinstance(v, (bool, str)):
+        return v
+    if isinstance(v, np.bool_):
+        return bool(v)
+    if isinstance(v, (int, np.integer)):
+        return int(v)
+    if isinstance(v, (float, np.floating)) or (isinstance(v, np.ndarray) and v.size == 1):
+        x = float(np.ravel(v)[0])
+        return x if math.isfinite(x) else None
+    return str(v)
+
+
+class Test:
+    """What a test function gets as ``t``: run the board, report what was found."""
+
+    __test__ = False  # not a pytest class
+
+    def __init__(self, project_path, out, bench="", layout="project"):
+        self.project_path = Path(project_path)
+        self.root = self.project_path.parent
+        self.out = Path(out)
+        self.bench = bench or ""
+        self.layout = layout or "project"
+        self.items: list[dict] = []
+        self.files: list[str] = []
+        self.warnings: list[str] = []
+
+    # running
+    def run(self, bench=None, stop=None, setup=None, layout=None) -> Board:
+        """Run the board in time and give it back. ``bench``: another bench than the test's;
+        ``setup(circuit, node)``: adds blocks before the run (an RF source, a load), ``node(net)``
+        being the circuit's name for a net. The first run is saved, so the viewer can open it."""
+        from quirket import project as qp
+        from quirket.app.runs import copper_warnings, layout_json
+
+        pr = qp.load(self.project_path)
+        pr.bench_name = (self.bench if bench is None else bench) or None
+        if stop is not None:
+            pr.config = {**pr.config, "run": {**pr.config.get("run", {}), "stop": float(stop)}}
+        pr.set_copper(layout or self.layout)
+        if setup is not None:
+            pr.setup = lambda c: setup(c, pr.port_node)
+        if "result.qres" in self.files:
+            circuit, r = pr.run()
+        else:
+            circuit, r = pr.run(save_to=self.out / "result.qres")
+            self.files.append("result.qres")
+            lay = layout_json(pr)
+            if lay is not None:
+                (self.out / "layout.json").write_text(json.dumps(lay))
+                self.files.append("layout.json")
+        self.warnings += [w for w in copper_warnings(pr) if w not in self.warnings]
+        return Board(pr, circuit, r)
+
+    # reporting
+    def number(self, name: str, value, unit: str = "") -> None:
+        self.items.append({"kind": "number", "name": str(name), "value": _value(value), "unit": str(unit)})
+
+    def check(self, name: str, ok, detail: str = "") -> bool:
+        """A pass or a fail. The test passes when every check does."""
+        ok = bool(ok)
+        self.items.append({"kind": "check", "name": str(name), "ok": ok, "detail": str(detail)})
+        return ok
+
+    def table(self, name: str, columns, rows) -> None:
+        columns = [str(c) for c in columns]
+        rows = [[_value(x) for x in r] for r in rows]
+        bad = next((r for r in rows if len(r) != len(columns)), None)
+        if bad is not None:
+            raise ValueError(f"table {name!r}: a row has {len(bad)} cells for {len(columns)} columns")
+        self.items.append({"kind": "table", "name": str(name), "columns": columns, "rows": rows})
+
+    def curve(self, name: str, series: dict, x: str = "", y: str = "", logx=False, logy=False) -> None:
+        """Lines on one plot: ``{"label": (xs, ys)}``, or a Waveform for a label. Long ones are thinned for the screen."""
+        out = {}
+        for label, data in series.items():
+            xs, ys = (data.t, data.y) if hasattr(data, "t") and hasattr(data, "y") else data
+            xs, ys = np.asarray(xs, dtype=float), np.asarray(ys, dtype=float)
+            if xs.shape != ys.shape or xs.ndim != 1:
+                raise ValueError(f"curve {name!r}, {label!r}: give two lists of the same length")
+            xs, ys = thin(xs, ys)
+            out[str(label)] = [[_value(v) for v in xs], [_value(v) for v in ys]]
+        self.items.append({"kind": "curve", "name": str(name), "series": out, "x": str(x), "y": str(y),
+                           "logx": bool(logx), "logy": bool(logy)})
+
+    def note(self, text: str) -> None:
+        self.items.append({"kind": "note", "text": str(text)})
+
+    def file(self, name: str) -> Path:
+        """Where to write a file that belongs to this run (listed with its results)."""
+        f = (self.out / name).resolve()
+        if f.parent != self.out.resolve() or f.name in ("manifest.json", "run.log", "report.html", "result.qres"):
+            raise ValueError(f"{name!r}: give a plain file name of your own")
+        if f.name not in self.files:
+            self.files.append(f.name)
+        return f
+
+    def summary(self) -> dict:
+        checks = [i["ok"] for i in self.items if i["kind"] == "check"]
+        return {"results": self.items, "bench": self.bench or None, "copper_warnings": self.warnings,
+                **({"pass": all(checks)} if checks else {})}
+
+
+def thin(x, y, n: int = MAX_POINTS):
+    """At most about ``n`` points, keeping each stretch's lowest and highest, so a narrow spike
+    stays in the picture."""
+    if len(x) <= n:
+        return x, y
+    keep = {0, len(x) - 1}
+    for part in np.array_split(np.arange(len(x)), n // 2):
+        yy = y[part]
+        if not np.all(np.isnan(yy)):
+            keep.add(int(part[np.nanargmin(yy)]))
+            keep.add(int(part[np.nanargmax(yy)]))
+    k = np.array(sorted(keep))
+    return x[k], y[k]
+
+
+def run(project_path, out, test: str, params: dict) -> dict:
+    """Run one of the project's tests (``tests/file.py:function``)."""
+    from quirket.project import load_block_class
+
+    root = Path(project_path).parent
+    d = find(root).get(test)
+    if d is None:
+        raise ValueError(f"this project has no test {test!r}")
+    if d.get("error"):
+        raise ValueError(d["error"])
+    kw = values(d, params)
+    t = Test(project_path, out, str(params.get("bench") or "").strip(), str(params.get("layout") or "project"))
+    load_block_class(root, test)(t, **kw)
+    if not t.items:
+        t.note("The test reported nothing. Use t.number, t.check, t.table or t.curve to show what it found.")
+    return {"files": t.files, "summary": t.summary()}

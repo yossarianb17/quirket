@@ -107,6 +107,7 @@ async function reload(){
   }
   vb = null;  // boards may have moved (a new link changes the columns): fit again
   await loadRuns();
+  try { TESTS = await api("tests"); } catch (e) { /* the list as it was */ }
   $("pname").textContent = M.kind === "none" ? "no project open" : `${M.name || ""}${M.kind === "system" ? " (system)" : ""}`;
   $("pname").title = M.path || "";
   if (M.kind === "project" && level.k === "system") level = {k: "board", b: M.boards[0]?.name};
@@ -1262,7 +1263,7 @@ function testOrder(){
   const transientRuns = RUNS.filter(r => r.status === "done" && (r.files || []).includes("result.qres")).length;
   const why = k => rfOnly && ["transient", "verify", "compare"].includes(k) ? "Needs time-domain blocks; this project is S-parameter files only."
     : k === "compare" && transientRuns < 2 ? "Needs two finished transient runs." : "";
-  const list = Object.entries(TESTS).map(([k, t]) => [k, t, why(k)]);
+  const list = Object.entries(TESTS).map(([k, t]) => [k, t, t.error || why(k)]);
   return list.sort((a, b) => (a[2] ? 1 : 0) - (b[2] ? 1 : 0));
 }
 let testVals = {};  // what the user typed, kept across re-renders
@@ -1326,7 +1327,7 @@ function poll(id){
 function fmtA(a){ return fmt(a) + "A"; }
 let stateSel = {};  // run id -> the board state shown
 function stateHead(s){
-  if (!s.bench) return "";
+  if (!s.bench || s.results) return "";  // a user test shows its own bench line
   const st = Object.entries(s.state || {}).map(([k, v]) => `${esc(k)} ${esc(v)}`).join(", ");
   return `<p class="note">Board state from test bench <b>${esc(s.bench)}</b> at ${fmt(s.t_s)}s${st ? `: ${st}` : ""}.</p>
     ${(s.changing || []).length ? `<p class="note" style="color:var(--k-needs)">Still switching at this time: ${s.changing.map(esc).join(", ")}. The result uses a part-way state; mark a later time for a settled one.</p>` : ""}`;
@@ -1351,6 +1352,7 @@ function runSummary1(r){
   if (r.status === "failed") return `<p class="err">${esc(r.error)}</p>`;
   if (r.status === "cancelled") return `<p class="note">Cancelled after ${r.seconds} s; nothing was saved.</p>`;
   const s = r.summary || {};
+  if (s.results) return resultItems(r, s);
   if (r.test === "transient") return `<p class="sub">${s.steps} steps to ${fmt(s.stop_s)}s, ${s.nets} signals saved, ${r.seconds} s to run.</p>
     ${s.layout ? `<p class="note">Board copper in the circuit: ${plural(s.layout.nets, "signal net")} as routed traces, ${plural(s.layout.power, "power net")} as plane resistance, ${plural(s.layout.skipped, "net")} left as single nodes. In the board view, pick <b>Signals along the routes</b> or <b>Plane voltage drop</b>.</p>` : ""}
     <div class="row"><button class="btn pri" id="openview">Open waveforms and board</button><span class="note">Signals, the board coloured by net, analysis and export.</span></div><div id="viewer"></div>
@@ -1387,6 +1389,55 @@ function runSummary1(r){
   }
   if (r.test === "sparams") return `<p class="sub">Ports ${s.ports.map(esc).join(", ")}, z0 ${s.z0} Ω, ${s.freqs.length} points; saved as <span class="mono">${esc(r.files[0])}</span>.</p>${heldNote(s)}${dbChart(s)}`;
   return "";
+}
+/* what a project's own test reported: numbers, checks, tables, curves and notes, shown one way */
+const plainUnit = u => ["", "dB", "dBm", "%"].includes(u);
+const numText = (v, u) => v === null ? "not a number" : typeof v !== "number" ? esc(v) : plainUnit(u) ? `${+v.toPrecision(6)}${u ? " " + esc(u) : ""}` : `${fmt(v)}${esc(u)}`;
+const cellText = v => v === null ? "–" : typeof v === "boolean" ? (v ? "yes" : "no") : typeof v === "number" ? String(+v.toPrecision(6)) : esc(v);
+function resultItems(r, s){
+  let out = s.pass === undefined ? "" : `<p style="font-size:15px;font-weight:600;color:${s.pass ? "var(--k-library)" : "var(--bad)"}">${s.pass ? "Pass" : "Fail"}</p>`, rows = [];
+  if (s.bench) out += `<p class="sub">Test bench <b>${esc(s.bench)}</b>.</p>`;
+  const flush = () => { if (rows.length) out += `<table>${rows.join("")}</table>`; rows = []; };
+  for (const it of s.results){
+    if (it.kind === "number"){ rows.push(`<tr><td>${esc(it.name)}</td><td class="num"><b>${numText(it.value, it.unit)}</b></td></tr>`); continue; }
+    if (it.kind === "check"){ rows.push(`<tr><td>${esc(it.name)}${it.detail ? ` <span class="sub">${esc(it.detail)}</span>` : ""}</td><td><span class="pill ${it.ok ? "ok" : "bad"}">${it.ok ? "pass" : "fail"}</span></td></tr>`); continue; }
+    flush();
+    if (it.kind === "table") out += `<h3>${esc(it.name)}</h3><table><tr>${it.columns.map(c => `<th>${esc(c)}</th>`).join("")}</tr>${it.rows.map(row => `<tr>${row.map(c => `<td${typeof c === "number" ? ' class="num"' : ""}>${cellText(c)}</td>`).join("")}</tr>`).join("")}</table>`;
+    else if (it.kind === "curve") out += `<h3>${esc(it.name)}</h3>${xyChart(it)}`;
+    else if (it.kind === "note") out += `<p class="note">${esc(it.text)}</p>`;
+  }
+  flush();
+  if ((r.files || []).includes("result.qres")) out += `<div class="row" style="margin-top:10px"><button class="btn" id="openview">Open this run's waveforms and board</button></div><div id="viewer"></div>`;
+  return out;
+}
+function xyChart(c){
+  const W = 760, Hc = 320, L = 64, R = 16, T = 14, B = 42, fx = v => c.logx ? Math.log10(v) : v, fy = v => c.logy ? Math.log10(v) : v;
+  const ok = (x, y) => x !== null && y !== null && (!c.logx || x > 0) && (!c.logy || y > 0);
+  const ser = Object.entries(c.series).map(([name, [xs, ys]]) => [name, xs.map((x, i) => [x, ys[i]]).filter(p => ok(p[0], p[1]))]);
+  let [x0, x1, y0, y1] = [Infinity, -Infinity, Infinity, -Infinity];
+  for (const [, ps] of ser) for (const [x, y] of ps){ x0 = Math.min(x0, fx(x)); x1 = Math.max(x1, fx(x)); y0 = Math.min(y0, fy(y)); y1 = Math.max(y1, fy(y)); }
+  if (x0 > x1) return '<p class="note">Nothing to plot.</p>';
+  if (x1 <= x0){ x0 -= 0.5; x1 += 0.5; }
+  const pad = (y1 - y0) * 0.06 || Math.abs(y1) * 0.1 || 1; y0 -= pad; y1 += pad;
+  const X = v => L + (fx(v) - x0) / (x1 - x0) * (W - L - R), Y = v => T + (y1 - fy(v)) / (y1 - y0) * (Hc - T - B);
+  const lab = (u, log) => { const v = log ? 10 ** u : u, a = Math.abs(v); return a !== 0 && (a >= 1e5 || a < 1e-2) ? (log ? v.toExponential(0) : fmt(+v.toPrecision(3))) : String(+v.toPrecision(3)); };
+  let g = "";
+  for (let k = 0; k <= 4; k++){
+    const u = x0 + k * (x1 - x0) / 4, w = y0 + k * (y1 - y0) / 4, px = L + k * (W - L - R) / 4, py = Hc - B - k * (Hc - T - B) / 4;
+    g += `<line x1="${L}" x2="${W - R}" y1="${py}" y2="${py}" stroke="var(--line)"/><text x="${L - 6}" y="${py + 4}" text-anchor="end" fill="var(--quiet)" font-size="11">${lab(w, c.logy)}</text><text x="${px}" y="${Hc - B + 16}" text-anchor="middle" fill="var(--quiet)" font-size="11">${lab(u, c.logx)}</text>`;
+  }
+  let leg = "";
+  const id = "c" + chartN++, sr = [];
+  ser.forEach(([name, ps], k) => {
+    const col = SCOL[k % SCOL.length];
+    if (ps.length === 1) g += `<circle cx="${X(ps[0][0])}" cy="${Y(ps[0][1])}" r="3" fill="${col}"/>`;
+    else if (ps.length) g += `<path fill="none" stroke="${col}" stroke-width="1.6" d="${ps.map((q, i) => (i ? "L" : "M") + X(q[0]).toFixed(1) + " " + Y(q[1]).toFixed(1)).join("")}"/>`;
+    leg += `<span><span class="dot" style="background:${col}"></span>${esc(name)}</span>`;
+    if (ps.length) sr.push({name, c: col, x: ps.map(q => q[0]), y: ps.map(q => q[1])});
+  });
+  const inv = px => { const u = x0 + (px - L) / (W - L - R) * (x1 - x0); return c.logx ? 10 ** u : u; };
+  CHARTS[id] = {W, Hc, L, R, T, B, inv, series: sr, fx: v => `${esc(c.x)} ${+v.toPrecision(5)}`, fy: v => String(+v.toPrecision(5))};
+  return chartWrap(id, `<svg viewBox="0 0 ${W} ${Hc}" style="width:100%;max-width:${W}px;background:var(--panel);border:1px solid var(--line);border-radius:8px">${g}<text x="${(L + W - R) / 2}" y="${Hc - 6}" text-anchor="middle" fill="var(--quiet)" font-size="11">${esc(c.x)}</text><text x="14" y="${Hc / 2}" fill="var(--quiet)" font-size="11" text-anchor="middle" transform="rotate(-90 14 ${Hc / 2})">${esc(c.y)}</text></svg>`, `<div class="legend">${leg}</div>`);
 }
 /* hover readout: each chart keeps its series in pixels and values; the nearest point per series is shown */
 const CHARTS = {};
