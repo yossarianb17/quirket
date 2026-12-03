@@ -56,8 +56,7 @@ Each gap below was fixed in Quirket, with a test, rather than worked around.
   each port driven in turn behind z0 (`rshunt = 1e12` gives series-capacitor nodes a DC path).
 - **Why:** a frequency-domain board could be checked against a Touchstone file only; the
   engineering rule asks for ngspice where it applies.
-- **Evidence:** `test_verify_sparams_against_ngspice` (1e-3 dB). On the trial board Quirket and
-  ngspice agreed within 1e-9 dB from 0.1 to 150 MHz.
+- **Evidence:** `test_verify_sparams_against_ngspice` (1e-3 dB).
 - **Who decided:** Claude, confirmed: no
 - **Supersedes:** none
 
