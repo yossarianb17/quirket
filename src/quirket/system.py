@@ -226,6 +226,9 @@ class System:
             blk._nets = {p: uf.find(n) for p, n in blk._nets.items()}
         for b in hier["boards"].values():
             b["ports"] = {p: {pin: uf.find(n) for pin, n in pins.items()} for p, pins in b["ports"].items()}
+        # board/NODE -> the system's node where links joined it to another (viewers map each
+        # board's copper and nets onto the run's nodes with it)
+        hier["alias"] = {x: uf.find(x) for x in list(uf.p) if uf.find(x) != x}
 
         rcfg = self.config.get("run", {})
         stop = rcfg.get("stop", "auto")

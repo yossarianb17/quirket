@@ -16,7 +16,8 @@ EDITS = {"add_board": "import board {name}", "remove_board": "remove board {name
          "save_source": "edit {file}", "upload": "add files to imports/{folder}", "set_run": "run settings",
          "set_board_params": "parameters of {board}", "set_part_params": "parameters of {ref}",
          "set_supplies": "supplies", "save_toml": "edit quirket.toml", "map_part": "model of {ref}",
-         "set_bench": "test bench {name}"}
+         "set_bench": "test bench {name}", "save_bench": "test bench {old}",
+         "delete_bench": "remove test bench {name}"}
 
 
 def _label(action, body):
@@ -174,6 +175,12 @@ class AppState:
                 raise ValueError("the run is still going; make its report when it finishes")
             f = write_report(Path(man["dir"]))
             return {"file": str(f), "html": f.read_text(encoding="utf-8")}
+        if action == "bench_preview":  # nothing written: the page's live view of a bench
+            from quirket.app.workspace import bench_preview
+
+            return bench_preview(body.get("spec"), body.get("text"))
+        if action == "bench_text":
+            return {"text": ws.bench_text(str(body["name"]))}
         if action == "run":
             if ws.kind() == "empty":
                 raise ValueError("nothing to run: import a board first")
@@ -210,6 +217,12 @@ class AppState:
             d = body.get("default")
             return ws.set_bench(str(body["name"]), dict(body.get("values") or {}),
                                 dict(body.get("drive") or {}), None if d is None else bool(d))
+        if action == "save_bench":
+            d = body.get("default")
+            return ws.save_bench_text(str(body["text"]), str(body.get("old") or ""),
+                                      None if d is None else bool(d))
+        if action == "delete_bench":
+            return ws.delete_bench(str(body["name"]))
         if action == "save_toml":
             return ws.save_toml(str(body["file"]), str(body["text"]))
         if action == "map_part":

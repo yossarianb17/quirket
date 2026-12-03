@@ -69,6 +69,40 @@ board it can import; the user defines board-specific behaviour in the project. S
   timeline action (his words above). Format and flag rule: Claude, confirmed: no.
 - **Supersedes:** none
 
+## 2026-12-03: Tests is a Test benches page; a bench keeps its own tests
+
+- **What:**
+  - A bench can hold the tests that run on it: `[[bench.NAME.test]]` with `type` (any app
+    test that takes a bench) and that test's settings; `at` is a list of times. A test's
+    settings are checked against the app's test list when the bench is loaded or saved.
+  - Step 4 is "Test benches" (`src/quirket/viewer/static/bench.js`): a rail of benches, a
+    "+ New bench" menu of outlines (Blank, Static levels, Digital link, UART, Board states
+    for RF, Copy), "Other tests (one-off)" (the old test cards) and Run settings.
+  - The open bench: name, doc, default, Duplicate, Delete, Save; settle and stop; a stimulus
+    timeline of every drive up to the stop (dense clocks as a band, UART byte labels, the
+    settle time, the `at` marks of its tests: drag to move, click to add, double-click to
+    remove); a Form tab (one row per drive: net, kind DC/Step/PWL/Clock/Bits/UART, fields
+    with SI units such as `10u` or `115.2k`, a sparkline) and a TOML tab (the bench's
+    tables as the file has them, comments kept).
+  - Right panel: tests on the bench with Run, Edit, Results and the last result
+    (pass/fail/done); "+ Add a test"; "Run all on this bench" (one after another); checks
+    before running (drives build, nets exist, marks after settle and before stop, ports).
+  - The server checks and draws (`bench_preview`) but writes only on Save
+    (`save_bench` replaces the bench's tables in place; `delete_bench`). Run saves first.
+- **Why:** Sam: "this should really be a page for building and reviewing testbenches ...
+  maybe we have a code editor to look at the testbench, a menu to generate new testbenches
+  with outlines for the various testtypes with pre-selected fields, a visualizer for
+  stimuli." He approved the mockups ("looks good, build the concept"). The mockup's
+  "Power-up" outline is not built: it would drive supply nets the project already powers.
+- **Evidence:** `tests/test_app.py::test_benches_with_their_tests_are_written_as_text`;
+  the page driven with Playwright on a two-board system: outline, form and TOML, mark drag,
+  save, add a transient test, run, last-result pill, Results link.
+- **Who decided:** the page and its parts: Sam (words above). Outlines, layout details,
+  `[[bench.NAME.test]]` format: Claude, confirmed: no.
+- **Supersedes:** the Tests tab bench editor in "Every test runs the board under a test
+  bench" (now in History).
+
 ## History
 | date | decision | replaced because | who |
 |---|---|---|---|
+| 2026-12-02 | Tests tab: test cards plus a bench editor card (drive rows as TOML text) | Sam asked for a page to build and review benches | Claude, confirmed: no |

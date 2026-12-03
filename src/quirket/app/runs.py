@@ -168,6 +168,11 @@ def _set_layout(pr, choice):
 def layout_json(pr) -> dict | None:
     """What the layout step put in the circuit, for the board view (signals along routes, plane
     drop) and the run summary. None when the run had no board copper."""
+    subs = getattr(pr, "projects", None)
+    if subs is not None:  # a system: each board's copper in its own names (`boards`)
+        boards = {n: layout_json(p) for n, p in subs.items()}
+        boards = {n: lay for n, lay in boards.items() if lay is not None}
+        return {"boards": boards} if boards else None
     rep = getattr(pr, "layout", None)
     if rep is None:
         return None
@@ -202,6 +207,9 @@ def copper_warnings(pr) -> list[str]:
 def _layout_counts(lay):
     if not lay:
         return None
+    if "boards" in lay:
+        per = [_layout_counts(x) for x in lay["boards"].values()]
+        return {k: sum(c[k] for c in per) for k in ("nets", "power", "skipped")}
     return {"nets": len(lay.get("nets", {})), "power": len(lay.get("power", {})),
             "skipped": len(lay.get("skipped", {}))}
 

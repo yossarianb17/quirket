@@ -13,7 +13,7 @@ _TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=
           ".css": "text/css; charset=utf-8"}
 
 
-STATIC_FILES = ("index.html", "app.js", "style.css", "lab.html", "lab.js", "lab.css", "codemirror.js")
+STATIC_FILES = ("index.html", "app.js", "style.css", "lab.html", "lab.js", "lab.css", "codemirror.js", "bench.js")
 EMPTY_INFO = {"empty": True, "title": "", "t0": 0.0, "t1": 1.0, "nets": [], "currents": [],
               "has_pcb": False, "board_to_sim": {}, "meta": {}, "pcb_name": ""}
 
@@ -99,19 +99,21 @@ def make_handler(session, app=None):
                 if u.path == "/api/snap":
                     return self._json(data.snap(float(q.get("t", "0"))))
                 if u.path == "/api/plane":
-                    return self._json(data.plane(float(q["t"]), float(q["h"]) if "h" in q else None))
+                    return self._json(data.sub(q.get("b")).plane(float(q["t"]), float(q["h"]) if "h" in q else None))
                 if u.path == "/api/routes":
-                    return self._json(data.routes())
+                    return self._json(data.sub(q.get("b")).routes())
                 if u.path == "/api/tracemap":
-                    return self._json(data.trace_map(q.get("start", "1") != "0"))
+                    return self._json(data.sub(q.get("b")).trace_map(q.get("start", "1") != "0"))
                 if u.path == "/api/values":
                     return self._json(data.values(float(q["t"])))
                 if u.path == "/api/board":
-                    if board_cache.get("v") != session.version:
-                        board_cache["b"] = json.dumps(data.board(),
+                    key = (session.version, q.get("b", ""))
+                    if key not in board_cache:
+                        if any(k[0] != session.version for k in board_cache):
+                            board_cache.clear()
+                        board_cache[key] = json.dumps(data.sub(q.get("b")).board(),
                                                       separators=(",", ":")).encode()
-                        board_cache["v"] = session.version
-                    return self._send(board_cache["b"], "application/json")
+                    return self._send(board_cache[key], "application/json")
             except (KeyError, ValueError, TypeError, OSError) as e:
                 return self._json({"error": _msg(e)}, 400)
             name = "index.html" if u.path in ("/", "") else u.path.lstrip("/")
