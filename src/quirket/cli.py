@@ -8,6 +8,9 @@
                              RESULT is a .qres or a project (run first); the page can open others
                              (--html OUT writes it as one file to open or share instead)
     quirket app [FOLDER]     open the app: import boards, give parts blocks, link boards, run
+    quirket test SETUP [TEST] run one of the project's own tests (tests/file.py:function, or a
+                             function name), print what it reports; no TEST lists them
+                             (--set NAME=VALUE for its settings, --bench, -o OUT folder)
 
 Exit status: 0 on success, 1 when a check fails or a part is unmapped without a flag, 2 on bad
 input. Meant for CI jobs in board repositories as well as for people.
@@ -46,9 +49,18 @@ def cmd_import(a) -> int:
     from quirket.io.kicad import build_circuit, read_netlist, read_project, report_table
     from quirket.library import default_rules
 
-    src, _ = _board_files(a.board)
-    nl = read_netlist(src) if src.suffix == ".net" else read_project(src)
-    _, rows = build_circuit(nl, default_rules())
+    b = Path(a.board)
+    toml = b / "quirket.toml" if b.is_dir() else b if b.suffix == ".toml" else None
+    if toml is not None and toml.exists():  # a project: its own [blocks] and [params] apply
+        from quirket.project import load
+
+        pr = load(toml)
+        pr.build()
+        rows = [x[1] if isinstance(x, tuple) else x for x in pr.rows]
+    else:
+        src, _ = _board_files(a.board)
+        nl = read_netlist(src) if src.suffix == ".net" else read_project(src)
+        _, rows = build_circuit(nl, default_rules())
     print(report_table(rows))
     mapped = sum(1 for r in rows if r.blocks)
     silent = [r.ref for r in rows if not r.blocks and not r.flag]
@@ -134,6 +146,50 @@ def cmd_app(a) -> int:
     return 0
 
 
+def _test_line(i: dict) -> str:
+    if i["kind"] == "number":
+        v = i["value"]
+        return f"  {i['name']}: {v:.6g} {i['unit']}".rstrip() if isinstance(v, float) else f"  {i['name']}: {v} {i['unit']}".rstrip()
+    if i["kind"] == "check":
+        return f"  [{'pass' if i['ok'] else 'FAIL'}] {i['name']}" + (f": {i['detail']}" if i["detail"] else "")
+    if i["kind"] == "table":
+        return f"  table {i['name']}: {len(i.get('rows', []))} rows"
+    if i["kind"] == "curve":
+        return f"  curve {i['name']}: {', '.join(i.get('series', {}))}"
+    return f"  {i.get('text', i.get('name', ''))}"
+
+
+def cmd_test(a) -> int:
+    """Run a project's test from the command line (CI, scripts): the same run the app makes."""
+    import tempfile
+
+    from quirket import testing
+    from quirket.project import load
+
+    pr = load(a.setup)
+    found = testing.find(pr.root)
+    if not a.test:
+        for key, d in found.items():
+            print(f"{key}" + (f"  ({d['error']})" if d.get("error") else f"  {d.get('doc') or ''}".rstrip()))
+        return 0
+    key = a.test if a.test in found else next((k for k in found if k.endswith(":" + a.test)), a.test)
+    params = dict(kv.split("=", 1) for kv in a.set)
+    if a.bench is not None:
+        params["bench"] = a.bench
+    out = Path(a.out) if a.out else Path(tempfile.mkdtemp(prefix="quirket_test_"))
+    out.mkdir(parents=True, exist_ok=True)
+    res = testing.run(pr.path, out, key, params)
+    summ = res["summary"]
+    print(f"{key}" + (f" (bench {summ['bench']})" if summ.get("bench") else "") + f": files in {out}")
+    for i in summ["results"]:
+        print(_test_line(i))
+    for w in summ.get("copper_warnings", []):
+        print(f"  warning: {w}")
+    if "pass" in summ:
+        print("PASS" if summ["pass"] else "FAIL")
+    return 0 if summ.get("pass", True) else 1
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="quirket", description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -165,6 +221,13 @@ def main(argv=None) -> int:
     p.add_argument("--port", type=int, default=0)
     p.add_argument("--no-browser", action="store_true")
     p.set_defaults(fn=cmd_app)
+    p = sub.add_parser("test", help="run one of a project's own tests and print its results")
+    p.add_argument("setup", help="project folder or quirket.toml")
+    p.add_argument("test", nargs="?", default="", help="tests/file.py:function or a function name; none lists them")
+    p.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="a setting of the test")
+    p.add_argument("--bench", help="the bench to run under (default: the project's)")
+    p.add_argument("-o", "--out", help="folder for the run's files (default: a new temporary one)")
+    p.set_defaults(fn=cmd_test)
     a = ap.parse_args(argv)
     try:
         return a.fn(a)

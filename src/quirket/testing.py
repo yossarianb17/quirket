@@ -200,8 +200,10 @@ class Board:
 
     @property
     def rf(self):
-        """The RF nets over time (an Envelope: ``.dbm(net)``, ``.phasor(net)``), when a source drives them."""
-        return self.result.rf
+        """The RF nets over time (an Envelope: ``.dbm(net)``, ``.phasor(net)``), when a source
+        drives them. Nets may be named by a part's pin (``J2.1``) here too."""
+        rf = self.result.rf
+        return None if rf is None else _PinNames(rf, self.project)
 
     def settled(self) -> float:
         """The bench's settle time, or the end of the run when that is earlier."""
@@ -244,6 +246,27 @@ class Board:
 
         f = np.linspace(carrier - bandwidth / 2, carrier + bandwidth / 2, int(points))
         return network_channel(self.sparams(f, [a, b], at), carrier)
+
+
+class _PinNames:
+    """An object whose methods take net names, also taking ``REF.PIN`` for a net."""
+
+    def __init__(self, inner, project):
+        self._inner, self._project = inner, project
+
+    def _name(self, x):
+        pin = self._project.pin_net(x) if isinstance(x, str) and hasattr(self._project, "pin_net") else None
+        return self._project.port_node(x) if pin is not None else x
+
+    def __getattr__(self, name):
+        attr = getattr(self._inner, name)
+        if not callable(attr):
+            return attr
+
+        def call(*args, **kw):
+            return attr(*(self._name(a) for a in args), **{k: self._name(v) for k, v in kw.items()})
+
+        return call
 
 
 def _value(v):

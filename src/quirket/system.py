@@ -155,6 +155,7 @@ class System:
                                       for pin, n in comp.pins.items() if n}
             info["pcb"] = str(pr.file("pcb") or "")
             info["copper"] = pr.copper_nodes()
+            info["pins"] = pr.pin_names()
             self.projects[name] = pr
             info["stop"] = pr.stop_auto
             self.rows += [(name, r) for r in pr.rows]
@@ -242,7 +243,9 @@ class System:
                 self.stop = max(self.stop or 0.0, bench.last_event() + 20e-6)
             copper = {f"{b}{SEP}{n}": uf.find(f"{b}{SEP}{h}") for b, i in self.boards.items()
                       for n, h in (i.get("copper") or {}).items()}
-            apply_drives(sysc, bench, self.stop, copper)
+            pins = {f"{b}{SEP}{k}": uf.find(f"{b}{SEP}{v}") for b, i in self.boards.items()
+                    for k, v in (i.get("pins") or {}).items()}
+            apply_drives(sysc, bench, self.stop, copper, pins=pins)
         sysc.hierarchy = hier
         return sysc
 

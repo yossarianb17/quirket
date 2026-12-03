@@ -261,10 +261,11 @@ def net_domains(circuit) -> dict[str, set[str]]:
     return out
 
 
-def apply_drives(circuit, bench: Bench, stop: float, copper=None) -> list[str]:
+def apply_drives(circuit, bench: Bench, stop: float, copper=None, pins=None) -> list[str]:
     """Add the bench's drives to ``circuit``; the names of the blocks added. ``copper`` maps a
     net modelled as copper (its pins each on their own node) to the node a drive goes on: the
-    net's home node, at its connector where it has one."""
+    net's home node, at its connector where it has one. ``pins`` maps a part's pin written
+    ``REF.PIN`` (``J1.1``) to its node, so a drive can name a pin on an unnamed net."""
     from quirket.blocks import VSource
     from quirket.digital import Pattern
 
@@ -272,8 +273,12 @@ def apply_drives(circuit, bench: Bench, stop: float, copper=None) -> list[str]:
     added = []
     for net0, spec in bench.drive.items():
         where = f"bench {bench.name!r}, drive {net0}"
-        net = (copper or {}).get(net0, net0)
-        if net != net0 or net in (copper or {}).values():
+        if net0 in (pins or {}) and net0 not in doms:
+            net, by_copper = pins[net0], pins[net0] not in doms  # a pin's own node is copper
+        else:
+            net = (copper or {}).get(net0, net0)
+            by_copper = net != net0
+        if by_copper or net in (copper or {}).values():
             doms.setdefault(net, set()).add("analog")  # copper: an analog node
         if net not in doms:
             raise ValueError(f"{where}: no net {net!r} in the circuit")

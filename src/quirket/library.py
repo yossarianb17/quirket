@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 
 from quirket.blocks import Capacitor, Diode, Inductor, ISource, Resistor, VSource
 from quirket.io.kicad import Component, Rule, net_name, parse_value
+from quirket.parts.coils import AirCoil, ToroidCoil
 from quirket.parts.microchip import ATmega2560
 from quirket.parts.ti import am26c31_channels, am26c32_channels
 
@@ -106,6 +107,13 @@ register(Part("QPC6044", ["QPC6044*"], _qpc6044,
 register(Part("ATmega2560", ["ATMEGA2560*"],
               lambda ref, pins, **kw: bind_by_number(ATmega2560, ref, pins, **kw),
               "Microchip ATmega2560, TQFP-100 pin numbers", aliases=["microchip.ATmega2560"]))
+# hand-wound coils: no part number to match; picked with [blocks] L1 = { part = "AirCoil", ... }
+register(Part("AirCoil", [], lambda ref, pins, **kw: [AirCoil(ref, pins.get("1"), pins.get("2"), **kw)],
+              "single-layer air-cored coil from its winding (turns, former, wire, pitch)",
+              aliases=["coils.AirCoil"]))
+register(Part("ToroidCoil", [], lambda ref, pins, **kw: [ToroidCoil(ref, pins.get("1"), pins.get("2"), **kw)],
+              "wire on a toroid core of datasheet AL (turns, core size, wire)",
+              aliases=["coils.ToroidCoil"]))
 
 
 # ---------------------------------------------------------------------------------------------

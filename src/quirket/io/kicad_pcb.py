@@ -151,6 +151,22 @@ def _strings(node, key):
     return []
 
 
+def _arc_points(g):
+    """Start, mid and end of an arc. KiCad 6 on writes ``start mid end``; KiCad 4 and 5 wrote
+    ``(start centre) (end first point) (angle sweep in degrees)``, swept clockwise on the
+    page (y down)."""
+    if next(_find(g, "mid"), None) is not None or next(_find(g, "angle"), None) is None:
+        return _xy(g, "start"), _xy(g, "mid"), _xy(g, "end")
+    (cx, cy), (x, y), sweep = _xy(g, "start"), _xy(g, "end"), _num(g, "angle")
+
+    def turn(deg):
+        t = math.radians(deg)
+        dx, dy = x - cx, y - cy
+        return cx + dx * math.cos(t) - dy * math.sin(t), cy + dx * math.sin(t) + dy * math.cos(t)
+
+    return (x, y), turn(sweep / 2), turn(sweep)
+
+
 def _arc_length(a, m, b):
     (x1, y1), (x2, y2), (x3, y3) = a, m, b
     d = 2 * (x1 * (y2 - y3) + x2 * (y3 - y1) + x3 * (y1 - y2))
@@ -236,7 +252,7 @@ def _body(fp, fx, fy, fa) -> list[tuple[float, float, float, float]]:
                 ps = [pt(cx + r * math.cos(k * math.pi / 8), cy + r * math.sin(k * math.pi / 8)) for k in range(16)]
                 out += [(*ps[i], *ps[(i + 1) % 16]) for i in range(16)]
             elif tag == "fp_arc":
-                a, m, b = pt(*_xy(g, "start")), pt(*_xy(g, "mid")), pt(*_xy(g, "end"))
+                a, m, b = (pt(*q) for q in _arc_points(g))
                 out += [(*a, *m), (*m, *b)]
         return out
     return segs_on("CrtYd") or segs_on("Fab")
@@ -271,7 +287,7 @@ def read_pcb(path) -> Pcb:
     nets = {int(n[1]): str(n[2]) for n in _find(tree, "net") if len(n) > 2}
 
     fps: dict[str, Footprint] = {}
-    for fp in _find(tree, "footprint"):
+    for fp in (*_find(tree, "footprint"), *_find(tree, "module")):  # module: KiCad 4 and 5
         ref = _ref(fp)
         fx, fy, fa = _at(fp)
         f = Footprint(ref, _value(fp), str(fp[1]), fx, fy, fa, _first(fp, "layer", ""))
@@ -307,15 +323,17 @@ def read_pcb(path) -> Pcb:
         tracks.append(Track(_net_of(seg, nets), _first(seg, "layer", ""), _num(seg, "width"),
                             x1, y1, x2, y2))
     for arc in _find(tree, "arc"):
-        (x1, y1), m, (x2, y2) = _xy(arc, "start"), _xy(arc, "mid"), _xy(arc, "end")
+        (x1, y1), m, (x2, y2) = _arc_points(arc)
         tracks.append(Track(_net_of(arc, nets), _first(arc, "layer", ""), _num(arc, "width"),
                             x1, y1, x2, y2, m))
     for kind in ("gr_line", "gr_arc"):
         for g in _find(tree, kind):
             if _first(g, "layer") != "Edge.Cuts":
                 continue
-            (x1, y1), (x2, y2) = _xy(g, "start"), _xy(g, "end")
-            m = _xy(g, "mid") if kind == "gr_arc" and next(_find(g, "mid"), None) else None
+            if kind == "gr_arc":
+                (x1, y1), m, (x2, y2) = _arc_points(g)
+            else:
+                (x1, y1), (x2, y2), m = _xy(g, "start"), _xy(g, "end"), None
             outline.append(Track("", "Edge.Cuts", 0.0, x1, y1, x2, y2, m))
     vias = []
     for v in _find(tree, "via"):
@@ -377,6 +395,12 @@ class CrossCheck:
         return "\n".join(out)
 
 
+def board_only(f) -> bool:
+    """A footprint with no schematic symbol: marked board-only (KiCad 6 on), or still carrying
+    pcbnew's placeholder reference ``REF**`` (holes and logos placed on the board in KiCad 5)."""
+    return "board_only" in f.attrs or "*" in f.ref
+
+
 def _unconnected(name: str) -> bool:
     return not name or name.startswith(("unconnected-", "Net-("))
 
@@ -391,7 +415,8 @@ def crosscheck(nl: Netlist, pcb: Pcb) -> CrossCheck:
     sch_parts = {r for r in nl.components if not r.startswith("#")}
     on_board = {f.ref for f in pcb.footprints.values() if f.ref}
     # footprints with at least one connected pad (fiducials and holes are board-only by design)
-    board_parts = {f.ref for f in pcb.footprints.values() if f.ref and any(p.net for p in f.pads)}
+    board_parts = {f.ref for f in pcb.footprints.values()
+                    if f.ref and not board_only(f) and any(p.net for p in f.pads)}
     missing = sorted(sch_parts - on_board)
     extra = sorted(board_parts - sch_parts)
     pads: dict[tuple[str, str], str] = {}
@@ -438,7 +463,7 @@ def netlist_from_pcb(path):
     pcb = read_pcb(path)
     comps, nets = {}, {}
     for key, f in pcb.footprints.items():
-        if not f.ref or "@" in key or f.ref.startswith("#") or "board_only" in f.attrs:
+        if not f.ref or "@" in key or f.ref.startswith("#") or board_only(f):
             continue
         fields = {k: v for k, v in f.fields.items() if k not in ("Reference", "Value", "Footprint")}
         if "exclude_from_sim" in f.attrs:

@@ -98,11 +98,17 @@ TESTS = {
                           "maxstep_ns": {"label": "ngspice max step (ns)", "default": "1"}}},
     "verify_sparams": {"title": "Verify S-parameters",
                        "doc": "Compare the S-parameters between nets with a Touchstone file "
-                              "(a measurement or a vendor model), at the file's frequencies.",
+                              "(a measurement or a vendor model), at the file's frequencies, or "
+                              "with ngspice .ac on the same netlist over a sweep you give.",
                        "params": {"bench": BENCH_PARAM, "at": AT_PARAM, "layout": COPPER_PARAM,
                            "outside": OUTSIDE_PARAM,
                            "ports": {"label": "Port nets, comma separated", "default": ""},
-                                  "reference": {"label": "Reference .sNp path", "default": ""},
+                                  "reference": {"label": "Reference: a .sNp path, or ngspice", "default": ""},
+                                  "f_start": {"label": "ngspice: start (Hz)", "default": ""},
+                                  "f_stop": {"label": "ngspice: stop (Hz)", "default": ""},
+                                  "points": {"label": "ngspice: points (per decade when the sweep is dec)", "default": "201"},
+                                  "sweep": {"label": "ngspice: sweep", "default": "lin",
+                                            "choices": {"lin": "Linear", "dec": "Per decade"}},
                                   "tol_db": {"label": "Tolerance (dB; floor -100 dB)", "default": "0.5"},
                                   "terms": {"label": "Terms judged (e.g. S21, S12; blank: every Sij)", "default": ""},
                                   "bands": {"label": "Bands (Hz, lo-hi, comma separated; blank: the whole file)", "default": ""}}},
@@ -630,11 +636,24 @@ def _verify_sparams(c, cond, out: Path, params: dict, tag: str) -> dict:
     from quirket.rf import touchstone
 
     ports = _nets(params, "ports")
-    f = Path(str(params.get("reference") or "")).expanduser()
-    f = f if f.is_absolute() else Path(c.project_root) / f
-    if not f.is_file():
-        raise ValueError(f"reference: no file {f}")
-    ref = touchstone.read(f)
+    ref_text = str(params.get("reference") or "").strip()
+    if ref_text.lower() == "ngspice":
+        from quirket.io import ngspice
+
+        if not ngspice.available():
+            raise ValueError("ngspice is not installed (install ngspice and InSpice, or give a Touchstone reference)")
+        if not params.get("f_start") or not params.get("f_stop"):
+            raise ValueError("an ngspice reference needs f_start and f_stop")
+        ref = ngspice.sparams(c, c.port_nodes(ports), _num(params["f_start"], "f_start"),
+                              _num(params["f_stop"], "f_stop"), int(_num(params.get("points") or 201, "points")),
+                              z0=_num(params.get("z0") or 50, "z0"), sweep=str(params.get("sweep") or "lin"))
+        f = Path(ngspice.version())
+    else:
+        f = Path(ref_text).expanduser()
+        f = f if f.is_absolute() else Path(c.project_root) / f
+        if not f.is_file():
+            raise ValueError(f"reference: no file {f}")
+        ref = touchstone.read(f)
     if ref.n_ports != len(ports):
         raise ValueError(f"{f.name} has {ref.n_ports} ports; {len(ports)} nets given")
     tol = _num(params.get("tol_db") or 0.5, "tol_db")

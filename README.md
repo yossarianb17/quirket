@@ -26,6 +26,8 @@ quirket view boards/rs422_uart_revC          # or run a project and open it dire
 quirket view run.qres --html run.html        # one self-contained page to share
 quirket import my_board.kicad_pro            # how each part maps to a model
 quirket check my_board                       # schematic against .kicad_pcb
+quirket test my_board                        # list the project's own tests (tests/*.py)
+quirket test my_board claims --set limit=3   # run one, print its numbers and checks
 ```
 
 ### RF and microwave (M6 stage A: frequency domain)
