@@ -29,7 +29,7 @@ import numpy as np
 from scipy.special import ellipe, ellipk, jv
 
 from quirket.blocks.passive import Inductor, _lossy_inductor
-from quirket.core.block import Param
+from quirket.core.block import Analog, Block, Param
 
 MU0 = 4e-7 * math.pi
 RHO_CU = 1.72e-8  # ohm m, annealed copper at 20 C (IACS)
@@ -123,3 +123,35 @@ class ToroidCoil(Inductor):
     def build(self, b):
         v = self.values()
         _lossy_inductor(self, b, v["l"], v["rs"], v["cp"], self.rp)
+
+
+class Transformer(Block):
+    """A wound transformer: primary P1 (dot) to P2, secondary S1 (dot) to S2, with an optional
+    centre tap CT splitting the secondary into two equal halves. ``ratio`` is secondary to
+    primary turns (impedance ratio ``ratio``^2); the primary's magnetising inductance is
+    ``l_pri`` and every winding pair couples by ``k``. A generic part: its pins carry no
+    numbers, so a project wires them by name (``pins = { P1 = "3", ... }`` in [blocks])."""
+
+    category = "transformer"
+
+    P1 = Analog()
+    P2 = Analog()
+    S1 = Analog()
+    S2 = Analog()
+    CT = Analog()
+
+    ratio = Param(2.0, "", "secondary to primary turns (1:4 impedance is 2)")
+    l_pri = Param(10e-6, "H", "primary (magnetising) inductance")
+    k = Param(0.99, "", "coupling between windings")
+
+    def build(self, b):
+        lp, n, k = float(self.l_pri), float(self.ratio), float(self.k)
+        if self.CT.connected:
+            pairs = [(self.P1, self.P2), (self.S1, self.CT), (self.CT, self.S2)]
+            ls = [lp, lp * (n / 2) ** 2, lp * (n / 2) ** 2]
+        else:
+            pairs = [(self.P1, self.P2), (self.S1, self.S2)]
+            ls = [lp, lp * n**2]
+        m = [[ls[i] if i == j else k * math.sqrt(ls[i] * ls[j]) for j in range(len(ls))]
+             for i in range(len(ls))]
+        b.coupled_inductors(pairs, m)

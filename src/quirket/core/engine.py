@@ -20,7 +20,7 @@ import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
 from quirket.core import progress
-from quirket.core.elements import Acc, Element
+from quirket.core.elements import GROUND, Acc, Element
 
 DENSE_LIMIT = 120
 
@@ -243,6 +243,16 @@ class Engine:
             if hasattr(e, "started"):
                 e.started = True
         x = self.dc()
+        self._x = x
+        idx = self.index
+
+        def probe(net):
+            if net in GROUND:
+                return 0.0
+            i = idx.get(net)
+            return float(self._x[i]) if i is not None else None
+
+        kernel.probe = probe
         for e in self.hist_el:
             e.init_history(x)
         t = 0.0
@@ -337,6 +347,7 @@ class Engine:
             # accept --------------------------------------------------------------------------
             xdot = (a0 * x1 + hterm) * self.dyn
             x_prev, x = x, x1
+            self._x = x
             h_prev = h
             for e in self.hist_el:
                 e.accept(t1, x)

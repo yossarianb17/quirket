@@ -149,3 +149,7 @@ One row per decision, appended, never rewritten. Detail lives in the milestone's
 | 2026-12-03 | M7-app | engine | Nets with no DC path tied through 1 Gohm; regulator outputs are rails | [[App - outside board trial]] | Claude, confirmed: no |
 | 2026-12-03 | M7-app | import | Oscillator modules classed with crystals; value-less R/C/L flagged "no value" | [[App - outside board trial]] | Claude, confirmed: no |
 | 2026-12-03 | M7-app | viewer | Saved runs find their PCB after a copy; open on changing signals; blocks report extra signals (frequency) | [[App - saved runs]] | Claude, confirmed: no |
+| 2026-12-03 | M7-app | engine | Switch and Amplifier elements; sine sources; digital side reads analog voltages (supply probe) | [[App - outside board trial]] | Claude, confirmed: no |
+| 2026-12-03 | M7-app | bench | Bench assembly options ([bench.NAME.blocks]); sine (waveform generator) and r (resistor) drives | [[App - outside board trial]] | Claude, confirmed: no |
+| 2026-12-03 | M7-app | parts | SN74AC74, SN74CBT3253, AD8226, AP2120, GALI-39 blocks; generic Transformer; pin maps | [[App - outside board trial]] | Claude, confirmed: no |
+| 2026-12-03 | M7-app | import | Logic inputs on analog nets read through LogicInput; SPICE names made collision-free | [[App - outside board trial]] | Claude, confirmed: no |

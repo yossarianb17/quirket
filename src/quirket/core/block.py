@@ -215,6 +215,14 @@ class Block:
 
         return WaitEdge(pin.net, level)
 
+    def voltage(self, pin) -> float | None:
+        """An analog pin's voltage now (the last solved time point), from the digital side: a
+        part whose timing depends on its supply reads it here. None before the operating point."""
+        k = self._kernel
+        if k is None or not pin.connected:
+            return None
+        return k.voltage(pin.net)
+
     @property
     def now(self) -> float:
         return self._kernel.now if self._kernel else 0.0

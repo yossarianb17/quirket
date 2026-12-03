@@ -65,6 +65,7 @@ from quirket.digital import UartRx, UartTx, prbs_bytes
 from quirket.io.kicad import build_circuit, read_netlist, read_project
 from quirket.library import (
     adapt_logic_inputs,
+    bridge_analog_inputs,
     bridge_pull_resistors,
     default_rules,
     tie_rail_inputs,
@@ -179,12 +180,27 @@ def _entry(ent) -> dict:
     return dict(ent)
 
 
+def bench_blocks_table(top: dict, bench: dict) -> dict:
+    """``[blocks]`` as one bench sees it: the bench's ``[bench.NAME.blocks]`` entries replace the
+    project's, part by part (an assembly option: a part fitted on one build and not on
+    another), and ``REF = "default"`` drops the project's entry so the usual rules map the
+    part again (a link the project leaves out, fitted on this bench)."""
+    out = dict(top)
+    for ref, ent in bench.items():
+        if ent == "default":
+            out.pop(ref, None)
+        else:
+            out[ref] = ent
+    return out
+
+
 def project_block_rules(root: Path, table: dict, params: dict, jumpers=()) -> list:
     """Mapping rules for ``[blocks]`` in quirket.toml, checked before every other rule (M7).
     Each part reference takes one of:
 
     - ``U5 = "blocks/u5.py:MyPart"`` or ``{ block = "...", params = {...} }``: a block class
-      (a project file or ``module:Class``), pins wired by the number each pin declares;
+      (a project file or ``module:Class``), pins wired by the number each pin declares, or by
+      ``pins = { P1 = "3", ... }`` (block pin name = board pin number) for a generic block;
     - ``U5 = { part = "AM26C31" }``: an entry of Quirket's part library, whatever its value
       field says;
     - ``U5 = { touchstone = "u5.s2p", ports = { "1" = "3", "2" = "6" } }``: an S-parameter
@@ -216,7 +232,7 @@ def project_block_rules(root: Path, table: dict, params: dict, jumpers=()) -> li
         ent = ents[comp.ref]
         cls = load_block_class(root, ent["block"])
         extra = {**ent.get("params", {}), **params.get(comp.ref, {})}
-        return bind_by_number(cls, comp.ref, pins, **extra)
+        return bind_by_number(cls, comp.ref, pins, pin_map=ent.get("pins"), **extra)
 
     def part(comp, pins):
         ent = ents[comp.ref]
@@ -399,14 +415,16 @@ class Project:
         netlist = self.netlist
         rails = {"GND", *(s["net"] for s in cfg.get("supply", []))}
         jumpers: set[str] = set()
-        merges = covered_merges(netlist, cfg.get("blocks", {}), rails,
+        self.blocks_table = table = bench_blocks_table(cfg.get("blocks", {}),
+                                                       bench.blocks if bench else {})
+        merges = covered_merges(netlist, table, rails,
                                 apart=set(lay_nets or []) | set(lay_power or []), jumpers=jumpers)
         rules = default_rules(params=params)
-        if self.config.get("blocks"):
-            rules = project_block_rules(self.root, self.config["blocks"], params, jumpers) + rules
+        if table:
+            rules = project_block_rules(self.root, table, params, jumpers) + rules
         from quirket.library import zero_ohm_merges
 
-        links = zero_ohm_merges(merge_nets(netlist, merges), skip=set(cfg.get("blocks", {})),
+        links = zero_ohm_merges(merge_nets(netlist, merges), skip=set(table),
                                 apart=set(lay_nets or []) | set(lay_power or []))
         merges = {d: links.get(k, k) for d, k in merges.items()} | links
         if merges:
@@ -479,6 +497,7 @@ class Project:
             rails = (*rails, *sorted(self.layout.power_nodes - set(rails)))
         self.ties = tie_rail_inputs(circuit, rails)
         self.logic_inputs = adapt_logic_inputs(circuit)
+        self.read_inputs = bridge_analog_inputs(circuit)
         self.pulls = bridge_pull_resistors(circuit, rails)
         for row in self.rows:
             if row.ref in self.pulls:

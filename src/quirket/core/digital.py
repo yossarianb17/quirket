@@ -62,6 +62,12 @@ class Kernel:
         self.history: dict[str, list[tuple[float, Any]]] = defaultdict(list)
         self.late_events = 0
         self.n_events = 0
+        self.probe: Callable | None = None  # net -> volts, set by the analog engine as it runs
+
+    def voltage(self, net: str):
+        """The analog voltage of ``net`` at the last accepted time point; None before the
+        operating point is solved (or with no analog engine)."""
+        return self.probe(net) if self.probe is not None else None
 
     # nets -------------------------------------------------------------------------------------
     def level(self, net: str):

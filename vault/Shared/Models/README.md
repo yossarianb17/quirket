@@ -12,3 +12,8 @@ page or figure), the block class that implements it, and validation status.
 - [[Si5351A]]: I2C clock generator, outputs as RF harmonics (M7)
 - [[ATmega328P]]: MCU, behavioural, TWI (M7)
 - [[AP1117]]: LDO regulator (M7)
+- [[SN74AC74]]: dual D flip-flop, timing at its supply (M7)
+- [[SN74CBT3253]]: dual 1-of-4 FET multiplexer (M7)
+- [[AD8226]]: instrumentation amplifier (M7)
+- [[AP2120]]: LDO regulator (M7)
+- [[GALI-39]]: MMIC gain block, linear with DC bias (M7)

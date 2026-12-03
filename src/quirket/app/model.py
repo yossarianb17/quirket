@@ -331,6 +331,8 @@ def _board_from_project(name, pr, circuit, classes, prefix=""):
     on_part = {f["name"]: f["part"] for f in pr.fixtures if "name" in f and "part" in f}
     for bname, blk in circuit.blocks.items():  # blocks the project's fixtures add (the Mega, far ends)
         local = bname[len(prefix):]
+        if type(blk).__name__ == "LogicInput":  # inserted to read a strap; not a part
+            continue
         if bname.startswith(prefix) and local not in in_parts and local not in pr.bench_blocks:
             parts.append(block_component(local, blk, prefix, "fixture", pos_pcb, classes, on_part.get(local)))
     fixtures = [dict(f) for f in pr.fixtures]
