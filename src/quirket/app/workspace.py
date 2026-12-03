@@ -45,6 +45,79 @@ def _tables(text: str):
     return out
 
 
+def check_bench_tests(bench: str, tests) -> None:
+    """Each ``[[bench.NAME.test]]`` is a test the app has, with settings it takes (the bench
+    itself is the test's bench)."""
+    from quirket.app.runs import TESTS
+
+    for k, t in enumerate(tests or []):
+        where = f"bench {bench!r}, test {k + 1}"
+        kind = t.get("type") if isinstance(t, dict) else None
+        if kind not in TESTS:
+            raise ValueError(f"{where}: type = {kind!r}; tests: {', '.join(TESTS)}")
+        known = set(TESTS[kind]["params"]) - {"bench"}
+        extra = sorted(set(t) - known - {"type", "name"})
+        if extra:
+            raise ValueError(f"{where}: {TESTS[kind]['title']} has no setting "
+                             f"{', '.join(map(repr, extra))}; its settings: {', '.join(sorted(known))}")
+
+
+def render_bench(name: str, b: dict) -> str:
+    """One test bench as TOML text: its values, then [bench.NAME.drive] (inline drive tables),
+    part settings, fixtures, stimulus and tests as their own tables."""
+    out = [f"[bench.{toml_key(name)}]"]
+    for k in ("doc", "settle", "stop"):
+        if b.get(k) not in (None, ""):
+            out.append(f"{k} = {toml_value(b[k])}")
+    if b.get("drive"):
+        out += ["", f"[bench.{toml_key(name)}.drive]"]
+        out += [f"{toml_key(n)} = {toml_value(v)}" for n, v in b["drive"].items()]
+    for ref, vals in (b.get("params") or {}).items():
+        out += ["", f"[bench.{toml_key(name)}.params.{toml_key(ref)}]"]
+        out += [f"{toml_key(k)} = {toml_value(v)}" for k, v in vals.items()]
+    for key in ("stimulus",):
+        for sub, vals in (b.get(key) or {}).items():
+            out += ["", f"[bench.{toml_key(name)}.{key}.{toml_key(sub)}]"]
+            out += [f"{toml_key(k)} = {toml_value(v)}" for k, v in vals.items()]
+    for key in ("fixture", "test"):
+        for vals in b.get(key) or []:
+            out += ["", f"[[bench.{toml_key(name)}.{key}]]"]
+            out += [f"{toml_key(k)} = {toml_value(v)}" for k, v in vals.items()]
+    return "\n".join(out) + "\n"
+
+
+def bench_preview(spec: dict | None = None, text: str | None = None) -> dict:
+    """The Test benches page's view of a bench being edited, from its form (``spec``: name and
+    the bench's values) or its TOML ``text``: both forms, what each drive looks like up to the
+    bench's stop time (``lanes``), and the first problem found (``error``)."""
+    from quirket.bench import Bench, lanes
+
+    out: dict = {"error": ""}
+    try:
+        if text is not None:
+            cfg = tomllib.loads(text)
+            if set(cfg) != {"bench"} or len(cfg["bench"]) != 1:
+                raise ValueError("give exactly one test bench: [bench.NAME] and its own tables")
+            (name, b), = cfg["bench"].items()
+        else:
+            name, b = str(spec.get("name") or "new"), {k: v for k, v in dict(spec.get("bench") or {}).items()
+                                                          if v not in (None, "")}
+        out["name"], out["bench"] = name, b
+        out["text"] = text if text is not None else render_bench(name, b)
+        bench = Bench.from_config(name, {k: v for k, v in b.items() if k != "drive"})
+        marks = [float(x) for t in b.get("test", []) for x in (t.get("at") if isinstance(t.get("at"), list)
+                                                               else str(t.get("at") or "").replace(",", " ").split())]
+        bench.drive = dict(b.get("drive", {}))
+        last = bench.last_event()
+        stop = bench.stop or max(last * 1.25, bench.settle * 1.5, max(marks, default=0.0) * 1.1, 1e-9)
+        out.update(stop=stop, settle=bench.settle, marks=marks, lanes=lanes(bench.drive, stop))
+        check_bench_tests(name, b.get("test", []))
+        Bench.from_config(name, b)
+    except (ValueError, TypeError, tomllib.TOMLDecodeError) as e:
+        out["error"] = str(e)
+    return out
+
+
 class Workspace:
     """One project the app has open: a system (``[[board]]`` tables) or a single board."""
 
@@ -99,7 +172,8 @@ class Workspace:
         return {"default": cfg.get("run", {}).get("bench", ""),
                 "list": {k: {"doc": b.doc, "drive": b.drive, "settle": b.settle, "stop": b.stop,
                              "params": b.params, "fixtures": len(b.fixture),
-                             "stimulus": sorted(b.stimulus)}
+                             "stimulus": sorted(b.stimulus), "tests": b.tests,
+                             "raw": cfg["bench"][k]}
                          for k, b in benches(cfg).items()}}
 
     def set_bench(self, name: str, values: dict, drive: dict, default: bool | None = None) -> dict:
@@ -147,6 +221,69 @@ class Workspace:
             elif cur_default == name:
                 self.set_table("[run]", {"bench": None})
         return {"file": str(self.path), "bench": name}
+
+    # test benches as text (the Test benches page) ---------------------------------------------
+    def _bench_spans(self, name: str, text: str) -> list[tuple[int, int]]:
+        """Where bench ``name``'s tables are in the text: [bench.NAME], [bench.NAME.*] and
+        [[bench.NAME.*]], in file order (they need not be together)."""
+        pre = (f"[bench.{name}]", f"[bench.{name}.", f"[[bench.{name}.")
+        return [(s0, e0) for s0, e0, h in _tables(text) if h.startswith(pre)]
+
+    def bench_text(self, name: str) -> str:
+        """Bench ``name`` exactly as quirket.toml has it (comments kept); "" if it has none."""
+        text = self._text()
+        return "".join(text[s0:e0] for s0, e0 in self._bench_spans(name, text)).rstrip() + "\n" \
+            if self._bench_spans(name, text) else ""
+
+    def save_bench_text(self, text: str, old: str = "", default: bool | None = None) -> dict:
+        """Write one test bench given as TOML (``[bench.NAME]`` and its sub-tables) in place of
+        bench ``old`` (or of the bench it names, or at the end of the file). The bench is checked
+        first: its drives must build and each ``[[bench.NAME.test]]`` must be a test the app has,
+        with settings that test takes."""
+        from quirket.bench import Bench
+
+        try:
+            cfg = tomllib.loads(text)
+        except tomllib.TOMLDecodeError as e:
+            raise ValueError(f"TOML: {e}") from None
+        if set(cfg) != {"bench"} or len(cfg["bench"]) != 1:
+            raise ValueError("give exactly one test bench: [bench.NAME] and its own tables, nothing else")
+        (name, b), = cfg["bench"].items()
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+            raise ValueError("bench name: letters, digits, '_' and '-' only")
+        check_bench_tests(name, b.get("test", []))
+        Bench.from_config(name, b)
+        if name != old and name in self.config().get("bench", {}):
+            raise ValueError(f"there is already a bench {name!r}")
+        cur = self._text()
+        spans = self._bench_spans(old or name, cur)
+        body = text.strip() + "\n"
+        if spans:
+            at = spans[0][0]
+            for s0, e0 in reversed(spans):
+                cur = cur[:s0] + cur[e0:]
+            cur = cur[:at] + body + ("\n" if cur[at:].strip() else "") + cur[at:]
+        else:
+            cur = (cur.rstrip() + "\n\n" if cur.strip() else "") + body
+        self._write(cur)
+        run_default = self.config().get("run", {}).get("bench")
+        if default or (old and old != name and run_default == old and default is not False):
+            self.set_table("[run]", {"bench": name})
+        elif default is False and run_default in (name, old):
+            self.set_table("[run]", {"bench": None})
+        return {"file": str(self.path), "bench": name}
+
+    def delete_bench(self, name: str) -> dict:
+        cur = self._text()
+        spans = self._bench_spans(name, cur)
+        if not spans:
+            raise ValueError(f"no bench {name!r}")
+        for s0, e0 in reversed(spans):
+            cur = cur[:s0] + cur[e0:]
+        self._write(re.sub(r"\n{3,}", "\n\n", cur))
+        if self.config().get("run", {}).get("bench") == name:
+            self.set_table("[run]", {"bench": None})
+        return {"file": str(self.path), "deleted": name}
 
     # editing -------------------------------------------------------------------------------
     def _text(self) -> str:

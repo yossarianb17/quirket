@@ -689,7 +689,8 @@ function inspector(){
   const el = $("insp"); const mounts = [];
   let h = "";
   if (tab === "Results"){ el.innerHTML = runInspector(); if ($("mkreport")) $("mkreport").onclick = makeReport; return; }
-  if (tab === "Import" || tab === "Tests"){ el.innerHTML = sideHelp(); return; }
+  if (tab === "Import"){ el.innerHTML = sideHelp(); return; }
+  if (tab === "Tests"){ el.innerHTML = benchInspector(); mountBenchInspector(); return; }
   if (!sel){
     if (M.kind === "none" || !M.boards.length){ el.innerHTML = sideHelp(); return; }
     if (level.k === "system" && tab === "System"){
@@ -1034,7 +1035,7 @@ function sideHelp(){
     <li><b>Import:</b> open a workspace folder, then add boards: a KiCad project, a netlist, a Quirket project or a Touchstone file. Quirket reads which pins share a net.</li>
     <li><b>Parts:</b> simple parts are filled from Quirket's library. A part with no model asks for a block: write one here or import a .py file.</li>
     <li><b>System:</b> boards are blocks that contain blocks. Link a connector on one board to a connector on another, directly or through a cable. Zoom in to any block and read its code.</li>
-    <li><b>Tests:</b> run the project and the checks it defines.</li>
+    <li><b>Test benches:</b> what drives the board and how long it settles, with the tests that run on it. Build a bench from an outline, see its stimulus on a timeline, edit it as a form or as TOML.</li>
     <li><b>Results:</b> waveforms on the board, analysis and reports.</li></ol>
     <p class="note">Everything the app changes is written to plain files (quirket.toml, blocks/*.py), so an editor, a script or Claude sees the same project.</p>`;
 }
@@ -1053,7 +1054,7 @@ function nextStep(){
     const alone = M.boards.filter(b => !linked.has(b.name));
     if (alone.length) return {text: `${alone.map(b => b.name).join(", ")} ${alone.length === 1 ? "is" : "are"} not linked to any board. Drag from a port to a port on the System step.`, tab: "System", go: "Link boards"};
   }
-  if (!RUNS.length) return {text: M.boards.every(b => b.kind === "touchstone") ? "Ready to run. S-parameters of the chain are a good first test." : "Ready to run. A transient run is a good first test.", tab: "Tests", go: "Go to Tests"};
+  if (!RUNS.length) return {text: M.boards.every(b => b.kind === "touchstone") ? "Ready to run. S-parameters of the chain are a good first test." : "Ready to run. A transient run is a good first test.", tab: "Tests", go: "Go to Test benches"};
   return {text: `${plural(RUNS.length, "run")} so far. See them on Results, or run another test.`, tab: "Results", go: "Go to Results"};
 }
 function nextBar(){
@@ -1258,62 +1259,6 @@ function runSettings(){
     <table class="form">${F.map(([k, l, d]) => `<tr><td class="sub">${l}</td><td><input class="txt" data-rs="${k}" value="${esc(raw(r[k]))}" placeholder="${d}" size="12"></td></tr>`).join("")}</table>
     <div class="row"><button class="btn pri" id="rssave">Save run settings</button><button class="btn" id="tomlopen2">Stimulus and more: edit quirket.toml</button></div><p class="note err" id="rserr"></p></div>`;
 }
-let benchSel = null, benchRows = null;  // the bench being edited and its drive rows
-function benchCard(){
-  const B = M.benches || {default: "", list: {}}, names = Object.keys(B.list);
-  if (benchSel === null) benchSel = B.default || names[0] || "";
-  const b = B.list[benchSel] || {doc: "", drive: {}, settle: 20e-6, stop: null, params: {}, fixtures: 0, stimulus: []};
-  if (benchRows === null) benchRows = Object.entries(b.drive).map(([n, v]) => [n, typeof v === "number" ? String(v) : tomlInline(v)]);
-  const extra = [Object.keys(b.params || {}).length ? `part settings for ${Object.keys(b.params).join(", ")}` : "",
-    b.fixtures ? `${b.fixtures} fixture${b.fixtures > 1 ? "s" : ""}` : "", (b.stimulus || []).length ? `stimulus for ${b.stimulus.join(", ")}` : ""].filter(Boolean);
-  return `<div class="card"><b>Test benches</b><p class="note">A test bench is the stimulus and starting state a test runs the board in, like a VHDL test bench: what drives which nets, how long the board settles before a frequency-domain test reads its state, and part settings or fixtures for the run. Every test above picks one. Drives: volts (<span class="mono">3.3</span>), or a table: <span class="mono">{ pwl = [[0, 0], [1e-6, 3.3]] }</span>, <span class="mono">{ clock = 10e6, high = 3.3 }</span>, <span class="mono">{ bits = "1011", rate = 1e6, high = 3.3 }</span>, <span class="mono">{ uart = "48 69", baud = 115200, high = 3.3 }</span> (or <span class="mono">prbs = 16</span>); options <span class="mono">low, delay, rise, duty</span>.</p>
-    <div class="row"><select class="txt" id="bsel">${names.map(n => `<option value="${esc(n)}"${n === benchSel ? " selected" : ""}>${esc(n)}${n === B.default ? " (default)" : ""}</option>`).join("")}<option value=""${!names.includes(benchSel) ? " selected" : ""}>New bench…</option></select></div>
-    <table class="form"><tr><td class="sub">Name</td><td><input class="txt" id="bname" value="${esc(benchSel)}" placeholder="e.g. band_L" size="18"></td></tr>
-      <tr><td class="sub">What it does</td><td><input class="txt" id="bdoc" value="${esc(b.doc || "")}" size="40"></td></tr>
-      <tr><td class="sub">Settle time (s)</td><td><input class="txt" id="bsettle" value="${esc(raw(b.settle))}" placeholder="20e-6" size="12"></td></tr>
-      <tr><td class="sub">Stop time (s)</td><td><input class="txt" id="bstop" value="${esc(raw(b.stop))}" placeholder="the run's" size="12"></td></tr>
-      <tr><td class="sub">Default</td><td><label><input type="checkbox" id="bdef"${benchSel && benchSel === B.default ? " checked" : ""}> Tests that name no bench use this one</label></td></tr></table>
-    <table class="form" id="bdrives"><tr><td class="sub">Net</td><td class="sub">Drive</td><td></td></tr>${benchRows.map(([n, v], i) => `<tr><td><input class="txt" data-bnet="${i}" value="${esc(n)}" list="netlist" size="14"></td><td><input class="txt mono" data-bval="${i}" value="${esc(v)}" size="34"></td><td><button class="btn" data-bdel="${i}" title="Remove this drive">×</button></td></tr>`).join("")}</table>
-    <div class="row"><button class="btn" id="badd">Add a drive</button><button class="btn pri" id="bsave">Save bench</button></div>
-    ${extra.length ? `<p class="note">Also in this bench: ${esc(extra.join("; "))}. Edit those in quirket.toml.</p>` : ""}<p class="note err" id="berr"></p></div>`;
-}
-function tomlInline(v){
-  if (Array.isArray(v)) return "[" + v.map(tomlInline).join(", ") + "]";
-  if (v && typeof v === "object") return "{ " + Object.entries(v).map(([k, x]) => `${k} = ${tomlInline(x)}`).join(", ") + " }";
-  return typeof v === "string" ? JSON.stringify(v) : String(v);
-}
-function mountBench(){
-  if (!$("bsel")) return;
-  $("bsel").onchange = () => { benchSel = $("bsel").value; benchRows = null; render(); };
-  const keep = () => document.querySelectorAll("[data-bnet]").forEach(i => { benchRows[+i.dataset.bnet] = [i.value, document.querySelector(`[data-bval="${i.dataset.bnet}"]`).value]; });
-  $("badd").onclick = () => { keep(); benchRows.push(["", ""]); render(); };
-  document.querySelectorAll("[data-bdel]").forEach(b => b.onclick = () => { keep(); benchRows.splice(+b.dataset.bdel, 1); render(); });
-  $("bsave").onclick = async () => {
-    keep();
-    const name = $("bname").value.trim(), old = (M.benches?.list || {})[name]?.drive || {}, drive = {};
-    for (const n of Object.keys(old)) drive[n] = "";  // removed rows go
-    for (const [n, v] of benchRows) if (n.trim()) drive[n.trim()] = v.trim();
-    try {
-      await api("set_bench", {name, values: {doc: $("bdoc").value.trim(), settle: $("bsettle").value.trim(), stop: $("bstop").value.trim()}, drive, default: $("bdef").checked});
-      benchSel = name; benchRows = null; toast(`Test bench ${name} saved to quirket.toml`, true); await reload();
-    } catch (e) { $("berr").textContent = e.message; }
-  };
-}
-function testsPage(){
-  if (M.kind === "none" || !M.boards.length) return `<div class="page"><h2>Tests</h2><p class="note">Open a workspace with at least one board first.</p></div>`;
-  if (!TESTS) return `<div class="page"><h2>Tests</h2><p class="note">Loading…</p></div>`;
-  const busy = RUNS.find(r => r.status === "running");
-  return `<div class="page"><h2>Tests</h2><p class="sub">Run a test on ${esc(M.name)}. Each run is saved in <span class="mono">runs/</span> beside quirket.toml with a manifest (what, when, which Quirket), and listed on the Results step.</p>
-    ${busy ? runCard(busy) : ""}
-    ${M.error ? `<p class="err">The project does not build: ${esc(M.error)}</p>` : ""}
-    <div class="cards" style="margin-top:10px">${testOrder().map(([k, t, why]) => `<div class="card"${why ? ' style="opacity:.55"' : ""}><b>${esc(t.title)}</b><p class="note">${esc(t.doc)}</p>
-      ${why ? `<p class="note" style="color:var(--k-needs)">${esc(why)}</p>` : ""}
-      <table>${Object.entries(t.params).map(([pk, p]) => `<tr><td class="sub">${esc(p.label)}</td><td><div class="row" style="margin:0;flex-wrap:nowrap">${p.choices ? `<select class="txt" id="tp-${k}-${pk}" data-tp="${k}.${pk}">${Object.entries(choicesOf(p)).map(([v, l]) => `<option value="${esc(v)}"${(testVals[k + "." + pk] ?? testDefault(k, pk, p)) === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>` : `<input class="txt" id="tp-${k}-${pk}" data-tp="${k}.${pk}" value="${esc(testVals[k + "." + pk] ?? testDefault(k, pk, p))}" size="18"${pk === "ports" || pk === "nets" ? ` list="netlist" placeholder="${esc(netHint())}"` : pk.startsWith("run_") ? ' list="runlist" placeholder="a transient run id"' : ""}>`}${pk === "reference" ? `<button class="btn" data-browse="tp-${k}-${pk}">Browse…</button>` : ""}</div></td></tr>`).join("")}</table>
-      <div class="row"><button class="btn pri" data-run="${k}"${busy || M.error || why ? " disabled" : ""}${busy ? ' title="One run at a time: wait for the run in progress or cancel it"' : ""}>Run</button></div></div>`).join("")}
-      ${benchCard()}${runSettings()}</div>
-    <datalist id="runlist">${RUNS.filter(r => (r.files || []).includes("result.qres")).map(r => `<option value="${esc(r.id)}">`).join("")}</datalist>
-    <datalist id="netlist">${allNets().slice(0, 400).map(n => `<option value="${esc(n)}">`).join("")}</datalist></div>`;
-}
 function allNets(){
   const s = new Set();
   for (const b of M.boards){
@@ -1323,27 +1268,7 @@ function allNets(){
   return [...s].sort(nat);
 }
 function netHint(){ const n = allNets().filter(x => !isRail(x.split("/").pop())); return n.length > 1 ? `e.g. ${n[0]}, ${n[1]}` : "net names"; }
-function mountTests(){
-  mountBench();
-  if (rfFocus){ rfFocus = false; const el = $("tp-sparams-at"); if (el){ el.scrollIntoView({block: "center"}); el.focus(); } }
-  document.querySelectorAll("[data-tp]").forEach(i => i.oninput = i.onchange = () => testVals[i.dataset.tp] = i.value);
-  if ($("cancelrun")) $("cancelrun").onclick = cancelRun;
-  document.querySelectorAll("#view [data-browse]").forEach(b => b.onclick = () => browse(b.dataset.browse, false));
-  if ($("tomlopen2")) $("tomlopen2").onclick = () => tomlEditor();
-  if ($("rssave")) $("rssave").onclick = async () => {
-    const values = {}, r = M.run || {};
-    document.querySelectorAll("[data-rs]").forEach(i => { if (i.value.trim() !== raw(r[i.dataset.rs])) values[i.dataset.rs] = i.value.trim(); });
-    if (!Object.keys(values).length){ toast("No changes", true); return; }
-    try { await api("set_run", {values}); toast("Run settings saved to quirket.toml", true); await reload(); }
-    catch (e) { $("rserr").textContent = e.message; }
-  };
-  document.querySelectorAll("[data-run]").forEach(b => b.onclick = async () => {
-    const k = b.dataset.run, params = {};
-    document.querySelectorAll(`[data-tp^="${k}."]`).forEach(i => params[i.dataset.tp.slice(k.length + 1)] = i.value.trim());
-    try { const m = await api("run", {test: k, params}); toast(`Started ${m.title}`, true); await loadRuns(); render(); poll(m.id); }
-    catch (e) { toast(e.message); }
-  });
-}
+/* testsPage() and mountTests(): the Test benches page, bench.js */
 async function cancelRun(){
   const busy = RUNS.find(r => r.status === "running"); if (!busy) return;
   $("status").textContent = "cancelling…";
@@ -1364,6 +1289,8 @@ function poll(id){
     $("status").textContent = "";
     clearInterval(polling); polling = null;
     await loadRuns();
+    if (BS.queue.length && m.status === "done"){ toast(`${m.title} finished in ${m.seconds} s`, true); if (await nextInQueue()) return; }
+    if (m.status !== "done") BS.queue = [];
     if (m.status === "done") toast(`${m.title} finished in ${m.seconds} s`, true);
     else if (m.status === "cancelled"){ toast(`${m.title} cancelled after ${m.seconds} s`, true); render(); return; }
     else toast(`${m.title} failed: ${m.error}`);
@@ -1578,16 +1505,9 @@ const RF_TESTS = ["sparams", "verify_sparams", "ber"];
 window.addEventListener("message", e => {
   if (e.origin !== location.origin || !e.data || e.data.type !== "quirket-rf-test-at") return;
   const r = RUNS.find(x => x.id === e.data.run), bench = r?.summary?.bench;
-  if (!bench){ toast("This run used no test bench: give it one (Tests, Test bench) and run it again, then mark the time"); return; }
-  const t = String(+Number(e.data.t).toPrecision(6));
-  for (const k of RF_TESTS){
-    testVals[k + ".bench"] = bench;
-    const cur = (testVals[k + ".at"] ?? "").split(",").map(x => x.trim()).filter(Boolean);
-    if (!cur.includes(t)) cur.push(t);
-    testVals[k + ".at"] = cur.sort((a, b) => +a - +b).join(", ");
-  }
-  rfFocus = true; tab = "Tests"; render();
-  toast(`Board state at ${t} s of bench ${bench} marked on the frequency-domain tests`, true);
+  if (!bench){ toast("This run used no test bench: give it one on Test benches and run it again, then mark the time"); return; }
+  if (!(M.benches?.list || {})[bench]){ toast(`Test bench ${bench} is no longer in quirket.toml`); return; }
+  rfFocus = true; tab = "Tests";  // bench.js marks the time on the bench's frequency-domain test
 });
 let rfFocus = false;
 function showViewer(){
@@ -1619,7 +1539,7 @@ function stepBadge(s){
   return "";
 }
 function render(){
-  $("steps").innerHTML = STEPS.map((s, i) => `<button class="step${s === tab ? " on" : ""}" data-s="${s}"><span class="n">${i + 1}</span>${s}${stepBadge(s)}</button>`).join("");
+  $("steps").innerHTML = STEPS.map((s, i) => `<button class="step${s === tab ? " on" : ""}" data-s="${s}"><span class="n">${i + 1}</span>${s === "Tests" ? "Test benches" : s}${stepBadge(s)}</button>`).join("");
   $("tomlbtn").hidden = !(M.kind === "system" || M.kind === "project");
   document.querySelectorAll(".step").forEach(e => e.onclick = () => { tab = e.dataset.s; if (tab !== "System" && sel && sel.t !== "part") sel = null; render(); });
   const v = $("view");

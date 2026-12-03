@@ -21,6 +21,11 @@ before a frequency-domain test reads its state. Nothing here knows a board. Exam
     [[bench.band_L.fixture]]           # fixtures and [stimulus] entries work as at top level
     ...
 
+    [[bench.band_L.test]]              # the tests this bench is for (the app runs them on it)
+    type = "sparams"
+    ports = "J1, J2"
+    at = [12e-6, 32e-6]                # marked times in the bench's run (frequency-domain tests)
+
 A drive on a net whose pins are all digital becomes a :class:`~quirket.digital.Pattern` (level
 1 above half the drive's high level); on any other net, an ideal voltage source to ground.
 Decision: vault/Milestones/M7-app/Decisions/App - RF board import.md (test benches).
@@ -35,7 +40,7 @@ from itertools import pairwise
 from quirket.digital.uart import prbs_bytes, uart_frame
 
 WAVE_KEYS = ("dc", "pwl", "clock", "bits", "uart")
-BENCH_KEYS = {"drive", "params", "fixture", "stimulus", "settle", "stop", "doc"}
+BENCH_KEYS = {"drive", "params", "fixture", "stimulus", "settle", "stop", "doc", "test"}
 
 
 @dataclass
@@ -48,6 +53,7 @@ class Bench:
     settle: float = 20e-6
     stop: float | None = None
     doc: str = ""
+    tests: list = field(default_factory=list)  # [[bench.NAME.test]]: {type, setting = value}
 
     @classmethod
     def from_config(cls, name: str, cfg: dict) -> Bench:
@@ -57,11 +63,15 @@ class Bench:
                              f"known: {sorted(BENCH_KEYS)}")
         for net, spec in cfg.get("drive", {}).items():
             waveform(spec, 1e-6, where=f"bench {name!r}, drive {net}")  # fail on load, not run
+        tests = cfg.get("test", [])
+        if not isinstance(tests, list) or not all(isinstance(t, dict) and isinstance(t.get("type"), str)
+                                                  for t in tests):
+            raise ValueError(f"bench {name!r}: each [[bench.{name}.test]] needs type = \"...\"")
         stop = cfg.get("stop")
         return cls(name, dict(cfg.get("drive", {})), dict(cfg.get("params", {})),
                    list(cfg.get("fixture", [])), dict(cfg.get("stimulus", {})),
                    float(cfg.get("settle", 20e-6)), None if stop in (None, "auto") else float(stop),
-                   str(cfg.get("doc", "")))
+                   str(cfg.get("doc", "")), [dict(t) for t in tests])
 
     def last_event(self) -> float:
         """Time of the last scheduled change across the drives (clocks count as none)."""
@@ -71,6 +81,36 @@ class Bench:
                 pts = waveform(spec, 0.0)
                 t = max(t, pts[-1][0] if pts else 0.0)
         return t
+
+
+def lanes(drive: dict, stop: float, max_points: int = 4000) -> list[dict]:
+    """What the app draws for each drive up to ``stop``: its (t, V) points, or for a drive too
+    dense to draw point by point (a fast clock over a long run) its low and high levels and
+    the time it starts toggling (``dense``). An entry with ``error`` says what is wrong."""
+    out = []
+    for net, spec in drive.items():
+        kind = next((k for k in WAVE_KEYS if isinstance(spec, dict) and k in spec), "dc")
+        try:
+            pts = waveform(spec, stop, where=f"drive {net}")
+        except ValueError as e:
+            out.append({"net": net, "kind": kind, "error": str(e)})
+            continue
+        row = {"net": net, "kind": kind}
+        if len(pts) > max_points:
+            vs = [v for _t, v in pts]
+            row.update(dense=True, lo=min(vs), hi=max(vs), t0=pts[1][0] if len(pts) > 1 else 0.0)
+        else:
+            row["pts"] = [[t, v] for t, v in pts]
+        if kind == "uart" and isinstance(spec, dict) and "uart" in spec:  # byte labels at each start bit
+            try:
+                data = _hex(spec["uart"], net)
+                ui = 1.0 / float(spec["baud"])
+                t = float(spec.get("delay", 0.0)) + (2 if "idle_bits" not in spec else int(spec["idle_bits"])) * ui
+                row["labels"] = [[t + 10 * k * ui, f"0x{b:02x}"] for k, b in enumerate(data[:64])]
+            except (ValueError, KeyError, TypeError):
+                pass
+        out.append(row)
+    return out
 
 
 def benches(config: dict) -> dict[str, Bench]:

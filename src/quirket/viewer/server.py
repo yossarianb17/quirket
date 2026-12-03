@@ -13,7 +13,7 @@ _TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=
           ".css": "text/css; charset=utf-8"}
 
 
-STATIC_FILES = ("index.html", "app.js", "style.css", "lab.html", "lab.js", "lab.css", "codemirror.js")
+STATIC_FILES = ("index.html", "app.js", "style.css", "lab.html", "lab.js", "lab.css", "codemirror.js", "bench.js")
 EMPTY_INFO = {"empty": True, "title": "", "t0": 0.0, "t1": 1.0, "nets": [], "currents": [],
               "has_pcb": False, "board_to_sim": {}, "meta": {}, "pcb_name": ""}
 

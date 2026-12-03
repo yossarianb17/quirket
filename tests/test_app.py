@@ -48,7 +48,7 @@ def app(tmp_path, monkeypatch):
 
 def test_page_files_are_served(app):
     call, _, _ = app
-    for f in ("lab.html", "lab.js", "lab.css", "codemirror.js"):
+    for f in ("lab.html", "lab.js", "lab.css", "codemirror.js", "bench.js"):
         assert len(call("/" + f)) > 100
     assert call("/../pyproject.toml") == 404
 
@@ -757,6 +757,53 @@ def test_benches_are_edited_from_the_app(tmp_path):
             ws.set_bench("c", {}, bad)
     with pytest.raises(ValueError, match="bench name"):
         ws.set_bench("a.b", {}, {})
+
+
+def test_benches_with_their_tests_are_written_as_text(tmp_path):
+    """The Test benches page saves a bench as TOML text in place of the old one (comments and
+    the rest of the file kept), renames it with the default following, checks its tests
+    against the app's tests, previews its drives as lanes, and deletes it."""
+    import tomllib
+
+    from quirket.app.workspace import Workspace, bench_preview, render_bench
+
+    (tmp_path / "sw.net").write_text(SW_NET)
+    (tmp_path / "quirket.toml").write_text(
+        '# my project\n[board]\nname = "sw"\nnetlist = "sw.net"\n\n'
+        '[bench.a]  # the first\ndrive = {BAND0 = 3.3}\n\n[run]\nbench = "a"\n\n'
+        '[[supply]]\nname = "V"\nnet = "+3V3"\nvolts = 3.3\n')
+    ws = Workspace(tmp_path / "quirket.toml")
+    assert ws.bench_text("a").startswith("[bench.a]  # the first")
+    spec = {"doc": "low band", "settle": 5e-6,
+            "drive": {"BAND0": 3.3, "CLK": {"clock": 1e6, "high": 3.3}},
+            "test": [{"type": "sparams", "ports": "J1, J2", "at": [2e-6, 8e-6]},
+                     {"type": "transient", "layout": "off"}]}
+    text = render_bench("band_L", spec)
+    assert tomllib.loads(text)["bench"]["band_L"] == spec
+    ws.save_bench_text(text, old="a")
+    cfg = ws.config()
+    assert list(cfg["bench"]) == ["band_L"] and cfg["run"]["bench"] == "band_L"
+    assert cfg["bench"]["band_L"]["test"][0]["at"] == [2e-6, 8e-6]
+    raw = (tmp_path / "quirket.toml").read_text()
+    assert raw.startswith("# my project") and raw.index("[bench.band_L]") < raw.index("[run]")
+    assert ws.benches()["list"]["band_L"]["tests"][1] == {"type": "transient", "layout": "off"}
+    for bad, msg in (('[bench.x]\n[[bench.x.test]]\ntype = "nope"\n', "type = 'nope'"),
+                     ('[bench.x]\n[[bench.x.test]]\ntype = "sparams"\nportz = "J1"\n', "no setting 'portz'"),
+                     ('[bench.x]\n[bench.y]\n', "exactly one"),
+                     ('[bench.x.drive]\nN = { clock = 0 }\n', "clock must be > 0")):
+        with pytest.raises(ValueError, match=msg):
+            ws.save_bench_text(bad)
+    with pytest.raises(ValueError, match="already a bench"):
+        ws.save_bench_text("[bench.band_L]\n", old="other")
+    p = bench_preview(text=text)
+    assert p["error"] == "" and p["marks"] == [2e-6, 8e-6] and p["settle"] == 5e-6
+    assert [x["net"] for x in p["lanes"]] == ["BAND0", "CLK"] and p["lanes"][1]["pts"][2][1] == 3.3
+    assert p["stop"] == pytest.approx(8.8e-6)  # past the last mark
+    p2 = bench_preview(spec={"name": "q", "bench": {"drive": {"N": {"bits": "12", "rate": 1}}}})
+    assert "bits are 0s and 1s" in p2["error"] and p2["text"].startswith("[bench.q]")
+    ws.delete_bench("band_L")
+    cfg = ws.config()
+    assert "bench" not in cfg and "bench" not in cfg.get("run", {})
 
 
 def test_one_bench_walks_through_states_marked_in_its_run(tmp_path):
