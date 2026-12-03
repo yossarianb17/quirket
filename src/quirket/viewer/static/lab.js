@@ -1288,6 +1288,7 @@ function poll(id){
     }
     $("status").textContent = "";
     clearInterval(polling); polling = null;
+    if (m.save_error) toast(`The run's manifest could not be saved: ${m.save_error}`);
     await loadRuns();
     if (BS.queue.length && m.status === "done"){ toast(`${m.title} finished in ${m.seconds} s`, true); if (await nextInQueue()) return; }
     if (m.status !== "done") BS.queue = [];

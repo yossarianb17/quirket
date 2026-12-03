@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from quirket.app.store import write_json
 from quirket.app.workspace import Workspace
 
 EDITS = {"add_board": "import board {name}", "remove_board": "remove board {name}",
@@ -304,7 +305,7 @@ def remember(path: Path, keep: int = 8):
     items = [p] + [x for x in items if x != p]
     try:
         f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(json.dumps(items[:keep]))
+        write_json(f, items[:keep])
     except OSError:
         pass
 

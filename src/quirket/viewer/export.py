@@ -56,9 +56,9 @@ def static_payload(data) -> dict:
 
 def export_html(data, path) -> Path:
     """Write the viewer page for ``data`` to ``path`` and return the path."""
-    html = (STATIC / "index.html").read_text()
-    css = (STATIC / "style.css").read_text()
-    js = (STATIC / "app.js").read_text()
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    css = (STATIC / "style.css").read_text(encoding="utf-8")
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
     payload = json.dumps(static_payload(data), separators=(",", ":"))
     payload = payload.replace("<", "\\u003c")  # no "</script>" or "<!--" inside the script
     html = html.replace('<link rel="stylesheet" href="style.css">', f"<style>\n{css}</style>")
@@ -66,5 +66,5 @@ def export_html(data, path) -> Path:
                         f"<script>window.__QUIRKET_STATIC={payload};</script>\n"
                         f"<script>\n{js}</script>")
     out = Path(path)
-    out.write_text(html)
+    out.write_text(html, encoding="utf-8")
     return out

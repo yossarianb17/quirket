@@ -19,6 +19,7 @@ import numpy as np
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
+from quirket.core import progress
 from quirket.core.elements import Acc, Element
 
 DENSE_LIMIT = 120
@@ -345,6 +346,7 @@ class Engine:
             times.append(t)
             rec.append(x[record_idx].copy())
             hist.append((t, x.copy()))
+            progress.report(t, stop, self.stats["steps"])
             if on_accept:
                 on_accept(t, x)
             # step proposal

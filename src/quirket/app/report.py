@@ -14,6 +14,8 @@ import json
 import math
 from pathlib import Path
 
+from quirket.app.store import read_json
+
 COLOURS = ["#2a6fdb", "#1a9e63", "#c98a12", "#8a5cc9", "#d04848", "#2aa6a6", "#8c6a3f", "#666e7a"]
 
 
@@ -243,7 +245,7 @@ def make_report(m: dict) -> str:
 
 def write_report(run_dir: Path) -> Path:
     run_dir = Path(run_dir)
-    m = json.loads((run_dir / "manifest.json").read_text())
+    m = read_json(run_dir / "manifest.json")
     out = run_dir / "report.html"
     out.write_text(make_report(m), encoding="utf-8")
     return out
