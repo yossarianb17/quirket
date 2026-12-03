@@ -45,15 +45,54 @@ class ViewerData:
             self._rf_base.setdefault(n, []).append(name)
         # extra signals saved with the run (bb:NAME rows, own time base)
         self._series = {"bb:" + n: w for n, w in getattr(result, "series", {}).items()}
+        self._hier = getattr(result, "info", {}).get("hierarchy") or {}
+        self.boards: dict[str, ViewerData] = {}  # a system's boards with a PCB, by name
         if pcb is not None:
-            sim = set(self._analog) | self._digital | {"GND"} | set(self._rf_base)
-            prefix = board_prefix(getattr(result, "info", {}).get("hierarchy"), pcb)
-            for bn in set(pcb.nets.values()):
-                sn = net_name(bn)
-                if bn and prefix + sn in sim:
-                    self.board_to_sim[bn] = prefix + sn
-                elif bn and sn in sim:
-                    self.board_to_sim[bn] = sn
+            self.board_to_sim = self._map_board(pcb, board_prefix(self._hier, pcb))
+
+    def _map_board(self, pcb, prefix: str) -> dict[str, str]:
+        """Board net name -> the run's net: ``<board>/NET`` in a system, followed through the
+        links that joined it to another board's net (the hierarchy's ``alias``)."""
+        sim = set(self._analog) | self._digital | {"GND"} | set(self._rf_base)
+        alias = self._hier.get("alias", {})
+        out = {}
+        for bn in set(pcb.nets.values()):
+            sn = net_name(bn)
+            if not bn:
+                continue
+            full = alias.get(prefix + sn, prefix + sn)
+            if full in sim:
+                out[bn] = full
+            elif sn in sim:
+                out[bn] = sn
+        return out
+
+    def set_boards(self, pcbs: dict, layouts: dict | None = None):
+        """A system's boards: ``pcbs`` {board: Pcb}, ``layouts`` {board: layout.json part}. Each
+        board gets its own view (:meth:`sub`) whose node names are the run's: ``<board>/`` and
+        the links' joins put on the board's own names."""
+        import copy
+
+        alias = self._hier.get("alias", {})
+        for name, pcb in pcbs.items():
+            v = copy.copy(self)
+            v.pcb, v.boards, v._trace_map = pcb, {}, None
+            v.board_to_sim = self._map_board(pcb, name + "/")
+            lay = (layouts or {}).get(name)
+            v.layout_run = _rename_nodes(lay, lambda n, b=name: alias.get(f"{b}/{n}", f"{b}/{n}")
+                                         if n not in ("GND", "0") else n) if lay else None
+            self.boards[name] = v
+        if self.boards and self.pcb is None:  # the page's default board: the first
+            first = next(iter(self.boards.values()))
+            self.pcb, self.board_to_sim, self.layout_run = first.pcb, first.board_to_sim, first.layout_run
+
+    def sub(self, name: str | None):
+        """The view of one board of a system (blank or unknown in a one-board run: this)."""
+        if not name or not self.boards:
+            return self
+        if name not in self.boards:
+            raise ValueError(f"no board {name!r} in this run; boards: {sorted(self.boards)}")
+        return self.boards[name]
 
     # ---------------------------------------------------------------------------------------
     def info(self) -> dict:
@@ -62,7 +101,8 @@ class ViewerData:
         for blk, pins in self.res.blocks.items():
             for pin, net in pins.items():
                 groups.setdefault(net, []).append(f"{blk}.{pin}")
-        on_board = set(self.board_to_sim.values())
+        on_board = set(self.board_to_sim.values()).union(
+            *(set(b.board_to_sim.values()) for b in self.boards.values()))
         nets = []
         res = self.res
         for n in self._analog:  # whole-run range, for a fixed voltage colour scale
@@ -96,7 +136,9 @@ class ViewerData:
         return {"rf": rf_info, "title": self.title, "t0": float(t[0]), "t1": float(t[-1]), "nets": nets,
                 "currents": currents, "has_pcb": self.pcb is not None,
                 "board_to_sim": self.board_to_sim, "meta": self.res.meta,
-                "pcb_name": Path(self.pcb.source).name if self.pcb is not None else ""}
+                "pcb_name": Path(self.pcb.source).name if self.pcb is not None else "",
+                "boards": [{"name": n, "pcb_name": Path(b.pcb.source).name}
+                           for n, b in self.boards.items()]}
 
     def wave(self, net: str, t0: float, t1: float, px: int = 1000) -> dict:
         """Analog: raw points, or per-pixel min/max when denser than the screen. Digital: the
@@ -279,6 +321,28 @@ class ViewerData:
             out["zones"] += len(it["zones"])
         out["pads"].sort()
         return out
+
+
+def _rename_nodes(lay: dict, f) -> dict:
+    """A layout.json part with every circuit node and net name passed through ``f`` (a
+    system's board: its own names become the run's)."""
+    out = dict(lay)
+    nets = {}
+    for q, m in (lay.get("nets") or {}).items():
+        m = dict(m)
+        m["pin_nodes"] = {k: f(n) for k, n in (m.get("pin_nodes") or m.get("pins") or {}).items()}
+        m["ties"] = [[f(a), f(b)] for a, b in m.get("ties", [])]
+        m["shunts"] = [[f(n), c] for n, c in m.get("shunts", [])]
+        m["sections"] = [{**x, "a": f(x["a"]), "b": f(x["b"]), "nodes": [f(n) for n in x["nodes"]]}
+                         for x in m.get("sections", [])]
+        nets[f(q)] = m
+    out["nets"] = nets
+    out["skipped"] = {f(q): why for q, why in (lay.get("skipped") or {}).items()}
+    out["power"] = {f(q): {**p, "net": f(p.get("net", q)),
+                        "pin_nodes": {k: f(n) for k, n in (p.get("pin_nodes") or p.get("pins") or {}).items()},
+                        "resistors": [[f(a), f(b), r] for a, b, r in p.get("resistors", [])]}
+                    for q, p in (lay.get("power") or {}).items()}
+    return out
 
 
 MAX_PIN_PADS = 8  # list pin-to-pin lengths only for nets with at most this many pads

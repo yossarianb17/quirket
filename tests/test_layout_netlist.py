@@ -337,3 +337,72 @@ def test_power_copper_in_pieces():
     assert pm.resistance("P", "P@U3.1") == math.inf
     assert pm.pieces() == 2
     assert PowerModel("Q", {("U1", "1"): "Q"}, []).pieces() == 1
+
+
+def test_a_system_run_shows_every_board_on_one_timeline(tmp_path):
+    """A system of two boards with copper, linked connector to connector: the run saves each
+    board's copper under its name, and the viewer gives one view per board whose nodes are
+    the run's (board/NODE, or the other board's where a link joined them), so both boards
+    colour from the same values at the cursor and a linked net lights up on both.
+    Reference: the run's own node names; exact."""
+    import json
+
+    from quirket.app.runs import layout_json
+    from quirket.project import load
+    from quirket.viewer.session import open_result
+
+    proj = tmp_path / "mini"
+    proj.mkdir()
+    (proj / "quirket.toml").write_text(f"""
+[board]
+netlist = "{(MINI / 'mini.net').as_posix()}"
+pcb = "{(MINI / 'mini.kicad_pcb').as_posix()}"
+[[supply]]
+name = "V5"
+net = "+5V"
+volts = 5.0
+[layout]
+nets = ["SIG"]
+""")
+    (tmp_path / "quirket.toml").write_text(
+        '[system]\nname = "two"\n\n[[board]]\nname = "a"\nproject = "mini"\n\n'
+        '[[board]]\nname = "b"\nproject = "mini"\n\n[[link]]\nfrom = "a.J1"\nto = "b.J1"\n\n'
+        '[run]\nstop = 5e-9\n')
+    s = load(tmp_path / "quirket.toml")
+    out = tmp_path / "runs" / "r1"
+    out.mkdir(parents=True)
+    s.run(save_to=out / "result.qres")
+    lay = layout_json(s)
+    assert sorted(lay["boards"]) == ["a", "b"] and "SIG" in lay["boards"]["b"]["nets"]
+    (out / "layout.json").write_text(json.dumps(lay))
+
+    d = open_result(out / "result.qres")
+    info = d.info()
+    assert [b["name"] for b in info["boards"]] == ["a", "b"]
+    va, vb = d.sub("a"), d.sub("b")
+    assert va.board_to_sim["/SIG"] == "a/SIG" and vb.board_to_sim["/SIG"] == "b/SIG"
+    # the link: board b's RX_A is the run's a/RX_A (the mini PCB has no RX copper, so a stand-in)
+    from types import SimpleNamespace as NS
+
+    assert d._map_board(NS(nets={4: "/RX_A"}), "b/") == {"/RX_A": "a/RX_A"}
+    vals = d.values(2e-9)["v"]
+    for name, v in (("a", va), ("b", vb)):
+        sec = v.routes()["nets"][f"{name}/SIG"]["sections"]
+        assert all(n in vals for x in sec for n in x["nodes"])
+        assert v.routes()["nets"][f"{name}/SIG"]["pin_nodes"]["R2.1"] == f"{name}/SIG@R2.1"
+    assert vb.highlight("b/SIG")["pads"] == va.highlight("a/SIG")["pads"] != []
+    with pytest.raises(ValueError, match="no board 'c'"):
+        d.sub("c")
+    # the page asks per board (?b=)
+    import urllib.request
+
+    from quirket.viewer.server import serve
+
+    srv, url = serve(d, open_browser=False, block=False)
+    try:
+        got = {b: json.loads(urllib.request.urlopen(f"{url}api/routes?b={b}").read()) for b in "ab"}
+        assert set(got["a"]["nets"]) == {"a/SIG"} and set(got["b"]["nets"]) == {"b/SIG"}
+        brd = json.loads(urllib.request.urlopen(f"{url}api/board?b=b").read())
+        assert brd["board_to_sim"]["/SIG"] == "b/SIG"
+    finally:
+        srv.shutdown()

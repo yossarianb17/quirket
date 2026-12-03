@@ -24,10 +24,18 @@ def open_result(qres, pcb=None, title=""):
     board = read_pcb(pcb_path) if pcb_path and Path(pcb_path).exists() else None
     data = ViewerData(res, board, title=title or Path(qres).stem)
     lay = Path(qres).with_name("layout.json")  # board copper of an app run (M7 stage H)
+    layout = None
     if lay.exists() and Path(qres).name == "result.qres":
         import json
 
-        data.layout_run = json.loads(lay.read_text())
+        layout = json.loads(lay.read_text())
+    boards = (res.info.get("hierarchy") or {}).get("boards", {})
+    pcbs = {n: read_pcb(b["pcb"]) for n, b in boards.items()
+            if not pcb and b.get("pcb") and Path(b["pcb"]).exists()}
+    if pcbs:  # a system of boards: one view per board with a PCB
+        data.set_boards(pcbs, (layout or {}).get("boards"))
+    elif layout is not None:
+        data.layout_run = layout
     return data
 
 

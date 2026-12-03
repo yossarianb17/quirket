@@ -596,6 +596,7 @@ function setupWaveEvents() {
   });
   const end = (e) => {
     if (!drag) return;
+    on();
     const d = drag; drag = null;
     cv.style.cursor = "";
     if (d.mode === "zoomsel") {
@@ -842,10 +843,15 @@ const TMODES = { z0: { key: "z0", label: "Z0", unit: "Ω" }, td: { key: "td", la
 let tmapTimer = null;
 async function loadTraceMap() {
   clearTimeout(tmapTimer);
-  const m = await api("/api/tracemap");
-  if (m.error && !m.state) m.state = "error";  // a saved page has no solver behind it
-  S.tmap = m;
-  if (m.state === "running" || m.state === "idle") tmapTimer = setTimeout(loadTraceMap, 700);
+  const got = await Promise.all((BP.list.length ? BP.list : [null]).map((p) => api(`/api/tracemap${p ? "?b=" + encodeURIComponent(p.name) : ""}`)));
+  let more = false;
+  eachBoard((k) => {
+    const m = got[k];
+    if (m.error && !m.state) m.state = "error";  // a saved page has no solver behind it
+    S.tmap = m;
+    more = more || m.state === "running" || m.state === "idle";
+  });
+  if (more) tmapTimer = setTimeout(loadTraceMap, 700);
   drawBoard();
 }
 function tmapColor(v) {
@@ -914,8 +920,9 @@ function routeV(sec, f) {  // voltage at fraction f (0 at node a, 1 at node b) a
 function routeRange() {  // whole-run range of every node of the modelled nets: a fixed colour scale
   let lo = Infinity, hi = -Infinity;
   const base = (n) => n.split("@")[0].split("~")[0];
+  const routed = new Set(allRoutes().flatMap((r) => Object.keys(r.nets || {})));
   for (const n of S.info.nets) {
-    if (n.vmin === undefined || !S.routes.nets[base(n.name)]) continue;
+    if (n.vmin === undefined || !routed.has(base(n.name))) continue;
     lo = Math.min(lo, n.vmin); hi = Math.max(hi, n.vmax);
   }
   if (!isFinite(lo)) { lo = 0; hi = 5; }
@@ -983,7 +990,7 @@ function drawFindings(ctx, P) {
 }
 function findingAt(px, py) {
   if (!S.findings || !S.findings.length || !$("findings").checked) return null;
-  const cv = $("boardcanvas");
+  const cv = bcv();
   for (const f of S.findings) {
     const [x, y] = toScreen(f.x, f.y, cv.clientWidth, cv.clientHeight);
     if (Math.hypot(px - x, py - y + 1) <= 7) return f;
@@ -1003,7 +1010,8 @@ let planeTimer = null;
 async function loadPlane() {
   if (S.cursorA === null) S.cursorA = (S.t0 + S.t1) / 2;
   const t = S.cursorA;
-  S.plane = await api(`/api/plane?t=${t}`);
+  const got = await Promise.all((BP.list.length ? BP.list : [null]).map((p) => api(`/api/plane?t=${t}${p ? "&b=" + encodeURIComponent(p.name) : ""}`)));
+  eachBoard((k) => { S.plane = got[k]; });
   drawBoard();
 }
 function planeColor(dv, lo, hi) {  // blue: least drop on the copper, red: most
@@ -1030,7 +1038,7 @@ function drawPlane(ctx, P, w, h) {
 function planeAt(px, py) {
   const pl = S.plane;
   if (!pl || !pl.nets) return null;
-  const cv = $("boardcanvas"), [bx, by] = toBoard(px, py, cv.clientWidth, cv.clientHeight);
+  const cv = bcv(), [bx, by] = toBoard(px, py, cv.clientWidth, cv.clientHeight);
   for (const [net, n] of Object.entries(pl.nets))
     for (const [x, y, cw, ch, v, li] of n.cells)
       if (Math.abs(bx - x) <= cw / 2 && Math.abs(by - y) <= ch / 2 && S.layersOn[n.layers[li]] !== false)
@@ -1085,10 +1093,13 @@ async function loadValues() {
 }
 
 function fitBoard() {
-  const cv = $("boardcanvas"), [x0, y0, x1, y1] = S.board.bbox;
-  const w = cv.clientWidth, h = cv.clientHeight, pad = 20;
-  const s = Math.min((w - 2 * pad) / (x1 - x0 || 1), (h - 2 * pad) / (y1 - y0 || 1));
-  S.view = { s, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 };
+  eachBoard(() => {
+    if (!S.board || !S.board.bbox) return;
+    const cv = bcv(), [x0, y0, x1, y1] = S.board.bbox;
+    const w = cv.clientWidth, h = cv.clientHeight, pad = 20;
+    const s = Math.min((w - 2 * pad) / (x1 - x0 || 1), (h - 2 * pad) / (y1 - y0 || 1));
+    S.view = { s, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 };
+  });
   drawBoard();
 }
 
@@ -1110,10 +1121,33 @@ function padOnLayer(p, layer) {
   return p.layers.some((l) => l === layer || l === "*.Cu" || (l === "F&B.Cu" && (layer === "F.Cu" || layer === "B.Cu")));
 }
 
-function drawBoard() {
+// A system of boards: one pane (canvas) per board, all on cursor A and one colour scale. The
+// board drawing works on S.board, S.routes, S.view...; useBoard(k) swaps those per-board
+// fields in, so each pane draws, hit-tests and zooms with the same code as a single board.
+const BP = { list: [], k: 0 };
+const PER_BOARD = ["board", "routes", "view", "findings", "plane", "planeLo", "planeHi", "tmap", "labelRects"];
+function bcv() { return BP.list.length ? BP.list[BP.k].cv : $("boardcanvas"); }
+function useBoard(k) {
+  if (!BP.list.length || k === BP.k) return;
+  const cur = BP.list[BP.k].st, nxt = BP.list[k].st;
+  for (const f of PER_BOARD) { cur[f] = S[f]; S[f] = nxt[f]; }
+  BP.k = k;
+}
+function eachBoard(fn) {  // run fn(k) with board k in S, for every pane (or the one board)
+  if (!BP.list.length) return fn(0);
+  const k0 = BP.k;
+  for (let k = 0; k < BP.list.length; k++) { useBoard(k); fn(k); }
+  useBoard(k0);
+}
+function allRoutes() {
+  if (!BP.list.length) return [S.routes || {}];
+  return BP.list.map((p, k) => (k === BP.k ? S.routes : p.st.routes) || {});
+}
+function drawBoard() { eachBoard(() => drawBoard1()); }
+function drawBoard1() {
   if (!S.board || !S.view) return;
   if (S.vcolor) updateVRange();
-  const cv = $("boardcanvas");
+  const cv = bcv();
   const [ctx, w, h] = layoutCanvas(cv);
   ctx.fillStyle = "#101214"; ctx.fillRect(0, 0, w, h);
   const P = (x, y) => toScreen(x, y, w, h);
@@ -1220,7 +1254,7 @@ function focusPart(ref) {
   const fb = footprintBox(ref);
   if (!fb) return false;
   S.focus = ref;
-  const cv = $("boardcanvas"), w = cv.clientWidth, h = cv.clientHeight, [x0, y0, x1, y1] = fb.b;
+  const cv = bcv(), w = cv.clientWidth, h = cv.clientHeight, [x0, y0, x1, y1] = fb.b;
   const span = Math.max(x1 - x0, y1 - y0, 4);
   S.view = { s: Math.min(w, h) / (span * 4), cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 };
   drawBoard();
@@ -1352,7 +1386,7 @@ function roundRect(ctx, x, y, w, h, r) {
 
 function hitTest(px, py) {
   // the board item under the mouse: pad, via, then track (nearest within a few pixels)
-  const cv = $("boardcanvas"), w = cv.clientWidth, h = cv.clientHeight;
+  const cv = bcv(), w = cv.clientWidth, h = cv.clientHeight;
   const [bx, by] = toBoard(px, py, w, h), tol = 4 / S.view.s;
   for (const f of S.board.footprints) {
     for (const p of f.pads) {
@@ -1378,14 +1412,15 @@ function segDist(px, py, x1, y1, x2, y2) {
 }
 
 function placeTip(tip, e) {  // beside the mouse, flipped to stay inside the board pane
-  const cv = $("boardcanvas"), w = cv.clientWidth, h = cv.clientHeight, tw = tip.offsetWidth, th = tip.offsetHeight;
+  const cv = bcv(), w = cv.clientWidth, h = cv.clientHeight, tw = tip.offsetWidth, th = tip.offsetHeight;
   tip.style.left = (e.offsetX + 14 + tw > w ? Math.max(0, e.offsetX - 14 - tw) : e.offsetX + 14) + "px";
   tip.style.top = (e.offsetY + 10 + th > h ? Math.max(0, e.offsetY - 10 - th) : e.offsetY + 10) + "px";
 }
-function setupBoardEvents() {
-  const cv = $("boardcanvas"), tip = $("tip");
+function setupBoardEvents(cv = $("boardcanvas"), k = 0) {
+  const tip = $("tip"), on = () => { useBoard(k); if (tip.parentNode !== cv.parentNode) cv.parentNode.appendChild(tip); };
   let drag = null;
   cv.addEventListener("wheel", (e) => {
+    on();
     e.preventDefault();
     const w = cv.clientWidth, h = cv.clientHeight;
     const [bx, by] = toBoard(e.offsetX, e.offsetY, w, h);
@@ -1396,15 +1431,18 @@ function setupBoardEvents() {
     drawBoard();
   }, { passive: false });
   cv.addEventListener("mousedown", (e) => {
+    on();
     const lab = labelAt(e.offsetX, e.offsetY);
     drag = { x: e.offsetX, y: e.offsetY, cx: S.view.cx, cy: S.view.cy, moved: false,
       label: lab ? { net: lab.net, ox: lab.x - lab.ax, oy: lab.y - lab.ay } : null };
   });
   cv.addEventListener("dblclick", (e) => {
+    on();
     const lab = labelAt(e.offsetX, e.offsetY);
     if (lab) { delete S.labelOff[lab.net]; store.set("labels", S.labelOff); drawBoard(); }
   });
   cv.addEventListener("mousemove", (e) => {
+    on();
     if (drag && drag.label) {
       const dx = e.offsetX - drag.x, dy = e.offsetY - drag.y;
       if (Math.abs(dx) + Math.abs(dy) > 2) drag.moved = true;
@@ -1455,27 +1493,59 @@ function setupBoardEvents() {
 }
 
 let boardEventsReady = false;
+async function loadBoardPane(name) {
+  const q = name ? "?b=" + encodeURIComponent(name) : "";
+  const st = { board: await api("/api/board" + q), routes: await api("/api/routes" + q),
+    view: null, plane: null, tmap: null, labelRects: [], planeLo: 0, planeHi: 0 };
+  if (st.routes.error) st.routes = {};
+  st.routes.nets = st.routes.nets || {};
+  st.findings = st.routes.findings || [];
+  return st;
+}
+function makePanes(boards) {  // one canvas per board in #boardwrap, each with its name
+  const wrap = $("boardwrap");
+  for (const old of wrap.querySelectorAll(".bpane")) old.remove();
+  $("boardcanvas").style.display = boards.length > 1 ? "none" : "";
+  wrap.classList.toggle("multi", boards.length > 1);
+  if (boards.length < 2) return [];
+  return boards.map((b, k) => {
+    const pane = document.createElement("div");
+    pane.className = "bpane";
+    const cv = document.createElement("canvas");
+    cv.className = "bcanvas";
+    const nm = document.createElement("span");
+    nm.className = "bpname"; nm.textContent = `${b.name} · ${b.pcb_name}`;
+    pane.append(cv, nm);
+    wrap.append(pane);
+    setupBoardEvents(cv, k);
+    return { name: b.name, cv, st: null };
+  });
+}
 async function initBoard() {
-  S.board = await api("/api/board");
-  S.routes = await api("/api/routes");
-  if (S.routes.error) S.routes = {};
-  S.routes.nets = S.routes.nets || {};
-  $("bmode-route").hidden = !Object.keys(S.routes.nets).length;
-  $("bmode-plane").hidden = !Object.keys(S.routes.power || {}).length;
-  S.findings = S.routes.findings || [];
-  $("findings-l").hidden = !S.findings.length;
-  $("findings-n").textContent = S.findings.length ? `(${S.findings.length})` : "";
+  const boards = S.info.boards || [];
+  BP.list = []; BP.k = 0;
+  const panes = makePanes(boards);
+  const sts = panes.length ? await Promise.all(panes.map((p) => loadBoardPane(p.name))) : [await loadBoardPane("")];
+  panes.forEach((p, k) => { p.st = sts[k]; });
+  for (const f of PER_BOARD) S[f] = sts[0][f];
+  BP.list = panes;
+  const routes = sts.map((x) => x.routes);
+  $("bmode-route").hidden = !routes.some((r) => Object.keys(r.nets).length);
+  $("bmode-plane").hidden = !routes.some((r) => Object.keys(r.power || {}).length);
+  const nf = sts.reduce((a, x) => a + x.findings.length, 0);
+  $("findings-l").hidden = !nf;
+  $("findings-n").textContent = nf ? `(${nf})` : "";
   $("findings").onchange = () => drawBoard();
-  S.rmode = null; S.plane = null;
-  S.view = null;
+  S.rmode = null;
   $("board").hidden = false;
   const box = $("layers");
   box.textContent = "";
   for (const old of document.querySelectorAll(".pcbname")) old.remove();
   const nm = document.createElement("span");
-  nm.className = "pcbname"; nm.textContent = S.info.pcb_name; nm.title = "PCB file shown";
+  nm.className = "pcbname"; nm.textContent = panes.length ? `${panes.length} boards` : S.info.pcb_name;
+  nm.title = panes.length ? boards.map((b) => `${b.name}: ${b.pcb_name}`).join("\n") : "PCB file shown";
   $("boardbar").insertBefore(nm, $("boardbar").firstChild);
-  S.board.copper.forEach((l, i) => {
+  [...new Set(sts.flatMap((x) => x.board.copper || []))].forEach((l, i) => {
     S.layersOn[l] = true;
     const lab = document.createElement("label");
     lab.className = "tog";

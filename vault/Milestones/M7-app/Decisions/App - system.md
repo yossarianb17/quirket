@@ -26,6 +26,21 @@
 - **Who decided:** Sam asked for manual board linking; design: Claude, confirmed: no.
 - **Supersedes:** none
 
+## 2026-12-02: the transient view shows every board of a system on one timeline
+
+- **What:** a system run saves each board's copper under its name (`layout.json` `boards`) and
+  the links' joins (`hierarchy.alias`, board/NODE -> the run's node). The viewer opens one view
+  per board with a PCB (`ViewerData.sub`, `?b=` on board, routes, plane, trace map); node and
+  net names become the run's, so a linked net is one signal on both boards. The page shows one
+  pane per board side by side, any number of boards, on cursor A and one colour scale; each
+  pane zooms and pans on its own.
+- **Why:** Sam asked to see both boards in the transient view ("yes do that"); general for N
+  boards.
+- **Validation:** `test_a_system_run_shows_every_board_on_one_timeline` (node names of every
+  board's copper are the run's, per-board API, link mapping; exact).
+- **Who decided:** Sam chose side by side for N boards; the mechanism: Claude, confirmed: no
+- **Supersedes:** none
+
 ## 2026-12-02: board copper works inside a system of boards
 
 - **What:** a board's blocks moved into a system get `_node_prefix` (`board/`); the circuit's
