@@ -24,6 +24,8 @@ plot = ["matplotlib>=3.8"]
 # Reference oracle for tests only; needs ngspice installed (shared library).
 reference = ["InSpice>=1.7"]
 dev = ["pytest>=8", "ruff>=0.6"]
+# Browser tests of the viewer and app (tests/test_viewer_browser.py); then: playwright install chromium
+browser = ["playwright>=1.45"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/quirket"]

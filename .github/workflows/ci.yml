@@ -16,10 +16,14 @@ jobs:
       - name: ngspice (reference oracle)
         run: sudo apt-get update && sudo apt-get install -y ngspice libngspice0
       - name: install
-        run: pip install -e ".[dev,plot,reference,rf]" "ruff==0.16.9"
+        run: pip install -e ".[dev,plot,reference,rf,browser]" "ruff==0.16.9"
+      - name: browser (viewer tests)
+        run: python -m playwright install --with-deps chromium
       - name: ruff
         run: ruff check .
       - name: pytest
         run: pytest -q
+        env:
+          QUIRKET_BROWSER_TESTS: "1"
       - name: vault sizes
         run: python tools/vault_sizes.py

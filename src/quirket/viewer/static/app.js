@@ -596,7 +596,6 @@ function setupWaveEvents() {
   });
   const end = (e) => {
     if (!drag) return;
-    on();
     const d = drag; drag = null;
     cv.style.cursor = "";
     if (d.mode === "zoomsel") {
@@ -1484,6 +1483,7 @@ function setupBoardEvents(cv = $("boardcanvas"), k = 0) {
   cv.addEventListener("mouseleave", () => { tip.hidden = true; });
   window.addEventListener("mouseup", (e) => {
     if (!drag) return;
+    on();  // the click acts on this pane's board
     const d = drag; drag = null;
     if (d.label) { if (d.moved) store.set("labels", S.labelOff); return; }
     if (d.moved || e.target !== cv) return;

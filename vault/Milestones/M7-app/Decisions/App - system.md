@@ -78,6 +78,21 @@
 - **Who decided:** Claude, confirmed: no.
 - **Supersedes:** none
 
+## 2026-12-03: Lesson: the viewer's clicks are covered by a browser test
+
+- **What:** `tests/test_viewer_browser.py` drives the transient viewer in Chromium (Playwright)
+  on a two-board system run: clicks on the waveforms place cursor A, shift-click cursor B, a
+  drag ends cleanly, and each board pane takes clicks, with no page errors. CI installs
+  Chromium and sets `QUIRKET_BROWSER_TESTS=1` so the test cannot skip there.
+- **Why:** the multi-board change (#31) put a board-pane call, `on()`, in the waveform click
+  handler, where it is not defined; every waveform click threw, so the cursors could not be
+  placed. Unit tests could not see it; Sam's local test did. The test fails on #31's code
+  and passes on the fix.
+- **Evidence:** `tests/test_viewer_browser.py`.
+- **Who decided:** Sam's local test found it; the coordinator asked for the fix and test.
+  Test design: Claude, confirmed: no.
+- **Supersedes:** none
+
 ## History
 | date | decision | replaced because | who |
 |---|---|---|---|
