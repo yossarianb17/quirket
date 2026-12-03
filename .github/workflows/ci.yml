@@ -27,3 +27,18 @@ jobs:
           QUIRKET_BROWSER_TESTS: "1"
       - name: vault sizes
         run: python tools/vault_sizes.py
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: install
+        run: pip install -e ".[dev,plot,reference,rf,browser]"
+      - name: browser (viewer tests)
+        run: python -m playwright install chromium
+      - name: pytest (the ngspice comparisons run in the Linux job)
+        run: pytest -q -rs
+        env:
+          QUIRKET_BROWSER_TESTS: "1"

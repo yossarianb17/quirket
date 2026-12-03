@@ -27,6 +27,30 @@ confirmed: no
 - **Who decided:** Claude, confirmed: no
 - **Supersedes:** none
 
+## 2026-12-03: a run reports to the app over a pipe; its folder is written at the start and the end
+
+- **What:**
+  - The run process sends one JSON line per message on its standard output: progress while a
+    transient runs, then one result. Its own prints go to standard error, kept as `run.log`.
+  - The app holds a running run in memory. It alone writes `manifest.json`, at the start and at
+    the end (`app/store.py`: written whole, flushed, retried while another program has it open).
+  - `_progress.json` and `_result.json` are gone. Progress comes from a hook the engine calls
+    (`core/progress.py`), not from a replaced `Engine.run`. A watcher that fails is dropped.
+  - The end status is shown only after its manifest is saved. If saving fails, the app still
+    shows how the run ended and says the save failed.
+  - A block's source path in the model always uses `/`.
+- **Why:** two processes shared small files that one rewrote while the other read them. Windows
+  refuses that: 1 of 20 rev C runs failed on `_progress.json`, and a test run stayed "running".
+  Considered: retrying the file access (hides the sharing), a socket (a port to guard, nothing
+  gained for one child), SQLite (a database for a few live numbers).
+- **Validation:** on Windows `pytest` gives 203 passed, 9 skipped (no ngspice or kicad-cli), and
+  30 of 30 rev C runs through the app end done while polled ten times a second.
+  New tests: a held manifest, a save that is refused, retried replacement, stray prints. CI now
+  runs the tests on Windows as well.
+- **Who decided:** Sam ("yes we need these fixes ... is there a more responsible architecture");
+  design: Claude, confirmed: no.
+- **Supersedes:** progress and result files of the stage D run library.
+
 ## History
 | date | decision | replaced because | who |
 |---|---|---|---|

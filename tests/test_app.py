@@ -358,9 +358,95 @@ def test_cancel_a_run_in_progress(app):
     assert m["status"] == "running" and 0 < m["progress"]["t"] < m["progress"]["stop"] == pytest.approx(1e-3)
     assert call("/api/app/cancel", {"id": rid})["status"] == "cancelling"
     m = _wait(call, rid)
-    assert m["status"] == "cancelled" and not (Path(m["dir"]) / "_progress.json").exists()
+    assert m["status"] == "cancelled" and "progress" not in m
     assert "not running" in call("/api/app/cancel", {"id": rid})["error"]
     assert call("/api/app/runs")["runs"][0]["status"] == "cancelled"
+
+
+def test_a_run_touches_no_file_that_a_reader_holds_open(app):
+    """Progress comes over the pipe: nothing in the run folder changes while it runs, so a reader
+    holding the manifest open (which blocks replacing it on Windows) cannot fail the run."""
+    import time
+
+    call, tmp, _ = app
+    ws = _ws_channel(tmp, n_bytes=16)
+    (ws / "quirket.toml").write_text((ws / "quirket.toml").read_text().replace("stop = 1.6e-5", "stop = 5e-5"))
+    call("/api/app/open", {"path": str(ws)})
+    r = call("/api/app/run", {"test": "transient"})
+    d = ws / "runs" / r["id"]
+    seen, names = [], set()
+    with open(d / "manifest.json") as held:
+        assert json.load(held)["status"] == "running"
+        for _ in range(600):
+            m = call("/api/app/run?id=" + r["id"])
+            if m.get("progress"):
+                seen.append(m["progress"]["t"])
+            if m["status"] != "running" or (d / "result.qres").exists():
+                break
+            names |= {f.name for f in d.iterdir()}
+            time.sleep(0.05)
+    m = _wait(call, r["id"])
+    assert m["status"] == "done", m.get("error")
+    assert seen == sorted(seen) and names <= {"manifest.json", "run.log", "result.qres"}
+    assert json.loads((d / "manifest.json").read_text())["status"] == "done"
+
+
+def test_a_manifest_that_cannot_be_saved_does_not_hang_the_run(app, monkeypatch):
+    from quirket.app import runs
+
+    call, tmp, _ = app
+    ws = _ws_channel(tmp)
+    call("/api/app/open", {"path": str(ws)})
+    real = runs.write_json
+
+    def deny(path, data):
+        if data["status"] != "running":
+            raise PermissionError("held")
+        real(path, data)
+
+    monkeypatch.setattr(runs, "write_json", deny)
+    m = _wait(call, call("/api/app/run", {"test": "transient"})["id"])
+    assert m["status"] == "done" and "held" in m["save_error"] and "result.qres" in m["files"]
+
+
+def test_json_files_are_replaced_whole_and_retried(tmp_path, monkeypatch):
+    from quirket.app import store
+
+    f = tmp_path / "a.json"
+    store.write_json(f, {"n": 1})
+    real, calls = store.os.replace, []
+
+    def flaky(a, b):
+        calls.append(a)
+        if len(calls) < 3:
+            raise PermissionError("in use")
+        real(a, b)
+
+    monkeypatch.setattr(store.os, "replace", flaky)
+    store.write_json(f, {"n": 2})
+    assert store.read_json(f) == {"n": 2} and len(calls) == 3
+
+
+def test_what_a_run_prints_does_not_mix_with_its_messages(tmp_path):
+    """Print and raw writes to standard output land in standard error; the pipe stays JSON."""
+    import subprocess
+    import sys
+
+    code = """
+import os, sys
+import quirket.app.runs as r
+def noisy(*a):
+    print('hello')
+    os.write(1, b'raw ')
+    return {'files': [], 'summary': {}}
+r.RUNNERS['noisy'] = noisy
+sys.exit(r.worker(['p', '.', 'noisy', '{}']))
+"""
+    p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=tmp_path,
+                       check=False)
+    assert p.returncode == 0, p.stderr
+    assert [json.loads(x) for x in p.stdout.splitlines()] == [{"result": {"files": [], "summary": {}}}]
+    assert "hello" in p.stderr and "raw" in p.stderr
 
 
 def test_start_page_lists_recent_workspaces_and_examples(app):

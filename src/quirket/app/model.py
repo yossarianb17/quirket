@@ -96,7 +96,7 @@ def class_info(cls, root: Path | None = None) -> dict:
         for base in (root, Path(__file__).resolve().parents[2]):
             if base is not None:
                 try:
-                    rel = str(p.resolve().relative_to(Path(base).resolve()))
+                    rel = p.resolve().relative_to(Path(base).resolve()).as_posix()
                     break
                 except ValueError:
                     continue
