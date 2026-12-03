@@ -39,9 +39,11 @@ Each gap below was fixed in Quirket, with a test, rather than worked around.
 ## 2026-12-03: `quirket test` runs a project's own test from the command line
 
 - **What:** `quirket test PROJECT [TEST] [--set NAME=VALUE] [--bench B] [-o OUT]`: the app's
-  run of a `tests/` function, printed; exit 1 when a check fails. No TEST lists them.
+  run of a `tests/` function, printed; exit 1 when a check fails. No TEST lists them. Without
+  `-o` the run is saved in the project's `runs/` like an app run, so the app lists and shows it.
   `quirket import PROJECT` now reports the project's own mapping (its `[blocks]`, `[params]`).
-- **Why:** user tests ran only inside the app; CI and scripts had no way in. The import report
+- **Why:** user tests ran only inside the app; CI and scripts had no way in. Sam, on a run made
+  from the command line: "we have to run the test again to see it in the app?" The import report
   showed default rules while runs used the project's `[blocks]`, so the two disagreed.
 - **Evidence:** `tests/test_open_board_gaps.py::test_the_command_line_runs_a_projects_test`.
 - **Who decided:** Claude, confirmed: no

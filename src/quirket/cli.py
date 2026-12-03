@@ -10,7 +10,8 @@
     quirket app [FOLDER]     open the app: import boards, give parts blocks, link boards, run
     quirket test SETUP [TEST] run one of the project's own tests (tests/file.py:function, or a
                              function name), print what it reports; no TEST lists them
-                             (--set NAME=VALUE for its settings, --bench, -o OUT folder)
+                             (--set NAME=VALUE, --bench); saved in the project's runs/ for
+                             the app to show, or in -o OUT
 
 Exit status: 0 on success, 1 when a check fails or a part is unmapped without a flag, 2 on bad
 input. Meant for CI jobs in board repositories as well as for people.
@@ -161,7 +162,7 @@ def _test_line(i: dict) -> str:
 
 def cmd_test(a) -> int:
     """Run a project's test from the command line (CI, scripts): the same run the app makes."""
-    import tempfile
+    import time
 
     from quirket import testing
     from quirket.project import load
@@ -176,9 +177,27 @@ def cmd_test(a) -> int:
     params = dict(kv.split("=", 1) for kv in a.set)
     if a.bench is not None:
         params["bench"] = a.bench
-    out = Path(a.out) if a.out else Path(tempfile.mkdtemp(prefix="quirket_test_"))
-    out.mkdir(parents=True, exist_ok=True)
-    res = testing.run(pr.path, out, key, params)
+    if a.out:
+        out, man = Path(a.out), None
+        out.mkdir(parents=True, exist_ok=True)
+    else:  # into the project's run library, so the app lists it beside its own runs
+        from quirket.app.runs import new_run
+        from quirket.app.store import write_json
+
+        spec = found.get(key)
+        if spec is None or spec.get("error"):
+            raise ValueError((spec or {}).get("error") or f"this project has no test {key!r}")
+        out, man = new_run(pr.path, key, spec["title"], params)
+    t0 = time.time() if man else 0.0
+    try:
+        res = testing.run(pr.path, out, key, params)
+    except Exception as e:
+        if man:
+            write_json(out / "manifest.json", {**man, "status": "failed", "error": f"{type(e).__name__}: {e}",
+                                               "seconds": round(time.time() - t0, 2)})
+        raise
+    if man:
+        write_json(out / "manifest.json", {**man, **res, "status": "done", "seconds": round(time.time() - t0, 2)})
     summ = res["summary"]
     print(f"{key}" + (f" (bench {summ['bench']})" if summ.get("bench") else "") + f": files in {out}")
     for i in summ["results"]:
@@ -226,7 +245,7 @@ def main(argv=None) -> int:
     p.add_argument("test", nargs="?", default="", help="tests/file.py:function or a function name; none lists them")
     p.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="a setting of the test")
     p.add_argument("--bench", help="the bench to run under (default: the project's)")
-    p.add_argument("-o", "--out", help="folder for the run's files (default: a new temporary one)")
+    p.add_argument("-o", "--out", help="folder for the run's files (default: a new run in the project's runs/)")
     p.set_defaults(fn=cmd_test)
     a = ap.parse_args(argv)
     try:

@@ -743,6 +743,22 @@ RUNNERS = {"layout_effect": run_layout_effect, "ber": run_ber, "transient": run_
            "verify_sparams": run_verify_sparams, "compare": run_compare}
 
 
+def new_run(project_path: Path, test: str, title: str, params: dict) -> tuple[Path, dict]:
+    """A new folder in the project's run library (``runs/``) and its manifest, status running."""
+    rid = dt.datetime.now().astimezone().strftime("%Y%m%d-%H%M%S") + "-" + re.sub(r"\W+", "_", test.rpartition(":")[2])
+    out = (Path(project_path).parent / "runs" / rid).resolve()
+    k = 2
+    while out.exists():
+        out, k = out.with_name(f"{rid}-{k}"), k + 1
+    out.mkdir(parents=True)
+    man = {"id": out.name, "test": test, "title": title, "params": params,
+           "project": str(project_path), "quirket": quirket_commit(),
+           "started": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+           "t0": time.time(), "status": "running"}
+    write_json(out / "manifest.json", man)
+    return out, man
+
+
 class Runs:
     """Runs of one project: start one on a thread, list the library.
 
@@ -792,17 +808,7 @@ class Runs:
         with self._lock:
             if any(j["status"] == "running" for j in self.active.values()):
                 raise ValueError("a run is already in progress")
-            rid = dt.datetime.now().astimezone().strftime("%Y%m%d-%H%M%S") + "-" + re.sub(r"\W+", "_", test.rpartition(":")[2])
-            out = (Path(project_path).parent / "runs" / rid).resolve()
-            k = 2
-            while out.exists():
-                out, k = out.with_name(f"{rid}-{k}"), k + 1
-            out.mkdir(parents=True)
-            man = {"id": out.name, "test": test, "title": spec["title"], "params": params,
-                   "project": str(project_path), "quirket": quirket_commit(),
-                   "started": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
-                   "t0": time.time(), "status": "running"}
-            write_json(out / "manifest.json", man)
+            out, man = new_run(project_path, test, spec["title"], params)
             self.active[out] = man
         threading.Thread(target=self._work, args=(project_path, out, man), daemon=True).start()
         return dict(man)

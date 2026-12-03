@@ -193,6 +193,13 @@ def test_the_command_line_runs_a_projects_test(proj, tmp_path, capsys):
     assert "[pass] above the limit" in capsys.readouterr().out
     assert main(["test", str(proj), "low", "--set", "limit=-3", "-o", str(tmp_path / "o2")]) == 1
     assert "FAIL" in capsys.readouterr().out
+    # with no -o, the run goes into the project's run library and the app lists it
+    from quirket.app.runs import Runs
+
+    assert main(["test", str(proj), "low"]) == 0
+    lib = Runs().library(proj / "quirket.toml")
+    assert [(m["test"], m["status"]) for m in lib] == [("tests/limit.py:low", "done")]
+    assert lib[0]["summary"]["pass"] and (proj / "runs" / lib[0]["id"] / "result.qres").exists()
 
 
 LC_NET = '''(export (version "D") (components (comp (ref "J1") (value "SMA")) (comp (ref "L1") (value "1uH"))
