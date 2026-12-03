@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from quirket import trust
+
 ROOT = Path(__file__).resolve().parents[1]
 REVC = ROOT / "boards" / "rs422_uart_revC"
 
@@ -27,7 +29,7 @@ def app(tmp_path, monkeypatch):
     base = url.rsplit("/", 1)[0]
 
     def call(path, body=None, header=True, host=None):
-        h = {"X-Quirket": "1"} if header else {}
+        h = {"X-Quirket": "1", "X-Quirket-Key": trust.key()} if header else {}
         if host:
             h["Host"] = host
         data = None

@@ -12,6 +12,8 @@ import time
 import traceback
 from pathlib import Path
 
+from quirket.trust import TrustError
+
 
 def open_result(qres, pcb=None, title=""):
     """A ViewerData for a saved result, linked to ``pcb`` or the PCB the run recorded."""
@@ -70,12 +72,13 @@ class Session:
         self.state = "ready" if data is not None else "empty"
         self.message = ""
         self.started = 0.0
+        self.trust = None  # what to trust to open the last project, if that is what stopped it
         self._lock = threading.Lock()
 
     def status(self) -> dict:
         busy = self.state == "running"
         return {"state": self.state, "message": self.message, "path": self.path,
-                "version": self.version,
+                "version": self.version, "trust": self.trust,
                 "elapsed": round(time.time() - self.started, 1) if busy else None}
 
     def load(self, path: str, board: bool = False) -> dict:
@@ -119,12 +122,13 @@ class Session:
             else:
                 data = open_result(target)
             with self._lock:
-                self.data, self.state, self.message = data, "ready", ""
+                self.data, self.state, self.message, self.trust = data, "ready", "", None
                 self.version += 1
         except Exception as e:  # noqa: BLE001 - shown to the person in the page
             traceback.print_exc()
             with self._lock:
                 self.state = "error"
+                self.trust = e.info() if isinstance(e, TrustError) else None
                 self.message = f"{type(e).__name__}: {e}"
 
 

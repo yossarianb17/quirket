@@ -244,14 +244,17 @@ def test_viewer_session_opens_projects_and_results(tmp_path):
 
     q = tmp_path / "revc.qres"
     load_project(board).run(save_to=q)
+    from quirket import trust
+
     srv, url = serve(None, open_browser=False, block=False)
     try:
-        get = lambda p: json.loads(urllib.request.urlopen(url + p).read())
+        auth = {"X-Quirket-Key": trust.key()}
+        get = lambda p: json.loads(urllib.request.urlopen(urllib.request.Request(url + p, headers=auth)).read())
         assert get("api/info")["empty"]
 
         def post(path, header=True):
             req = urllib.request.Request(url + "api/load", data=json.dumps({"path": path}).encode(),
-                                         headers={"X-Quirket": "1"} if header else {})
+                                         headers={"X-Quirket": "1", **auth} if header else {})
             try:
                 return json.loads(urllib.request.urlopen(req).read())
             except urllib.error.HTTPError as e:
@@ -261,10 +264,10 @@ def test_viewer_session_opens_projects_and_results(tmp_path):
         for bad in ("..%5c..%5cpyproject.toml", "..%2f..%2fpyproject.toml", "data.py"):
             with pytest.raises(urllib.error.HTTPError):  # only the page's own three files
                 urllib.request.urlopen(url + bad)
-        req = urllib.request.Request(url + "api/info", headers={"Host": "evil.example"})
+        req = urllib.request.Request(url + "api/info", headers={"Host": "evil.example", **auth})
         with pytest.raises(urllib.error.HTTPError):  # DNS rebinding: wrong Host is refused
             urllib.request.urlopen(req)
-        req = urllib.request.Request(url + "api/ls", headers={"X-Quirket": "1", "Host": "evil.example"})
+        req = urllib.request.Request(url + "api/ls", headers={"X-Quirket": "1", "Host": "evil.example", **auth})
         with pytest.raises(urllib.error.HTTPError):  # DNS rebinding: wrong Host is refused
             urllib.request.urlopen(req)
         assert "error" in post(str(tmp_path / "nope"))

@@ -396,13 +396,18 @@ nets = ["SIG"]
     # the page asks per board (?b=)
     import urllib.request
 
+    from quirket import trust
     from quirket.viewer.server import serve
 
     srv, url = serve(d, open_browser=False, block=False)
     try:
-        got = {b: json.loads(urllib.request.urlopen(f"{url}api/routes?b={b}").read()) for b in "ab"}
+        def get(p):
+            return json.loads(urllib.request.urlopen(urllib.request.Request(
+                url + p, headers={"X-Quirket-Key": trust.key()})).read())
+
+        got = {b: get(f"api/routes?b={b}") for b in "ab"}
         assert set(got["a"]["nets"]) == {"a/SIG"} and set(got["b"]["nets"]) == {"b/SIG"}
-        brd = json.loads(urllib.request.urlopen(f"{url}api/board?b=b").read())
+        brd = get("api/board?b=b")
         assert brd["board_to_sim"]["/SIG"] == "b/SIG"
     finally:
         srv.shutdown()

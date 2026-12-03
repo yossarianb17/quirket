@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import contextlib
+import hmac
 import json
 import threading
 import webbrowser
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, parse_qsl, urlencode, urlparse
+
+from quirket import trust
 
 _TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
           ".css": "text/css; charset=utf-8"}
@@ -18,11 +23,20 @@ EMPTY_INFO = {"empty": True, "title": "", "t0": 0.0, "t1": 1.0, "nets": [], "cur
               "has_pcb": False, "board_to_sim": {}, "meta": {}, "pcb_name": ""}
 
 
-def make_handler(session, app=None):
+COOKIE = "quirket_key"
+# the page's own files only: text from a project (names, notes) can never run as a script
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+       "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
+LOCKED = (b"<!doctype html><meta charset=utf-8><title>Quirket</title><p>Open Quirket with the link it "
+          b"printed when it started (it ends in ?key=...). This browser then remembers it.</p>")
+
+
+def make_handler(session, app=None, key=None):
     """``session`` is a Session (or, for older callers, a ViewerData); ``app`` an AppState
     (the project the app has open), made empty when not given."""
     from quirket.app.api import AppState
 
+    key = key or trust.key()
     app = app if app is not None else AppState()
     from quirket.viewer.session import Session
 
@@ -40,11 +54,35 @@ def make_handler(session, app=None):
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Security-Policy", CSP)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
             self.end_headers()
             self.wfile.write(body)
 
+        def _login(self, u, got):
+            rest = urlencode([(k, v) for k, v in parse_qsl(u.query) if k != "key"])
+            self.send_response(303)
+            if hmac.compare_digest(got.encode(), key.encode()):
+                self.send_header("Set-Cookie", f"{COOKIE}={key}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000")
+            # one leading slash: the redirect stays on this server
+            self.send_header("Location", "/" + u.path.lstrip("/") + ("?" + rest if rest else ""))
+            self.send_header("Content-Length", "0")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.end_headers()
+
         def _json(self, obj, code=200):
             self._send(json.dumps(obj, separators=(",", ":")).encode(), "application/json", code)
+
+        def _key_ok(self) -> bool:
+            # this user's key: a cookie the page got from the start link, or a header (scripts)
+            got = self.headers.get("X-Quirket-Key") or ""
+            if not got:
+                jar = SimpleCookie()
+                with contextlib.suppress(CookieError):
+                    jar.load(self.headers.get("Cookie") or "")
+                got = jar[COOKIE].value if COOKIE in jar else ""
+            return hmac.compare_digest(got.encode(), key.encode())
 
         def _host_ok(self) -> bool:
             # a Host other than 127.0.0.1 or localhost means a DNS-rebinding page: refuse
@@ -54,7 +92,7 @@ def make_handler(session, app=None):
         def _local(self) -> bool:
             # only this page: a custom header (which forces a CORS preflight this server never
             # grants) and the right Host
-            return self.headers.get("X-Quirket") == "1" and self._host_ok()
+            return self.headers.get("X-Quirket") == "1" and self._host_ok() and self._key_ok()
 
         def do_POST(self):
             # a custom header forces a CORS preflight, which this server never grants, so
@@ -68,13 +106,15 @@ def make_handler(session, app=None):
                     return self._json(app.post(path[len("/api/app/"):], body))
                 return self._json(session.load(str(body["path"]), board=bool(body.get("board"))))
             except (KeyError, ValueError, TypeError, SyntaxError, OSError) as e:
-                return self._json({"error": _msg(e)}, 400)
+                return self._json({"error": _msg(e), **({"trust": e.info()} if isinstance(e, trust.TrustError) else {})}, 400)
 
         def do_GET(self):
             u = urlparse(self.path)
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
+            if "key" in q and self._host_ok():  # the start link: keep the key in a cookie, not the address
+                return self._login(u, q["key"])
             data = session.data
-            if u.path.startswith("/api/") and not self._host_ok():
+            if u.path.startswith("/api/") and not (self._host_ok() and self._key_ok()):
                 return self._send(b"not found", "text/plain", 404)
             try:
                 if u.path == "/api/status":
@@ -116,6 +156,8 @@ def make_handler(session, app=None):
                     return self._send(board_cache[key], "application/json")
             except (KeyError, ValueError, TypeError, OSError) as e:
                 return self._json({"error": _msg(e)}, 400)
+            if u.path.endswith((".html", "/")) and not (self._host_ok() and self._key_ok()):
+                return self._send(LOCKED, _TYPES[".html"], 403)
             name = "index.html" if u.path in ("/", "") else u.path.lstrip("/")
             if name not in STATIC_FILES:  # a fixed list: no paths, so no way out of static/
                 return self._send(b"not found", "text/plain", 404)
@@ -141,12 +183,15 @@ def serve(data=None, port: int = 0, open_browser: bool = True, block: bool = Tru
     app's open project (an AppState) and ``page`` the page to open (``lab.html`` for the app)."""
     from quirket.viewer.session import Session
 
-    srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(Session(data, str(path or "")), app))
+    trust.guard()  # from here a project's Python needs the user's trust
+    key = trust.key()
+    srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(Session(data, str(path or "")), app, key))
     url = f"http://127.0.0.1:{srv.server_address[1]}/{page}"
+    link = f"{url}?key={key}"  # what a browser opens the first time
     if open_browser:
-        threading.Timer(0.3, lambda: webbrowser.open(url)).start()
+        threading.Timer(0.3, lambda: webbrowser.open(link)).start()
     if block:
-        print(f"Quirket at {url}  (Ctrl+C to stop)")
+        print(f"Quirket at {link}  (Ctrl+C to stop)")
         try:
             srv.serve_forever()
         except KeyboardInterrupt:

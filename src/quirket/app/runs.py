@@ -22,6 +22,7 @@ import contextlib
 import datetime as dt
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -31,6 +32,7 @@ from pathlib import Path
 
 import numpy as np
 
+from quirket import trust
 from quirket.app.store import read_json, write_json
 
 BENCH_PARAM = {"label": "Test bench", "default": "", "choices": "benches"}
@@ -128,13 +130,14 @@ TESTS = {
 
 def quirket_commit() -> str:
     root = Path(__file__).resolve().parents[3]
+    git = shutil.which("git")  # a full path: never a program in the folder the app was started in
     try:
-        out = subprocess.run(["git", "rev-parse", "--short=10", "HEAD"], cwd=root,
+        out = "" if git is None or not (root / ".git").exists() else subprocess.run([git, "rev-parse", "--short=10", "HEAD"], cwd=root,
                              capture_output=True, text=True, check=False, timeout=5).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         out = ""
     if out:
-        dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no", "src"], cwd=root,
+        dirty = subprocess.run([git, "status", "--porcelain", "--untracked-files=no", "src"], cwd=root,
                                capture_output=True, text=True, check=False, timeout=5).stdout.strip()
         return out + ("+dirty" if dirty else "")
     if not out:
@@ -789,10 +792,10 @@ class Runs:
         whatever the app has imported, and the app stays responsive. Returns how it ended."""
         log, res = out / "run.log", None
         with open(log, "w", encoding="utf-8", errors="replace") as err:
-            p = subprocess.Popen([sys.executable, "-m", "quirket.app.runs", str(project_path), str(out),
+            p = subprocess.Popen([sys.executable, "-P", "-m", "quirket.app.runs", str(project_path), str(out),
                                   man["test"], json.dumps(man["params"])],
                                  stdout=subprocess.PIPE, stderr=err, stdin=subprocess.DEVNULL,
-                                 text=True, encoding="utf-8")
+                                 text=True, encoding="utf-8", env={**os.environ, **trust.env()})
             self._procs[out] = p
             if out in self._cancelled:  # cancelled before the process started
                 p.terminate()
@@ -814,7 +817,7 @@ class Runs:
         if out in self._cancelled:
             return {"status": "cancelled", "error": "cancelled from the app"}
         if p.returncode != 0 or res is None or "error" in res:
-            return {"status": "failed",
+            return {"status": "failed", **({"trust": res["trust"]} if res and "trust" in res else {}),
                     "error": (res or {}).get("error") or (text.splitlines() or ["the run stopped"])[-1]}
         return {**res, "status": "done"}
 
@@ -867,6 +870,7 @@ def worker(argv=None) -> int:
     from quirket.core.progress import watch
 
     a = argv if argv is not None else sys.argv[1:]
+    trust.from_env()
     project_path, out, test, params = Path(a[0]), Path(a[1]), a[2], json.loads(a[3])
     chan = os.fdopen(os.dup(1), "w", encoding="utf-8")
     os.dup2(2, 1)  # prints, and those of compiled code, must not mix with the messages
@@ -890,6 +894,8 @@ def worker(argv=None) -> int:
     except Exception as e:  # noqa: BLE001 - handed back to the app as the run's error
         traceback.print_exc()
         res = {"error": f"{type(e).__name__}: {e}"}
+        if isinstance(e, trust.TrustError):
+            res["trust"] = e.info()
     send({"result": res})
     return 1 if "error" in res else 0
 

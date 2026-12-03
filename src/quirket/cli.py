@@ -20,6 +20,8 @@ import os
 import sys
 from pathlib import Path
 
+# Windows looks for programs in the current folder first; a project's folder must not supply them
+os.environ.setdefault("NoDefaultCurrentDirectoryInExePath", "1")
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 
 

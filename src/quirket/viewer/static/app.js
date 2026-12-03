@@ -2140,6 +2140,18 @@ async function openProject(path) {
     break;
   }
   $("projopen").disabled = $("projrerun").disabled = false;
+  if (st.state === "error" && st.trust) {
+    const t = st.trust;
+    if (window.confirm(`This project has its own Python (${t.what}). Python can do anything you can on this computer.
+
+${t.folder}
+
+Trust this folder? You will be asked once.`)) {
+      const r = await fetch("/api/app/trust", { method: "POST", headers: { "Content-Type": "application/json", "X-Quirket": "1" }, body: JSON.stringify({ folder: t.folder }) }).then((x) => x.json());
+      if (!r.error) return openProject(path);
+      return projStatus(r.error, true);
+    }
+  }
   if (st.state === "error") return projStatus(st.message, true);
   if (st.version !== v0) { projStatus(""); await openData(keep); }
 }

@@ -40,26 +40,19 @@ carries ``hierarchy`` (boards, their blocks and ports, links), which
 
 from __future__ import annotations
 
-import importlib
 import tomllib
 from pathlib import Path
 
 from quirket.core.circuit import Circuit
 from quirket.core.elements import GROUND
+from quirket.trust import load_module_attr
 
 SEP = "/"
 
 
-def _resolve(spec: str):
-    mod, _, attr = spec.partition(":")
-    if not attr:
-        raise ValueError(f"{spec!r}: expected 'module:name'")
-    return getattr(importlib.import_module(mod), attr)
-
-
-def _via_class(name: str):
+def _via_class(name: str, root):
     if ":" in name:
-        return _resolve(name)
+        return load_module_attr(name, root)
     from quirket import blocks, bridges, rf
 
     for mod in (bridges, blocks, rf):
@@ -167,7 +160,7 @@ class System:
             return c, ports, info
         if "block" in spec:
             c = Circuit(name)
-            ports = _resolve(spec["block"])(c, **spec.get("params", {}))
+            ports = load_module_attr(spec["block"], self.root)(c, **spec.get("params", {}))
             info["kind"], info["source"] = "python", spec["block"]
             return c, ports, info
         if "touchstone" in spec:
@@ -276,7 +269,7 @@ class System:
         tag = f"link{i + 1}"
         direct = dict(pins)
         if "block" in via:
-            cls = _via_class(via.pop("block"))
+            cls = _via_class(via.pop("block"), self.root)
             pairs = via.pop("pairs", None)
             if not pairs:
                 raise ValueError(f"{tag}: a via block needs pairs = [[p, n], ...]")

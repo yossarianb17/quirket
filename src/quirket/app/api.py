@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from quirket import trust
 from quirket.app.store import write_json
 from quirket.app.workspace import Workspace
 
@@ -33,9 +34,7 @@ def _read(p: Path):
 
 
 def app_home() -> Path:
-    import os
-
-    return Path(os.environ.get("QUIRKET_HOME") or Path.home() / ".quirket")
+    return trust.home()
 
 
 class AppState:
@@ -51,6 +50,7 @@ class AppState:
 
     def _open(self, ws: Workspace):
         self.ws = ws
+        trust.set_scope(ws.root)
         self.undo_stack, self.redo_stack = [], []
         if ws.path.exists():
             remember(ws.path)
@@ -152,11 +152,17 @@ class AppState:
             if not p.is_dir():
                 if body.get("create") and not p.exists():
                     p.mkdir(parents=True)
+                    trust.add(p)  # made here, by this user: nothing in it is anyone else's
                 else:
                     raise ValueError(f"{p} is not a folder")
             self._open(Workspace(p))
             return {"path": str(self.ws.path), "kind": self.ws.kind()}
+        if action == "trust":  # the user's answer to a TrustError
+            f = trust.add(str(body["folder"]))
+            return {"trusted": str(f)}
         ws = self._need()
+        if action in ("save_block", "save_source"):
+            trust.require_folder(ws._safe(str(body["file"])).parent, Path(str(body["file"])).name)
         if action in EDITS:
             res = self._edit(action, body, lambda: self._do(ws, action, body))
             if action == "add_board":
