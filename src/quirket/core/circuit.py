@@ -489,6 +489,14 @@ class Circuit:
         return sparams(self, freqs, ports, z0=z0, gmin=gmin, unknown_tol_db=unknown_tol_db,
                        at=at, result=result)
 
+    def noise(self, freqs, out, ref=None, input=None, temp=300.15, gmin=1e-12):
+        """Small-signal noise at the DC operating point: output density of ``v(out) - v(ref)``,
+        each element's share, input-referred density when ``input`` names a voltage source.
+        Returns :class:`quirket.core.noise.NoiseResult`."""
+        from quirket.core.noise import noise
+
+        return noise(self, freqs, out, ref=ref, input=input, temp=temp, gmin=gmin)
+
     # run -----------------------------------------------------------------------------------------
     def run(self, stop: float, record=None, method="trap", reltol=1e-3, abstol_v=1e-6,
             abstol_i=1e-9, max_step=None, first_step=1e-12, lte_factor=1.0,

@@ -306,6 +306,23 @@ class Engine:
         """
         if x_op is None:
             x_op = self.operating_point()
+        matrix = self.small_signal(x_op, extra)
+        rhs = np.asarray(rhs, dtype=complex)
+        out = np.empty((len(freqs), self.n, rhs.shape[1]), dtype=complex)
+        for k, fr in enumerate(freqs):
+            a = matrix(2.0 * math.pi * float(fr))
+            if self.dense:
+                out[k] = np.linalg.solve(a.toarray(), rhs)
+            else:
+                out[k] = spla.splu(a.tocsc()).solve(rhs)
+        return out, x_op
+
+    def _on_touch(self, t_start: float):
+        self._touch = min(self._touch, float(t_start))
+
+    def small_signal(self, x_op, extra: Acc | None = None):
+        """``A(w)``: the small-signal matrix at angular frequency ``w`` (sparse, complex),
+        nonlinear elements linearised at ``x_op`` (AC, S-parameters and noise share it)."""
         gn = Acc()
         f_dummy = np.zeros(self.n)
         for e in self.nl:
@@ -316,22 +333,19 @@ class Engine:
         if extra is not None and extra.v:
             base = base + sp.csr_matrix((extra.v, (extra.r, extra.c)), shape=(self.n, self.n))
         base = base.astype(complex)
-        rhs = np.asarray(rhs, dtype=complex)
-        out = np.empty((len(freqs), self.n, rhs.shape[1]), dtype=complex)
-        for k, fr in enumerate(freqs):
-            w = 2.0 * math.pi * float(fr)
+        C = self.C0 if Cq is None else self.C0 + Cq
+
+        def matrix(w):
             y = Acc()
             for e in self.el:
                 e.stamp_ac(w, y)
-            a = base + 1j * w * (self.C0 if Cq is None else self.C0 + Cq)
+            a = base + 1j * w * C
             if y.v:
                 a = a + sp.csr_matrix((np.asarray(y.v, dtype=complex), (y.r, y.c)),
                                       shape=(self.n, self.n))
-            if self.dense:
-                out[k] = np.linalg.solve(a.toarray(), rhs)
-            else:
-                out[k] = spla.splu(a.tocsc()).solve(rhs)
-        return out, x_op
+            return a
+
+        return matrix
 
     def _on_touch(self, t_start: float):
         self._touch = min(self._touch, float(t_start))

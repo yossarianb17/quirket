@@ -72,6 +72,23 @@ def run_ac(netlist: str) -> tuple[np.ndarray, dict[str, np.ndarray]]:
     return f, out
 
 
+def run_noise(netlist: str) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+    """Run ``netlist`` (must contain a .noise line); frequencies and the noise spectra
+    (``onoise_spectrum``, ``inoise_spectrum``, V/sqrt(Hz), and per-device entries)."""
+    ng = _instance()
+    ng.destroy()
+    ng.load_circuit(netlist)
+    ng.run()
+    name = next((p for p in ng.plot_names if p.lower().startswith("noise")
+                 and "frequency" in ng.plot(None, p)), None)
+    if name is None:
+        raise RuntimeError("ngspice gave no noise spectrum")
+    plot = ng.plot(None, name)
+    f = np.real(np.asarray(plot["frequency"]._data))
+    return f, {k.lower(): np.real(np.asarray(v._data)) for k, v in plot.items()
+               if k != "frequency"}
+
+
 def sparams(circuit, nodes: list[str], f_start: float, f_stop: float, points: int = 201,
             z0: float = 50.0, sweep: str = "lin"):
     """S-parameters between ``nodes`` of ``circuit`` from ngspice ``.ac`` (a Network): the
