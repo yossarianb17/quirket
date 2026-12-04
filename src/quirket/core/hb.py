@@ -44,6 +44,7 @@ import numpy as np
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
+from quirket.core import batch
 from quirket.core.elements import Acc
 from quirket.core.engine import ConvergenceError
 
@@ -102,7 +103,7 @@ class HarmonicBalance:
     """Harmonic balance on a transient :class:`~quirket.core.engine.Engine` (built by
     :meth:`quirket.core.circuit.Circuit.harmonic_balance`)."""
 
-    def __init__(self, engine, f0: float, n_harm: int = 7):
+    def __init__(self, engine, f0: float, n_harm: int = 7, batched: bool = True):
         if f0 <= 0 or n_harm < 1:
             raise ValueError("harmonic balance: f0 > 0 and n_harm >= 1")
         self.engine = eng = engine
@@ -114,9 +115,20 @@ class HarmonicBalance:
         self.D = circulant(1j * self.w0 * m)
         self.freq_el = [e for e in eng.el if (e.has_history or e.ac_only) and not e.nonlinear]
         self.tv_el = [e for e in eng.tv if e not in self.freq_el]
-        self.nl = list(eng.nl)
-        self.q_el = list(eng.q_el)
+        # device types with a batched model run as groups (all instances at all samples in one
+        # array call); anything else (amplifiers, regulators, user blocks) sample by sample
+        self.groups, _rest = batch.group_elements(dict.fromkeys(list(eng.nl) + list(eng.q_el)))
+        if not batched:
+            self.groups = []
+        grouped = {e for g in self.groups for e in g.el}
+        q_set = set(eng.q_el)
+        for g in self.groups:
+            g.has_q = any(e in q_set for e in g.el)
+        self.nl = [e for e in eng.nl if e not in grouped]
+        self.q_el = [e for e in eng.q_el if e not in grouped]
+        self.has_q = bool(self.q_el) or any(g.has_q for g in self.groups)
         self.state_el = list(dict.fromkeys(self.nl + self.q_el))
+        self.xp = batch.array_module(self.N * sum(g.M for g in self.groups))
         self._fd = self._freq_blocks()
         self.stats = {"newton": 0, "steps": 0, "rejected": 0}
         self._lu, self._lu_a0 = None, None
@@ -177,10 +189,34 @@ class HarmonicBalance:
         q = np.zeros((N, n))
         cqx = np.zeros((N, n))
         limited = False
-        Dd = self.D
+        W = self.D + a0 * np.eye(N)  # d/dt of the charge: spectral fast, a0 slow (own sample)
+        base = np.arange(N)[:, None] * n
+        # batched device groups
+        if self.groups:
+            xp = self.xp
+            Xd = xp.asarray(X)
+            subs, qsubs = [], []
+            for g, st in zip(self.groups, states["grp"]):
+                sb, lim = g.nl(xp, Xd, st)
+                subs += sb
+                limited = limited or lim
+                if g.has_q:
+                    qsubs += g.q(xp, Xd)
+            fb, r, c, d = batch.norton(subs, N, n)
+            f += fb
+            rows.append((base + r[None, :]).ravel())
+            cols.append((base + c[None, :]).ravel())
+            data.append(d.ravel())
+            if qsubs:
+                qb, r, c, d = batch.charges(qsubs, N, n)
+                q += qb
+                np.add.at(cqx, (slice(None), r), d * X[:, c])
+                self._charge_entries(W, r, c, d, rows, cols, data)
+        # the rest, sample by sample
+        el_states = states["el"]
         for s in range(N):
             for e in self.state_el:
-                vars(e).update(states[s][e])
+                vars(e).update(el_states[s][e])
             g = Acc()
             for e in self.nl:
                 e.stamp_nl(X[s], g, f[s])
@@ -196,21 +232,41 @@ class HarmonicBalance:
                 if cq.v:
                     r, c, v = np.asarray(cq.r), np.asarray(cq.c), np.asarray(cq.v, dtype=float)
                     np.add.at(cqx[s], r, v * X[s][c])
-                    # d/dt (fast, spectral) of the charge at every sample, slow a0 at this one
-                    w = Dd[:, s].copy()
-                    w[s] += a0
-                    nz = np.nonzero(w)[0]
-                    rows.append((nz[:, None] * n + r[None, :]).ravel())
-                    cols.append(np.repeat(s * n + c[None, :], len(nz), axis=0).ravel())
-                    data.append((w[nz][:, None] * v[None, :]).ravel())
+                    self._charge_entries(W[:, [s]], r, c, v[None, :], rows, cols, data, s0=s)
             for e in self.state_el:
-                states[s][e] = _scalar_state(e)
+                el_states[s][e] = _scalar_state(e)
         if rows:
             J = sp.csr_matrix((np.concatenate(data), (np.concatenate(rows), np.concatenate(cols))),
                               shape=(n * N, n * N))
         else:
             J = sp.csr_matrix((n * N, n * N))
         return J, f, q, cqx, limited
+
+    def _charge_entries(self, W, r, c, d, rows, cols, data, s0=0):
+        """Jacobian entries of the charges' derivative: d (S, E) = dq/dx at samples s0.. (the
+        columns of ``W``), entry (r, c); row sample s' gets W[s', s] d[s]."""
+        n = self.engine.n
+        Np, S = W.shape
+        sp_ = np.arange(Np)[:, None, None]
+        ss = (s0 + np.arange(S))[None, :, None]
+        rows.append(np.broadcast_to(sp_ * n + r[None, None, :], (Np, S, len(r))).ravel())
+        cols.append(np.broadcast_to(ss * n + c[None, None, :], (Np, S, len(c))).ravel())
+        data.append((W[:, :, None] * d[None, :, :]).ravel())
+
+    def _charge(self, Xs):
+        """Charges q(x) (N, n) of the nonlinear elements (no state: the charge models do not
+        limit)."""
+        n, N = self.engine.n, self.N
+        Q = np.zeros((N, n))
+        if self.groups:
+            Xd = self.xp.asarray(Xs)
+            qsubs = [qs for g in self.groups if g.has_q for qs in g.q(self.xp, Xd)]
+            if qsubs:
+                Q += batch.charges(qsubs, N, n)[0]
+        for s in range(N):
+            for e in self.q_el:
+                e.stamp_q(Xs[s], Acc(), Q[s])
+        return Q
 
     def _newton(self, t, X0, states, B, a0=0.0, hist=None, max_iter=None, reuse=False):
         """Solve one period at slow time ``t``: ``hist`` (N, n) is the slow-derivative history
@@ -231,7 +287,7 @@ class HarmonicBalance:
             for it in range(max_iter):
                 J, f, q, cqx, limited = self._nonlinear(X, states, a0)
                 rhs = B - f
-                if self.q_el:
+                if self.has_q:
                     dq = q - cqx
                     rhs = rhs - self.D @ dq - a0 * dq
                 if hist is not None:
@@ -276,8 +332,17 @@ class HarmonicBalance:
         raise ConvergenceError(f"harmonic balance: Newton did not converge at t={t:.6g}")
 
     def _fresh_states(self):
+        """Per-sample Newton histories: scalar attributes of the elements run one at a time,
+        (N, M) arrays of each batched group's junction voltages."""
         base = {e: _scalar_state(e) for e in self.state_el}
-        return [{e: dict(v) for e, v in base.items()} for _ in range(self.N)]
+        return {"el": [{e: dict(v) for e, v in base.items()} for _ in range(self.N)],
+                "grp": [{k: self.xp.asarray(v) for k, v in g.state0(self.N).items()}
+                        for g in self.groups]}
+
+    @staticmethod
+    def _copy_states(states):
+        return {"el": [{e: dict(v) for e, v in st.items()} for st in states["el"]],
+                "grp": [{k: v.copy() for k, v in st.items()} for st in states["grp"]]}
 
     # analyses ---------------------------------------------------------------------------------
     def steady(self, t: float = 0.0, x_op=None, steps=(1.0,)) -> HBResult:
@@ -297,7 +362,7 @@ class HarmonicBalance:
         while alphas:
             a = alphas[0]
             Ba = b_dc + a * (B - b_dc)
-            saved = [{e: dict(v) for e, v in st.items()} for st in states]
+            saved = self._copy_states(states)
             try:
                 X = self._newton(t, X, states, Ba)
                 done = a
@@ -319,7 +384,7 @@ class HarmonicBalance:
         state (default: :meth:`steady` at 0)."""
         if method not in ("be", "gear2"):
             raise ValueError("envelope method is 'be' or 'gear2'")
-        eng, kernel, N = self.engine, self.engine.kernel, self.N
+        eng, kernel = self.engine, self.engine.kernel
         n_max = max(1, round(step / self.T))
         n_stop = math.floor(stop / self.T + 1e-9)
         if x0 is None:
@@ -329,14 +394,8 @@ class HarmonicBalance:
 
         def charge(Xs):
             Q = np.asarray((eng.C0 @ Xs.T).T)
-            if self.q_el:
-                for s in range(N):
-                    for e in self.state_el:
-                        vars(e).update(states[s][e])
-                    q = np.zeros(eng.n)
-                    for e in self.q_el:
-                        e.stamp_q(Xs[s], Acc(), q)
-                    Q[s] += q
+            if self.has_q:
+                Q = Q + self._charge(Xs)
             return Q
 
         times, out = [0.0], [X.copy()]
@@ -361,7 +420,7 @@ class HarmonicBalance:
             else:
                 a0 = 1.0 / h
                 hist = -Q1 / h
-            saved = [{e: dict(v) for e, v in st.items()} for st in states]
+            saved = self._copy_states(states)
             # predictor: the last two steps' samples extrapolated (fewer Newton iterations)
             Xg = X if X_prev is None else X + (X - X_prev) * (h / h_prev)
             try:
@@ -370,7 +429,7 @@ class HarmonicBalance:
                 except ConvergenceError:
                     if X_prev is None:
                         raise
-                    states = [{e: dict(v) for e, v in st.items()} for st in saved]
+                    states = self._copy_states(saved)
                     Xn = self._newton(t1, X, states, B, a0=a0, hist=hist)
             except ConvergenceError:
                 self.stats["rejected"] += 1

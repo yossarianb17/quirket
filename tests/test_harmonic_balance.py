@@ -176,3 +176,25 @@ def test_an_envelope_refuses_drives_it_would_alias():
         check_envelope_drives({"X": {"sine": 4 * 12.289e6, "dbm": 0}}, 12.289e6, 3, 20e-6, "b")
     with pytest.raises(ValueError, match="clock"):
         check_envelope_drives({"CLK": {"clock": 1e6}}, 12.289e6, 5, 20e-6, "b")
+
+
+def test_batched_devices_give_the_one_at_a_time_solution():
+    """The batched device models (quirket.core.batch) and the scalar ones reach the same
+    envelope, step for step, on a circuit with a diode and a transistor."""
+    from quirket.core.hb import HarmonicBalance
+
+    amp = PWL([(0, 0.5), (3e-6, 0.5), (4e-6, 2.0)])
+    out = []
+    for batched in (True, False):
+        c = Circuit("hb_batch")
+        c.add(Detector("A", amp=amp, rs=1e3, cl=2e-9, rl=20e3))
+        c.add(Stage("B"))
+        c.add(MMBT3904("Q1", C="B.c", B="B.bb", E="B.e"))
+        hb = c.harmonic_balance(F, n_harm=9)
+        hb = HarmonicBalance(hb.engine, F, 9, batched=batched)
+        assert bool(hb.groups) == batched
+        r = hb.envelope(8e-6, 1e-6)
+        out.append((np.array(r.times), r.samples, hb.stats["newton"]))
+    (t1, x1, n1), (t2, x2, n2) = out
+    assert np.array_equal(t1, t2) and n1 == n2
+    assert np.max(np.abs(x1 - x2)) < 1e-9
