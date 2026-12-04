@@ -35,6 +35,7 @@ one carrier per run; frequency-domain elements quasi-static in slow time.
 - Protocol registry: transactor, monitor, decoder, bench drive ([[Digital - protocols]]).
 - Small-signal noise analysis ([[Engine - noise]]), matches ngspice `.noise`.
 - Setup/hold and eye-mask checks ([[SI - timing checks]]).
+- IBIS buffer import ([[SI - IBIS buffers]]), matches ngspice on its B-source form.
 
 ## Stages and gates (proposed, confirmed: no)
 | Stage | Scope | Gate (reference, tolerance) | Status |
@@ -45,3 +46,4 @@ one carrier per run; frequency-domain elements quasi-static in slow time.
 | D | Protocol registry, memory | round trips, UartRx, CRC check value | done |
 | E | Noise analysis | closed forms 1 %; ngspice `.noise` 0.5 % | done |
 | F | Setup/hold, eye masks | exact on traces; RGMII analog run | done (tests) |
+| I | IBIS buffers | table load line 10 uV; [Ramp] dt 0.5 %; ngspice 5 mV | done (tests) |
