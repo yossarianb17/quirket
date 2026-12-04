@@ -442,6 +442,10 @@ class Circuit:
         self._rf_elements = []
         if partition and self.rf_nets:
             elements, self._rf_elements = self._partition()
+        if partition:  # transient: lossy lines become their fitted passive networks
+            elements = [x for e in elements
+                        for x in (e.transient_form(opts.line_fmax)
+                                  if hasattr(e, "transient_form") else [e])]
         self.floating = floating_nets(elements)
         if self.floating:  # a net reached only through capacitors has no DC level: tie it
             elements = [*elements, *(E.Resistor(f"RSHUNT_{n}", n, "GND", RSHUNT)
@@ -521,7 +525,7 @@ class Circuit:
     def run(self, stop: float, record=None, method="trap", reltol=1e-3, abstol_v=1e-6,
             abstol_i=1e-9, max_step=None, first_step=1e-12, lte_factor=1.0,
             rf_points: int = 401, settle_logic: bool = False,
-            digital_lookahead: bool = True) -> Result:
+            digital_lookahead: bool = True, line_fmax: float | None = None) -> Result:
         """Transient run. With RF pins present, the RF nets are solved as a complex envelope
         after the transient (``res.rf``, at ``rf_points`` uniform times plus every RF state
         change); see :mod:`quirket.rf.envelope`.
@@ -531,7 +535,7 @@ class Circuit:
         slower behaviour, kept to check the fast one against)."""
         opts = Options(method, reltol, abstol_v, abstol_i, max_step, first_step,
                        lte_factor=lte_factor, settle_logic=settle_logic,
-                       digital_lookahead=digital_lookahead)
+                       digital_lookahead=digital_lookahead, line_fmax=line_fmax)
         engine, kernel, watches, node_names, index = self._setup(opts, partition=True)
         ac_only = [e.name for e in engine.el if e.ac_only]
         if ac_only:

@@ -949,7 +949,20 @@ class TLine(Element):
         if k >= len(ts):
             return arr[-1]
         t0, t1 = ts[k - 1], ts[k]
-        return arr[k - 1] + (arr[k] - arr[k - 1]) * (t - t0) / (t1 - t0)
+        lin = arr[k - 1] + (arr[k] - arr[k - 1]) * (t - t0) / (t1 - t0)
+        if k < 2 or not self.quadratic:
+            return lin
+        # second order through the point before: in a long chain of short lines (a lossy
+        # line's cells) linear interpolation of the history is the largest error; off for a
+        # single line, where it would overshoot at a sharp edge
+        t_, a_ = ts[k - 2], arr[k - 2]
+        if t0 - t_ <= 0:
+            return lin
+        d1 = (arr[k] - arr[k - 1]) / (t1 - t0)
+        d0 = (arr[k - 1] - a_) / (t0 - t_)
+        return lin + (d1 - d0) / (t1 - t_) * (t - t0) * (t - t1)
+
+    quadratic = False
 
     def rhs(self, t, b):
         if self.dc:
@@ -1040,8 +1053,23 @@ class ACLine(TLine):
         gl = complex(self.model.gamma(f)[0]) * self.length
         return zc, np.exp(-gl)
 
+    def transient_form(self, f_max: float | None = None) -> list[Element]:
+        """The passive network that stands in for this line in a transient (see
+        :mod:`quirket.core.lossyline`), fitted up to ``f_max`` (default
+        ``lossyline.F_MAX``). Internal nodes are named ``{name}~k``."""
+        from quirket.core import lossyline
+
+        f_max = float(f_max or lossyline.F_MAX)
+        p1, n1, p2, n2 = self.nodes
+        els = lossyline.elements(self.name, p1, n1, p2, n2, self.model, self.length, f_max,
+                                 fit_=lossyline.cached_fit(self.model, f_max))
+        for e in els:
+            e.block = getattr(self, "block", None)
+        return els
+
     def spice(self, nm):
-        raise NotImplementedError(f"{self.name}: frequency-domain line has no SPICE form yet")
+        """SPICE text of the transient form (the exact line has no SPICE element)."""
+        return [ln for e in self.transient_form(getattr(self, "f_max", None)) for ln in e.spice(nm)]
 
 
 class SParamElement(Element):

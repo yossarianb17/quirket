@@ -13,8 +13,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: ngspice (reference oracle)
-        run: sudo apt-get update && sudo apt-get install -y ngspice libngspice0
+      - name: ngspice (reference oracle) and Verilator (HDL co-simulation tests)
+        run: sudo apt-get update && sudo apt-get install -y ngspice libngspice0 verilator
       - name: install
         run: pip install -e ".[dev,plot,reference,rf,browser]" "ruff==0.16.9"
       - name: browser (viewer tests)

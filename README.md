@@ -152,6 +152,22 @@ Z0 and eps_eff, microstrip dispersion, conductor and dielectric loss, instead of
 Checks against openEMS over 3 to 10 GHz: `python validation/m6d_checks.py` (bench:
 `validation/benches/openems_rf_lines.py`).
 
+### FPGA and CPLD parts from their HDL (M8)
+
+A part can run its own Verilog/SystemVerilog through [Verilator](https://verilator.org)
+(install it; it is not shipped). Ports become pins, matched to KiCad pin names:
+
+```toml
+[blocks.U3]
+hdl = { top = "rx_top", sources = ["rtl/*.sv"], probes = ["core.state"] }
+io = { standard = "LVCMOS33", drive = 8 }
+```
+
+or in Python `quirket.hdl.hdl(top=..., sources=[...]).block("U3", clk="CLK", ...)`. Quirket
+owns time: the design settles when an input changes, builds are cached by source hash,
+`streams` put valid/ready handshakes on `Bus` pins, and a `fallback` Python block runs when
+Verilator is missing. See `quirket.hdl`.
+
 ## Direction
 
 - Our own modified-nodal-analysis (MNA) core with implicit, variable-step integration and

@@ -35,6 +35,10 @@ one carrier per run; frequency-domain elements quasi-static in slow time.
 - Protocol registry: transactor, monitor, decoder, bench drive ([[Digital - protocols]]).
 - Small-signal noise analysis ([[Engine - noise]]), matches ngspice `.noise`.
 - Setup/hold and eye-mask checks ([[SI - timing checks]]).
+- FPGA/CPLD parts run their HDL through Verilator, ports as pins, streams on Bus pins
+  ([[Digital - HDL co-simulation]]).
+- PDN impedance vs target ([[PDN - impedance]]).
+- Lossy lines in the transient ([[SI - lossy lines]]).
 - IBIS buffer import ([[SI - IBIS buffers]]), matches ngspice on its B-source form.
 
 ## Stages and gates (proposed, confirmed: no)
@@ -46,4 +50,7 @@ one carrier per run; frequency-domain elements quasi-static in slow time.
 | D | Protocol registry, memory | round trips, UartRx, CRC check value | done |
 | E | Noise analysis | closed forms 1 %; ngspice `.noise` 0.5 % | done |
 | F | Setup/hold, eye masks | exact on traces; RGMII analog run | done (tests) |
+| G | HDL co-simulation (Verilator) | Icarus Verilog, 1 ps, [[Run 20261204-m8-hdl]] | done |
+| H | PDN impedance | closed form 1e-6, ngspice AC 1e-4 | done |
 | I | IBIS buffers | table load line 10 uV; [Ramp] dt 0.5 %; ngspice 5 mV | done (tests) |
+| J | Lossy lines in transient | exact two-port 1 %; ngspice 0.5 mV | done (tests) |
