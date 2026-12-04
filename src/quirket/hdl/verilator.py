@@ -32,7 +32,8 @@ from quirket.hdl.backend import BACKENDS, Port, Probe, Simulator, ToolMissing
 SHIM_VERSION = 1
 PREFIX = "Vdut"
 _LIB = {"win32": ".dll", "darwin": ".dylib"}.get(sys.platform, ".so")
-_lock = threading.Lock()
+_lock = threading.RLock()  # re-entrant: a model freed by the garbage collector inside a
+# locked section (instance() loading a library) releases its library under the same lock
 
 
 def find_verilator() -> str | None:
