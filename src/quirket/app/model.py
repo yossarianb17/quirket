@@ -42,6 +42,7 @@ TYPES = [  # (id, label, class pattern, designator pattern)
     ("line", "Line sections", r"Line|Trace|Section|Stripline|Microstrip|Coax|Cable", r"TL|W"),
     ("source", "Sources", r"Source|Generator|Clock|Stim", r"V|BT"),
     ("load", "Loads and ends", r"Load|Term|Sink", None),
+    ("converter", "Data converters (ADC, DAC)", r"ADC|DAC|Converter", None),
     ("ic", "ICs and logic", r"Schmitt|Inverter|Gate|Buffer|Logic|Sequencer|Latch|Flop|Counter|MCU|Mega|Uart|Transceiver|Driver|Receiver|Regulator|LDO|OpAmp",
      r"U|IC"),
     ("connector", "Connectors", r"Connector|Header|Port", r"J|P|CN"),
