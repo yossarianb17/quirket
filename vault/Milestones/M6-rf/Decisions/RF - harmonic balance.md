@@ -53,6 +53,23 @@
   any machine) and his note on the core count; confirmed: no.
 - **Supersedes:** none
 
+## 2026-12-04: a saved envelope run keeps its carrier harmonics
+
+- **What:** `results.save` writes `Result.carrier` (an envelope run) as `carrier_t` and
+  `carrier_x` (complex64 peak phasors on the envelope steps) with `info["carrier"]` (f0, K,
+  the saved (net, k) columns): harmonic 1 of every recorded node, harmonics 2 to K where they
+  reach 1 mV peak at some time. `SavedResult.carrier(net, k)` (amplitude, as `Board.carrier`)
+  and `.carrier_phasor(net, k)`; a harmonic not kept raises KeyError saying why.
+- **Why:** the Lefty AGC run (2026-12-04) printed an IF rise but the IF level per window was
+  lost: `.qres` held harmonic 0 only. Every harmonic of every node would be K times the analog
+  data, mostly numerical noise.
+- **Evidence:** `tests/test_harmonic_balance.py::test_a_saved_envelope_run_keeps_its_carrier_
+  harmonics` (phasors within 1e-6 of the live run). Lefty board, 3 ms: 478 nodes at h1, 8 nodes
+  each at h2 to h5; 1.0 MB .qres for 158 steps.
+- **Who decided:** Sam ("let's get those last two things done"); the format Claude,
+  confirmed: no.
+- **Supersedes:** none
+
 ## History
 | date | decision | replaced because | who |
 |---|---|---|---|

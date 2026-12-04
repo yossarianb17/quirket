@@ -163,3 +163,5 @@ One row per decision, appended, never rewritten. Detail lives in the milestone's
 | 2026-12-04 | M7-app | engine | Weak digital pulls carry a resistance and settle as a divider; LogicOutput leaves weak pulls off its analog net | [[App - part types and confidence]] | Claude, confirmed: no |
 | 2026-12-04 | M6-rf | solver | Time-sample harmonic balance on the transient engine's stamps; device-level circuit envelope in whole-period slow steps; [bench.X.envelope]; settle_logic | [[RF - harmonic balance]] | Claude, confirmed: no |
 | 2026-12-04 | M6-rf | solver | Batched device models (numpy/CuPy) in harmonic balance; envelope refuses aliasing drives; carrier defaults to the strongest sine; quirket test --sweep and --jobs N (default 1, auto = all but two) | [[RF - harmonic balance]] | Claude, confirmed: no |
+
+| 2026-12-04 | M6-rf | results | A saved envelope run keeps its carrier harmonics: h1 of every node, h2..K where they reach 1 mV; SavedResult.carrier(net, k) | [[RF - harmonic balance]] | Sam ("let's get those last two things done"); format Claude, confirmed: no |
