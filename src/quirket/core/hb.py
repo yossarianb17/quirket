@@ -24,6 +24,11 @@ of each step's samples, so a tone near the carrier (an LO 1 kHz off, say) rotate
 from step to step, and baseband sources (audio, control lines) ride on harmonic 0. The digital
 kernel runs between steps; analog-to-digital watches read harmonic 0 (the period's mean).
 
+Choosing ``f0``: put the carrier on the strongest tone that drives a part hard (a mixer's LO):
+its harmonics then stand still from step to step and Newton needs about two iterations; a weak
+tone near it rotates on the envelope at the offset, which the slow step must resolve. With the
+carrier on the weak tone instead, the hard-driven part moves every step (about 3x slower).
+
 Limits: harmonics above ``K`` alias (choose ``K`` for the circuit's nonlinearity); one carrier
 and its harmonics (a mixer whose LO and RF are unrelated needs the offset to ride on the
 envelope, with the slow step fine enough for it); frequency-domain elements are quasi-static in
