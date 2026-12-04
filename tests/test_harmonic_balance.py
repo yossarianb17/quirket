@@ -120,8 +120,8 @@ def test_a_bench_runs_as_an_envelope():
 
     b = Bench.from_config("agc", {"envelope": {"f0": 12.288e6, "harmonics": 5, "step": 20e-6}})
     assert b.envelope == {"f0": 12.288e6, "harmonics": 5, "step": 20e-6, "method": "gear2"}
-    with pytest.raises(ValueError, match="f0"):
-        Bench.from_config("agc", {"envelope": {"harmonics": 5}})
+    with pytest.raises(ValueError, match="takes"):
+        Bench.from_config("agc", {"envelope": {"speed": 5}})
     c = Circuit("hb_run")
     c.add(Detector("A"))
     r = c.run_envelope(20e-6, F, harmonics=15, step=1e-6)
@@ -154,3 +154,12 @@ def test_settle_logic_starts_a_run_from_a_state_the_logic_agrees_with():
     assert cold.y[0] < 0.01 and cold.y[-1] < 0.01  # 10 ms to charge
     assert warm.y[0] == pytest.approx(3.3 * 1e6 / 1.001e6, rel=1e-3)
     assert warm.y[-1] == pytest.approx(warm.y[0], rel=1e-4)
+
+
+def test_the_envelope_carrier_defaults_to_the_strongest_sine_drive():
+    from quirket.bench import strongest_sine
+
+    drive = {"IF": {"sine": 12.288e6, "dbm": [[0, -70], [0.05, -30]]},
+             "LO": {"sine": 12.289e6, "dbm": 7}, "VCC": 13.8}
+    assert strongest_sine(drive) == 12.289e6
+    assert strongest_sine({"VCC": 13.8}) is None

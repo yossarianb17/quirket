@@ -79,20 +79,41 @@ ENVELOPE_KEYS = ("f0", "harmonics", "step", "method")
 
 def _envelope(name: str, env: dict) -> dict:
     """A bench run as a circuit envelope (``[bench.NAME.envelope]``: ``f0`` the carrier,
-    ``harmonics`` kept, ``step`` the slow step, ``method`` 'gear2' or 'be')."""
+    default the bench's strongest ``sine`` drive (see :func:`strongest_sine`), ``harmonics``
+    kept, ``step`` the slow step, ``method`` 'gear2' or 'be'). ``envelope = {}`` is not
+    enough to ask for one: give at least one key (``harmonics = 7``, say)."""
     if not env:
         return {}
     extra = set(env) - set(ENVELOPE_KEYS)
-    if extra or "f0" not in env:
-        raise ValueError(f"bench {name!r}: [envelope] takes f0 (required), harmonics, step, "
-                         f"method" + (f"; not {', '.join(sorted(extra))}" if extra else ""))
-    out = {"f0": float(env["f0"]), "harmonics": int(env.get("harmonics", 7))}
+    if extra:
+        raise ValueError(f"bench {name!r}: [envelope] takes f0, harmonics, step, method; "
+                         f"not {', '.join(sorted(extra))}")
+    out = {"harmonics": int(env.get("harmonics", 7))}
+    if "f0" in env:
+        out["f0"] = float(env["f0"])
     if "step" in env:
         out["step"] = float(env["step"])
     if env.get("method", "gear2") not in ("gear2", "be"):
         raise ValueError(f"bench {name!r}: [envelope] method is 'gear2' or 'be'")
     out["method"] = env.get("method", "gear2")
     return out
+
+
+def strongest_sine(drive: dict) -> float | None:
+    """The frequency of the strongest ``sine`` drive (its highest dBm at any time): the
+    envelope's default carrier. A tone that drives a part hard (a mixer's LO) then stands still
+    from step to step, and the weak ones rotate on the envelope (quirket.core.hb)."""
+    best, f_best = -math.inf, None
+    for spec in drive.values():
+        if not (isinstance(spec, dict) and "sine" in spec):
+            continue
+        d = spec.get("dbm", -math.inf)
+        level = max(float(p) for _t, p in d) if isinstance(d, list) else float(d)
+        f = spec["sine"]
+        f = float(f[0] if isinstance(f, list) else f)
+        if level > best:
+            best, f_best = level, f
+    return f_best
 
 
 BENCH_KEYS = {"drive", "params", "fixture", "stimulus", "settle", "stop", "doc", "test",

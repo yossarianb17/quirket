@@ -713,6 +713,14 @@ class Project:
         opts = {**solver_options(rcfg), **bench_opts, **kw}
         env = self.bench.envelope if self.bench is not None else {}
         if env:  # a circuit envelope (harmonic balance on slow steps)
+            if "f0" not in env:
+                from quirket.bench import strongest_sine
+
+                f0 = strongest_sine(self.bench.drive)
+                if f0 is None:
+                    raise ValueError(f"bench {self.bench.name!r}: an envelope needs f0, or a "
+                                     f"sine drive to take it from")
+                env = {**env, "f0": f0}
             keep = ("reltol", "abstol_v", "abstol_i", "settle_logic")
             result = circuit.run_envelope(stop, **env, **{k: opts[k] for k in keep if k in opts})
         else:
