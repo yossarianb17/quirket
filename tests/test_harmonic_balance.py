@@ -165,6 +165,23 @@ def test_a_bench_runs_as_an_envelope():
     assert r.carrier.amplitude("a", 1)[-1] > 1.0
 
 
+def test_a_saved_envelope_run_keeps_its_carrier_harmonics(tmp_path):
+    from quirket import results
+
+    c = Circuit("hb_save")
+    c.add(Detector("A"))
+    r = c.run_envelope(20e-6, F, harmonics=7, step=1e-6)
+    saved = results.load(results.save(r, tmp_path / "env.qres"))
+    assert saved.f0 == F
+    for net in ("a", "k", "vin"):
+        live = r.carrier.harmonics(net)[:, 1]
+        assert np.allclose(saved.carrier_phasor(net, 1), live, rtol=1e-6, atol=1e-6)
+    assert np.allclose(saved.carrier("a", 2).y, r.carrier.amplitude("a", 2), rtol=1e-5, atol=1e-6)
+    with pytest.raises(KeyError, match="harmonic 3"):
+        saved.carrier("vin", 3)  # a pure sine source: nothing at harmonic 3 to keep
+    assert np.allclose(saved.v("k").y, r.v("k").y)
+
+
 def test_settle_logic_starts_a_run_from_a_state_the_logic_agrees_with():
     # a NAND with both inputs pulled low drives a rail through 1 k into 10 uF: at t = 0 the
     # gate's output (2.3 ns after power-up) has not reached the rail, unless the logic is

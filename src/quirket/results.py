@@ -76,6 +76,9 @@ def save(result, path, meta: dict | None = None, rf_freqs=None, series=None) -> 
     rf = getattr(result, "rf", None)
     if rf is not None and rf.fc is not None:
         info["rf"] = _save_rf(rf, arrays, rf_freqs)
+    env = getattr(result, "carrier", None)
+    if env is not None:
+        info["carrier"] = _save_carrier(env, result._col, arrays)
     series = {**_block_series(result), **(series or {})}
     if series:
         info["series"] = []
@@ -89,6 +92,36 @@ def save(result, path, meta: dict | None = None, rf_freqs=None, series=None) -> 
     with open(path, "wb") as f:
         np.savez_compressed(f, **arrays)
     return path
+
+
+CARRIER_MIN_HIGHER = 1e-3  # V peak: harmonics above the first are kept where they reach this
+
+
+def _save_carrier(env, col: dict, arrays, chunk: int = 64) -> dict:
+    """The carrier harmonics of a circuit-envelope run (``Result.carrier``, an HBResult), as
+    complex peak phasors (float32 parts) on the envelope's own time steps: harmonic 1 of every
+    recorded node, and harmonics 2 to K of a node where they reach ``CARRIER_MIN_HIGHER`` at
+    some time (a run's every harmonic of every node would be K times the analog data, mostly
+    numerical noise). Done a few nodes at a time, so a long run's samples are not copied whole."""
+    hb, X = env.hb, env.samples  # (steps, N, unknowns)
+    nodes = [(name, i) for name, i in sorted(col.items(), key=lambda kv: kv[1])
+             if not name.startswith("#") and i < X.shape[2]]
+    keep, parts = [], []
+    for a in range(0, len(nodes), chunk):
+        part = nodes[a: a + chunk]
+        idx = [i for _, i in part]
+        h = np.fft.fft(X[:, :, idx], axis=1)[:, 1: hb.K + 1, :] * (2.0 / hb.N)  # (steps, K, m)
+        amp = np.abs(h).max(axis=0)  # (K, m)
+        for j, (name, _) in enumerate(part):
+            for k in range(1, hb.K + 1):
+                if k == 1 or amp[k - 1, j] >= CARRIER_MIN_HIGHER:
+                    keep.append([name, k])
+                    parts.append(h[:, k - 1, j].astype(np.complex64))
+    arrays["carrier_t"] = np.asarray(env.times, dtype=float)
+    arrays["carrier_x"] = (np.stack(parts, axis=1) if parts
+                           else np.zeros((len(env.times), 0), dtype=np.complex64))
+    return {"f0": float(hb.f0), "harmonics": int(hb.K), "cols": keep,
+            "min_higher": CARRIER_MIN_HIGHER}
 
 
 def _save_rf(rf, arrays, freqs=None) -> dict:
@@ -181,6 +214,27 @@ class SavedResult:
         self.series = {e["name"]: (Waveform(z[f"series_t{k}"], z[f"series_y{k}"], e["name"]),
                                    e["unit"])
                        for k, e in enumerate(self.info.get("series", []))}
+        car = self.info.get("carrier")
+        self.f0 = car["f0"] if car else None
+        if car:
+            self._carrier_t, self._carrier_x = z["carrier_t"], z["carrier_x"]
+            self._carrier_col = {(n, int(k)): j for j, (n, k) in enumerate(car["cols"])}
+
+    def carrier_phasor(self, net: str, k: int = 1) -> np.ndarray:
+        """Harmonic ``k`` of the carrier on a net at each envelope step (complex peak phasor,
+        v = Re{V_k exp(j k w0 t)}), from a run made as a circuit envelope."""
+        if self.f0 is None:
+            raise ValueError("this run was not made as a circuit envelope: no carrier saved")
+        j = self._carrier_col.get((net, int(k)))
+        if j is None:
+            raise KeyError(f"harmonic {k} of {net!r} was not saved (harmonic 1 of every node is; "
+                           f"higher ones where they reach {self.info['carrier']['min_higher']:g} V)")
+        return self._carrier_x[:, j].astype(complex)
+
+    def carrier(self, net: str, k: int = 1) -> Waveform:
+        """Peak amplitude of harmonic ``k`` of the carrier on a net over the envelope's steps
+        (as ``Board.carrier`` in a test)."""
+        return Waveform(self._carrier_t, np.abs(self.carrier_phasor(net, k)), f"{net} h{k}")
 
     def nets(self) -> list[str]:
         """Analog node voltages (no source currents), then digital nets."""
