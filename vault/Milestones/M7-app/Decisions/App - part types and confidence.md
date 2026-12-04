@@ -21,6 +21,18 @@ Summary: [[M7-app]] "Design today". Detail notes: [[Characterization flow]], [[C
   "fully characterize this board"; the choices are confirmed: no.
 - **Supersedes:** none
 
+## 2026-12-04: potentiometers, per-bench solver settings, an op-amp below its swing
+
+- **What:** a 3-pin resistor imports as a `Potentiometer` (wiper on pin 2, `position` 0-1);
+  bench fixtures `potentiometer` and `resistor` (e.g. a volume control, an 8 ohm speaker);
+  `[bench.X.run]` sets solver options (`method`, `max_step`, tolerances) for that bench only;
+  an `Amplifier` whose supply falls below its output swings sits midway instead of failing Newton.
+- **Why:** an oscillator at a few kHz never started at the default step, an audio bench needed a
+  volume setting and a load, and an unpowered op-amp stopped the run. All are general.
+- **Evidence:** `tests/test_part_types.py` (pot ratio to 1e-6, bench step, op-amp midway).
+- **Who decided:** Claude, from Sam's "Let's get the remaining tests modeled"; confirmed: no.
+- **Supersedes:** none
+
 ## History
 | date | decision | replaced because | who |
 |---|---|---|---|
