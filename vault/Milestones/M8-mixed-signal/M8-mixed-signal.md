@@ -30,8 +30,10 @@ one carrier per run; frequency-domain elements quasi-static in slow time.
 
 ## Design today
 - Logic events that change nothing analog do not stop the analog step ([[Engine - digital scale]]).
+- `Bus` pins carry whole transfers between blocks; transactors bridge to pins.
 
 ## Stages and gates (proposed, confirmed: no)
 | Stage | Scope | Gate (reference, tolerance) | Status |
 |---|---|---|---|
 | A | Digital lookahead: logic-only events skip the analog solve | landing engine and scipy, [[Run 20261204-m8a-checks]] | done |
+| B | Transaction-level buses | `tests/test_transactions.py` | done |

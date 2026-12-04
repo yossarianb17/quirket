@@ -58,6 +58,18 @@ class RF(Pin):
     domain = "rf"
 
 
+class Bus(Pin):
+    """Transaction-level port: the blocks on its net exchange whole transfers
+    (:class:`quirket.core.digital.Transaction`: a packet, a burst, a register access) instead
+    of pin levels. ``self.PORT.send(data, kind=..., duration=dt)`` puts one on the bus; every
+    other ``Bus`` pin of the net gets it ``duration`` later, through ``await self.PORT.receive()``
+    (a FIFO per port, nothing is missed) or an ``@Block.on(PORT)`` handler ``(txn, t)``.
+    Transfers cost the analog solve nothing. A protocol adapter block (a transactor) turns
+    transfers into pin activity and back where the detail matters."""
+
+    domain = "transaction"
+
+
 class Param:
     """A datasheet number with unit and description. Override per instance by keyword."""
 
@@ -117,6 +129,31 @@ class BoundPin:
         if not self.connected:
             return
         kernel.drive(self.net, (self.block.name, self.name), level, after, r=r)
+
+    # transaction-level side (Bus pins) ----------------------------------------------------
+    def send(self, data=None, kind: str = "", after: float = 0.0, duration: float = 0.0,
+             **meta):
+        """Put a transfer on this ``Bus`` pin's net ``after`` seconds from now; the other ports
+        get it ``duration`` later. Returns the :class:`Transaction`."""
+        from quirket.core.digital import Transaction
+
+        kernel = self.block._kernel
+        if kernel is None:
+            raise RuntimeError("send() is only valid while the circuit runs")
+        if self.pin.domain != "transaction":
+            raise TypeError(f"{self!r} is not a Bus pin")
+        txn = Transaction(kind, data, meta)
+        if self.connected:
+            kernel.send(self.net, (self.block.name, self.name), txn, after, duration)
+        return txn
+
+    def receive(self):
+        """``await self.PORT.receive()``: the next transfer that reached this port (FIFO)."""
+        from quirket.core.digital import WaitTransaction
+
+        if self.pin.domain != "transaction":
+            raise TypeError(f"{self!r} is not a Bus pin")
+        return WaitTransaction((self.block.name, self.name))
 
     @property
     def value(self):

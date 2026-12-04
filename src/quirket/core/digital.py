@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import heapq
 import itertools
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Callable
 from typing import Any
 
@@ -25,6 +25,51 @@ class Delay:
         if dt < 0:
             raise ValueError("delay must be >= 0")
         self.dt = dt
+
+    def __await__(self):
+        return (yield self)
+
+
+class Transaction:
+    """One transfer on a transaction-level bus (a ``Bus`` pin's net): a packet, a burst, a
+    register write. ``kind`` names it (``"write"``, ``"frame"``, ...), ``data`` is whatever the
+    blocks agree on (bytes, an int, a dict), ``meta`` holds extra fields (address, flags).
+    ``t_start`` is when the sender put it on the bus, ``t_end = t_start + duration`` when the
+    receivers get it (the time the transfer takes on the wire)."""
+
+    __slots__ = ("data", "kind", "meta", "sender", "t_end", "t_start")
+
+    def __init__(self, kind="", data=None, meta=None, sender="", t_start=0.0, t_end=0.0):
+        self.kind, self.data, self.meta = kind, data, dict(meta or {})
+        self.sender, self.t_start, self.t_end = sender, float(t_start), float(t_end)
+
+    @property
+    def duration(self) -> float:
+        return self.t_end - self.t_start
+
+    def summary(self) -> dict:
+        """JSON-safe form (bytes as hex) for saved runs and the viewer."""
+        def safe(v):
+            if isinstance(v, (bytes, bytearray)):
+                return {"hex": bytes(v).hex()}
+            if isinstance(v, (int, float, str, bool)) or v is None:
+                return v
+            if isinstance(v, (list, tuple)):
+                return [safe(x) for x in v]
+            if isinstance(v, dict):
+                return {str(k): safe(x) for k, x in v.items()}
+            return repr(v)
+        return {"kind": self.kind, "data": safe(self.data), "meta": safe(self.meta),
+                "sender": self.sender, "t_start": self.t_start, "t_end": self.t_end}
+
+    def __repr__(self):
+        return (f"<Transaction {self.kind or '-'} {self.data!r} from {self.sender} "
+                f"{self.t_start:.6g}..{self.t_end:.6g} s>")
+
+
+class WaitTransaction:
+    def __init__(self, port):
+        self.port = port
 
     def __await__(self):
         return (yield self)
@@ -83,6 +128,13 @@ class Kernel:
         self.history: dict[str, list[tuple[float, Any]]] = defaultdict(list)
         self.late_events = 0
         self.n_events = 0
+        # transaction-level buses: every port's inbox, a net's ports and its delivered transfers
+        self._ports: dict[str, list] = defaultdict(list)
+        self._inbox: dict[Any, deque] = defaultdict(deque)
+        self._txn_waiters: dict[Any, list] = defaultdict(list)
+        self._txn_listeners: dict[str, list] = defaultdict(list)
+        self._txn_listened: set = set()  # ports with a handler keep no inbox
+        self.transactions: dict[str, list[Transaction]] = defaultdict(list)
         self.probe: Callable | None = None  # net -> volts, set by the analog engine as it runs
 
     def voltage(self, net: str):
@@ -146,6 +198,51 @@ class Kernel:
                 keep.append((coro, want))
         self._waiters[net] = keep
 
+    # transaction-level buses -------------------------------------------------------------------
+    def add_port(self, net: str, port):
+        """Register a ``Bus`` pin (``port`` = (block, pin)) on a bus net: it gets every transfer
+        another port of the net sends."""
+        if port not in self._ports[net]:
+            self._ports[net].append(port)
+
+    def listen_transactions(self, net: str, port, fn: Callable):
+        """Call ``fn(txn, t)`` when a transfer from another port arrives on ``net``."""
+        self._txn_listeners[net].append((port, fn))
+        self._txn_listened.add(port)
+
+    def send(self, net: str, port, txn: Transaction, after: float = 0.0, duration: float = 0.0):
+        """Put ``txn`` on ``net`` from ``port`` ``after`` seconds from now; every other port of
+        the net gets it ``duration`` later (in its inbox, and through its listeners)."""
+        if after < 0 or duration < 0:
+            raise ValueError("after and duration must be >= 0")
+        txn.sender = f"{port[0]}.{port[1]}" if isinstance(port, tuple) else str(port)
+        txn.t_start = self.now + after
+        txn.t_end = txn.t_start + duration
+        self.schedule(txn.t_end, lambda: self._deliver(net, port, txn))
+
+    def _deliver(self, net, sender, txn):
+        self.transactions[net].append(txn)
+        for port in self._ports.get(net, ()):
+            if port == sender:
+                continue
+            waiters = self._txn_waiters.get(port)
+            if waiters:
+                coro = waiters.pop(0)
+                self.schedule(self.now, lambda c=coro, v=txn: self._step(c, v))
+            elif port not in self._txn_listened:
+                self._inbox[port].append(txn)
+        for port, fn in list(self._txn_listeners.get(net, ())):
+            if port != sender:
+                fn(txn, self.now)
+
+    def _receive(self, coro, port):
+        box = self._inbox.get(port)
+        if box:
+            txn = box.popleft()
+            self.schedule(self.now, lambda: self._step(coro, txn))
+        else:
+            self._txn_waiters[port].append(coro)
+
     # events -------------------------------------------------------------------------------------
     def schedule(self, t: float, fn: Callable):
         if t < self.now:
@@ -188,6 +285,9 @@ class Kernel:
         heapq.heapify(self._q)
         for net, h in self.history.items():
             self.history[net] = [(max(0.0, t - dt), v) for t, v in h]
+        for lst in self.transactions.values():
+            for x in lst:
+                x.t_start, x.t_end = max(0.0, x.t_start - dt), max(0.0, x.t_end - dt)
         self.now = max(0.0, self.now - dt)
 
     # processes ----------------------------------------------------------------------------------
@@ -203,5 +303,8 @@ class Kernel:
             self.schedule(self.now + req.dt, lambda: self._step(coro, None))
         elif isinstance(req, WaitEdge):
             self._waiters[req.net].append((coro, req.level))
+        elif isinstance(req, WaitTransaction):
+            self._receive(coro, req.port)
         else:
-            raise TypeError(f"process awaited {req!r}; use self.delay() or self.edge()")
+            raise TypeError(f"process awaited {req!r}; use self.delay(), self.edge() or "
+                            f"self.PORT.receive()")

@@ -314,8 +314,9 @@ class Circuit:
     def _elaborate(self):
         self._elements: list[E.Element] = []
         self._watches: list = []
-        analog_nets, digital_nets, rf_nets = {}, {}, {}
-        by_domain = {"analog": analog_nets, "digital": digital_nets, "rf": rf_nets}
+        analog_nets, digital_nets, rf_nets, bus_nets = {}, {}, {}, {}
+        by_domain = {"analog": analog_nets, "digital": digital_nets, "rf": rf_nets,
+                     "transaction": bus_nets}
         for blk in self.blocks.values():
             for pname, pin in blk.pins().items():
                 net = blk._nets.get(pname)
@@ -329,6 +330,14 @@ class Circuit:
             net = min(rf_digital)
             raise ValueError(f"net {net!r} joins RF pins {rf_nets[net]} and digital pins "
                              f"{digital_nets[net]}; an RF net cannot carry logic levels.")
+        for other, label in ((analog_nets, "analog"), (digital_nets, "digital"), (rf_nets, "RF")):
+            mixed = set(bus_nets) & set(other)
+            if mixed:
+                net = min(mixed)
+                raise ValueError(
+                    f"net {net!r} joins Bus (transaction-level) pins {bus_nets[net]} and "
+                    f"{label} pins {other[net]}. Put a transactor block between them (a "
+                    f"protocol adapter that turns transfers into pin activity and back).")
         clash = set(analog_nets) & set(digital_nets)
         if clash:
             net = min(clash)
@@ -341,6 +350,7 @@ class Circuit:
         self.analog_nets = analog_nets
         self.digital_nets = digital_nets
         self.rf_nets = rf_nets
+        self.bus_nets = bus_nets
 
     def _partition(self):
         """Split elements into the transient side and the RF (envelope) side.
@@ -429,9 +439,18 @@ class Circuit:
                    for p, n, hi, lo, fn, init, name in self._watches]
         engine = Engine(elements, node_names, kernel, watches, opts)
         for blk in self.blocks.values():
+            pins = blk.pins()
+            for pname, pin in pins.items():
+                net = blk._nets.get(pname)
+                if net is not None and pin.domain == "transaction":
+                    kernel.add_port(net, (blk.name, pname))
             for pname, fn in blk.handlers():
                 net = blk._nets.get(pname)
-                if net is not None:
+                if net is None:
+                    continue
+                if pins[pname].domain == "transaction":
+                    kernel.listen_transactions(net, (blk.name, pname), fn)
+                else:
                     kernel.listen(net, fn)
             proc = getattr(blk, "process", None)
             if proc is not None and inspect.iscoroutinefunction(proc):

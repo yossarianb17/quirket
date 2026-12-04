@@ -70,6 +70,10 @@ def save(result, path, meta: dict | None = None, rf_freqs=None, series=None) -> 
             "stats": {k: (float(v) if isinstance(v, (int, float)) else str(v))
                       for k, v in result.stats.items()},
             "blocks": blocks, "meta": meta or {}}
+    txns = getattr(result.kernel, "transactions", None)
+    if txns:
+        info["transactions"] = {net: [x.summary() for x in lst]
+                                for net, lst in sorted(txns.items()) if lst}
     hier = getattr(result.circuit, "hierarchy", None)
     if hier:
         info["hierarchy"] = hier
@@ -255,6 +259,11 @@ class SavedResult:
 
     def d(self, net: str) -> DigitalTrace:
         return DigitalTrace(self._digital.get(net, []), net)
+
+    def transactions(self, net: str) -> list[dict]:
+        """The transfers delivered on a ``Bus`` net, as saved (``Transaction.summary()``:
+        kind, data with bytes as ``{"hex": ...}``, meta, sender, t_start, t_end)."""
+        return list(self.info.get("transactions", {}).get(net, []))
 
     def is_digital(self, net: str) -> bool:
         return net in self._digital and net not in self._col
