@@ -1,0 +1,37 @@
+---
+milestone: M8-mixed-signal
+phase: engine gaps for mixed-signal boards
+status: in progress
+release_of_record: none yet
+---
+# M8-mixed-signal
+
+> Summary, 3.5 KB max. Detail: [[Engine - digital scale]].
+
+## Goal
+Close the engine gaps that keep Quirket from characterizing a mixed-signal board as one
+design: analog inputs into ADCs, Ethernet into an FPGA, recording to onboard memory, an RF TX
+front end. The board is a target shape, not a board in the repo; every feature is general.
+
+## Requirements (Sam's words, dated)
+- 2026-12-04: "use the remaining usage we have this week to start tackling those big engine
+  gaps that would make that board possible."
+
+## Gaps, ranked (gap assessment, confirmed: no)
+1. Digital scale and multirate: logic events stop the analog solve; transaction level.
+2. FPGA HDL co-simulation behind digital pins, I/O bank drivers.
+3. Protocol stimulus and decoder registry (Ethernet, RGMII, SPI/QSPI, memory).
+4. SI for fast interfaces: lossy lines, IBIS, setup/hold, eyes.
+5. PDN / power integrity.
+6. Circuit noise, phase noise and jitter, ACLR and masks.
+7. Generic ADC/DAC part types.
+Envelope notes from the Lefty work: LU is ~70 % of envelope time (single-thread SuperLU);
+one carrier per run; frequency-domain elements quasi-static in slow time.
+
+## Design today
+- Logic events that change nothing analog do not stop the analog step ([[Engine - digital scale]]).
+
+## Stages and gates (proposed, confirmed: no)
+| Stage | Scope | Gate (reference, tolerance) | Status |
+|---|---|---|---|
+| A | Digital lookahead: logic-only events skip the analog solve | landing engine and scipy, [[Run 20261204-m8a-checks]] | done |

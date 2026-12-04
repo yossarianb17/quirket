@@ -338,7 +338,7 @@ class System:
 
 
 SOLVER_KEYS = ("method", "reltol", "abstol_v", "abstol_i", "max_step", "first_step",
-               "settle_logic")
+               "settle_logic", "digital_lookahead")
 
 
 def solver_options(rcfg: dict) -> dict:

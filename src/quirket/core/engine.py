@@ -44,12 +44,16 @@ class Watch:
 
 class Options:
     def __init__(self, method="trap", reltol=1e-3, abstol_v=1e-6, abstol_i=1e-9, max_step=None,
-                 first_step=1e-12, max_newton=60, gmin=1e-12, lte_factor=1.0, settle_logic=False):
+                 first_step=1e-12, max_newton=60, gmin=1e-12, lte_factor=1.0, settle_logic=False,
+                 digital_lookahead=True):
         if method not in ("trap", "gear2"):
             raise ValueError("method is 'trap' or 'gear2'")
         self.method, self.reltol, self.abstol_v, self.abstol_i = method, reltol, abstol_v, abstol_i
         self.max_step, self.first_step, self.max_newton = max_step, first_step, max_newton
         self.gmin, self.lte_factor = gmin, lte_factor
+        # True: digital events that change nothing analog do not stop the analog step
+        # (Engine.run, "digital lookahead"); False: every event time is a breakpoint.
+        self.digital_lookahead = bool(digital_lookahead)
         self.settle_logic = bool(settle_logic)  # start from a DC point the logic agrees with
 
 
@@ -89,7 +93,11 @@ class Engine:
         if self.dense:
             self.G0d, self.C0d = self.G0.toarray(), self.C0.toarray()
         self.limiter: dict[int, int] = {}  # unknown index -> LTE rejections it caused
-        self.stats = {"steps": 0, "rejected": 0, "newton": 0, "breakpoints": 0}
+        self.stats = {"steps": 0, "rejected": 0, "newton": 0, "breakpoints": 0,
+                      "digital_events": 0, "cut_steps": 0, "probe_solves": 0}
+        self._touch = math.inf  # earliest t_start of an analog change made by a digital event
+        for e in elements:
+            e.notify = self._on_touch
 
     # linear algebra -----------------------------------------------------------------------
     def _matrix(self, a0, t, G_extra: Acc, dc=False):
@@ -325,6 +333,9 @@ class Engine:
                 out[k] = spla.splu(a.tocsc()).solve(rhs)
         return out, x_op
 
+    def _on_touch(self, t_start: float):
+        self._touch = min(self._touch, float(t_start))
+
     # breakpoints ---------------------------------------------------------------------------------
     def _next_bp(self, t):
         tn = math.inf
@@ -337,9 +348,10 @@ class Engine:
         for e in self.tv:
             tb = e.next_breakpoint(t + eps)
             tn = min(tn, tb)
-        te = self.kernel.next_time()
-        if t + eps < te < tn:
-            tn = te
+        if not self.opt.digital_lookahead:
+            te = self.kernel.next_time()
+            if t + eps < te < tn:
+                tn = te
         return tn
 
     # main loop ---------------------------------------------------------------------------------
@@ -394,25 +406,32 @@ class Engine:
                 h = t_bp - t
                 hit_bp = True
             t1 = t + h
-            qh = None
-            if order1 or h_prev is None or (opt.method == "gear2" and h > 20 * h_prev):
-                a0 = 1.0 / h
-                hterm = -x / h
-                if qx is not None:
-                    qh = -qx / h
-            elif opt.method == "trap":
-                a0 = 2.0 / h
-                hterm = -(2.0 / h) * x - xdot
-                if qx is not None:
-                    qh = -(2.0 / h) * qx - qdot
-            else:
-                h0 = h_prev
-                a0 = (2 * h + h0) / (h * (h + h0))
-                a1 = -(h + h0) / (h * h0)
-                a2 = h / (h0 * (h + h0))
-                hterm = a1 * x + a2 * x_prev
-                if qx is not None:
-                    qh = a1 * qx + a2 * (q_prev if q_prev is not None else qx)
+
+            def coeffs(h, order1=order1, h_prev=h_prev, x=x, x_prev=x_prev, xdot=xdot, qx=qx,
+                       q_prev=q_prev, qdot=qdot):
+                """Integration coefficients of a step of length h from (t, x)."""
+                qh = None
+                if order1 or h_prev is None or (opt.method == "gear2" and h > 20 * h_prev):
+                    a0 = 1.0 / h
+                    hterm = -x / h
+                    if qx is not None:
+                        qh = -qx / h
+                elif opt.method == "trap":
+                    a0 = 2.0 / h
+                    hterm = -(2.0 / h) * x - xdot
+                    if qx is not None:
+                        qh = -(2.0 / h) * qx - qdot
+                else:
+                    h0 = h_prev
+                    a0 = (2 * h + h0) / (h * (h + h0))
+                    a1 = -(h + h0) / (h * h0)
+                    a2 = h / (h0 * (h + h0))
+                    hterm = a1 * x + a2 * x_prev
+                    if qx is not None:
+                        qh = a1 * qx + a2 * (q_prev if q_prev is not None else qx)
+                return a0, hterm, qh
+
+            a0, hterm, qh = coeffs(h)
             ch = self.C0 @ hterm
             try:
                 x1 = self._newton(t1, a0, ch, x, q_hist=qh)
@@ -493,6 +512,28 @@ class Engine:
                     self.limiter[k] = self.limiter.get(k, 0) + 1
                     h = h * max(0.2, 0.9 * ratio ** (-1.0 / p))
                     continue
+            # digital events inside the step --------------------------------------------------
+            touched_end = False
+            if opt.digital_lookahead:
+                t_end, x_end, touched_end = self._digital_in_step(t, t1, x, x1, coeffs)
+                if t_end < t1:
+                    self.stats["cut_steps"] += 1
+                    if x_end is None:  # the step is cut at its start: nothing analog moved
+                        x1 = x
+                    else:
+                        h = t_end - t
+                        a0, hterm, qh = coeffs(h)
+                        x1 = x_end
+                    t1 = t_end
+                    hit_bp = hit_bp and t_end >= t_bp
+                if touched_end:
+                    hit_bp = True
+                if t1 <= t:  # zero-length: a digital event at t changed the analog side
+                    order1 = True
+                    hist = deque([(t, x.copy())], maxlen=3)
+                    h = max(min(h, opt.first_step * 1000), opt.first_step)
+                    self.stats["breakpoints"] += 1
+                    continue
             # accept --------------------------------------------------------------------------
             xdot = (a0 * x1 + hterm) * self.dyn
             if qx is not None:
@@ -504,7 +545,8 @@ class Engine:
             h_prev = h
             for e in self.hist_el:
                 e.accept(t1, x)
-            self._check_watches(t, t1, x_prev, x)
+            if not opt.digital_lookahead:
+                self._check_watches(t, t1, x_prev, x)
             t = t1
             self.stats["steps"] += 1
             times.append(t)
@@ -521,6 +563,7 @@ class Engine:
             # digital events and breakpoints
             if hit_bp:
                 self.stats["breakpoints"] += 1
+                self._touch = math.inf
                 kernel.run_until(t)
                 order1 = True
                 hist = deque([(t, x.copy())], maxlen=3)
@@ -530,6 +573,113 @@ class Engine:
             else:
                 kernel.run_until(t)
         return np.array(times), np.array(rec)
+
+    def _crossings(self, t0, t1, x0, x1):
+        """Watch crossings inside the step, in time order, without applying them."""
+        out = []
+        for k, w in enumerate(self.watches):
+            v0, v1 = w.value(x0), w.value(x1)
+            new = None
+            if w.state != 1 and v1 > w.high:
+                new, thr = 1, w.high
+            elif w.state != 0 and v1 < w.low:
+                new, thr = 0, w.low
+            if new is None:
+                continue
+            tc = t0 + (t1 - t0) * (thr - v0) / (v1 - v0) if v1 != v0 else t1
+            out.append((min(max(tc, t0), t1), k, w, new))
+        out.sort(key=lambda c: (c[0], c[1]))
+        return out
+
+    def _digital_in_step(self, t, t1, x, x1, coeffs):
+        """Run the digital side through a solved analog step (t, x) -> (t1, x1).
+
+        Digital events and watch crossings inside the step run in time order. One that only
+        moves digital nets leaves the step alone, so a busy logic block costs the analog side
+        nothing. One that changes an analog element (a driver stage command, ``notify``) at
+        ``ts`` inside the step cuts it there: the digital side stops before any later event,
+        and the caller re-solves the step to ``ts``. A block that reads an analog voltage
+        inside the step gets the step solved to that instant (same integration formula), as
+        exact as landing on it. Returns ``(t_end, x_end, touched_at_end)``: ``x_end`` is the
+        solution at ``t_end`` when the step was cut (None when cut at ``t``) and
+        ``touched_at_end`` says an analog change starts at ``t_end`` (a breakpoint there).
+        """
+        kernel = self.kernel
+        eps = 1e-15 + 1e-12 * abs(t1)
+        limit = t1
+        solved: dict[float, np.ndarray] = {}
+        idx = self.index
+
+        def state_at(tq):
+            if tq <= t + eps:
+                return x
+            if tq >= t1 - eps:
+                return x1
+            xq = solved.get(tq)
+            if xq is None:
+                a0, hterm, qh = coeffs(tq - t)
+                xq = self._newton(tq, a0, self.C0 @ hterm, x, q_hist=qh)
+                solved[tq] = xq
+                self.stats["probe_solves"] += 1
+            return xq
+
+        def probe(net):
+            if net in GROUND:
+                return 0.0
+            i = idx.get(net)
+            return float(state_at(kernel.now)[i]) if i is not None else None
+
+        def refine(tc, w, thr):
+            """The crossing time from solves inside the step (regula falsi), not a straight
+            line across it: a long step on a curved waveform would misplace it."""
+            ta, va, tb, vb = t, w.value(x) - thr, t1, w.value(x1) - thr
+            for _ in range(3):
+                if not (t + eps < tc < t1 - eps) or tb - ta < 1e-3 * (t1 - t) + 1e-15:
+                    break
+                vc = w.value(state_at(tc)) - thr
+                if vc == 0.0:
+                    break
+                if (vc > 0) == (va > 0):
+                    ta, va = tc, vc
+                else:
+                    tb, vb = tc, vc
+                tc = ta + (tb - ta) * (-va) / (vb - va) if vb != va else tc
+            return tc
+
+        saved_probe = kernel.probe
+        kernel.probe = probe
+        self._touch = math.inf
+        pending = [(refine(tc, w, w.high if new else w.low), k, w, new)
+                   for tc, k, w, new in self._crossings(t, t1, x, x1)]
+        pending.sort(key=lambda c: (c[0], c[1]))
+        try:
+            while True:
+                te = kernel.next_time()
+                tc = pending[0][0] if pending else math.inf
+                tn = min(te, tc)
+                if tn > limit + eps:
+                    break
+                if tc <= te:
+                    tc, _, w, new = pending.pop(0)
+                    w.state = new
+                    w.crossings.append((tc, new))
+                    kernel.now = max(kernel.now, tc)
+                    w.on_change(new, tc)
+                else:
+                    kernel.run_next()
+                    self.stats["digital_events"] += 1
+                if self._touch < limit:
+                    limit = max(self._touch, t)
+        finally:
+            kernel.probe = saved_probe
+        touched_end = self._touch <= limit + eps
+        if limit >= t1 - eps:
+            kernel.now = max(kernel.now, t1)
+            return t1, x1, touched_end
+        kernel.now = max(kernel.now, limit)
+        if limit <= t + eps:
+            return t, None, touched_end
+        return limit, state_at(limit), touched_end
 
     def _check_watches(self, t0, t1, x0, x1):
         for w in self.watches:

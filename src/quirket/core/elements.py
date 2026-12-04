@@ -118,6 +118,9 @@ class Element:
     has_history = False
     has_charge = False  # nonlinear charge storage: implements stamp_q
     ac_only = False  # frequency-domain element: AC / S-parameter analysis only, no transient
+    # Set by the transient engine: an element whose behaviour a digital event changes at run
+    # time (a driver stage's command) calls ``self.notify(t_start)`` so the engine lands there.
+    notify = None
     lte_branches: tuple = ()
 
     def __init__(self, name: str, nodes: list[str]):
@@ -582,6 +585,8 @@ class SwitchedStage(Element):
         if not self.started:
             setattr(self, attr, PWL([(0.0, level)]))
             return
+        if self.notify is not None:
+            self.notify(t_start)
         pw = getattr(self, attr)
         s_now = pw(t_start)
         k = bisect.bisect_right(pw.t, t_start)
