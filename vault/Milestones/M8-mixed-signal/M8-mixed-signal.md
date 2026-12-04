@@ -34,6 +34,7 @@ one carrier per run; frequency-domain elements quasi-static in slow time.
 - Generic ADC/DAC types ([[Parts - converters]]).
 - Protocol registry: transactor, monitor, decoder, bench drive ([[Digital - protocols]]).
 - Small-signal noise analysis ([[Engine - noise]]); ngspice check pending.
+- Setup/hold and eye-mask checks ([[SI - timing checks]]).
 
 ## Stages and gates (proposed, confirmed: no)
 | Stage | Scope | Gate (reference, tolerance) | Status |
@@ -43,3 +44,4 @@ one carrier per run; frequency-domain elements quasi-static in slow time.
 | C | Generic ADC/DAC | ideal-converter formulas, `tests/test_converters.py` | done |
 | D | Protocol registry, memory | round trips, UartRx, CRC check value | done |
 | E | Noise analysis | closed forms 1 %; ngspice `.noise` to do | done (tests) |
+| F | Setup/hold, eye masks | exact on traces; RGMII analog run | done (tests) |
