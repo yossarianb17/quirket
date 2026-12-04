@@ -105,6 +105,33 @@ class Builder:
     def diode(self, a, k, i_s=1e-14, n=1.0, cj=0.0, name=None):
         return self._add(E.Diode(name or self._name("D"), self._n(a), self._n(k), i_s, n, cj))
 
+    def bjt(self, c, b, e, polarity=1, name=None, **params):
+        """Bipolar transistor (see :class:`quirket.core.devices.BJT`); ``params`` are the
+        SPICE model card's, lower or upper case. Internal nodes exist where RC, RB, RE > 0."""
+        from quirket.core.devices import BJT
+
+        name = name or self._name("Q")
+        short = name.split(".")[-1]
+        pl = {k.lower(): float(v) for k, v in params.items()}
+        c, b, e = self._n(c), self._n(b), self._n(e)
+        ci = self.node(short + "_c") if pl.get("rc", 0) > 0 else c
+        bi = self.node(short + "_b") if pl.get("rb", 0) > 0 else b
+        ei = self.node(short + "_e") if pl.get("re", 0) > 0 else e
+        return self._add(BJT(name, c, b, e, ci, bi, ei, polarity, **pl))
+
+    def mosfet(self, d, g, s, polarity=1, name=None, **params):
+        """MOSFET, SPICE level 1 with W = L = 1 (see :class:`quirket.core.devices.MOSFET`)."""
+        from quirket.core.devices import MOSFET
+
+        name = name or self._name("M")
+        short = name.split(".")[-1]
+        pl = {k.lower(): float(v) for k, v in params.items()}
+        d, g, s = self._n(d), self._n(g), self._n(s)
+        di = self.node(short + "_d") if pl.get("rd", 0) > 0 else d
+        gi = self.node(short + "_g") if pl.get("rg", 0) > 0 else g
+        si = self.node(short + "_s") if pl.get("rs", 0) > 0 else s
+        return self._add(MOSFET(name, d, g, s, di, gi, si, polarity, **pl))
+
     def tline(self, p1, n1, p2, n2, z0, td, name=None):
         return self._add(E.TLine(name or self._name("T"), self._n(p1), self._n(n1), self._n(p2), self._n(n2),
                                  z0, td))
@@ -206,6 +233,9 @@ def floating_nets(elements) -> list[str]:
             continue
         if isinstance(e, E.Amplifier):  # inputs draw no current: only out and the pole are held
             ns = ["GND", ns[3], ns[6]]
+        if type(e).__name__ == "MOSFET":  # the gate has no DC path to the channel
+            parent[find(ns[4])] = find(ns[1])
+            ns = [ns[0], ns[2], ns[3], ns[5]]
         for a in ns[1:]:
             parent[find(a)] = find(ns[0])
     root = find("GND")
@@ -433,6 +463,8 @@ class Circuit:
     def spice(self, title=None, stop=None, options="", maxstep=None, save=None) -> str:
         """The same netlist as SPICE text (call after ``run`` so driver PWLs hold the run's edges)."""
 
+        if not hasattr(self, "_elements"):
+            self._elaborate()  # a circuit not yet run or swept
         nm = spice_namer()
         self.spice_names = nm.names
 

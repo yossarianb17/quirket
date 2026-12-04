@@ -114,6 +114,7 @@ class Element:
     time_varying = False
     has_rhs = False
     has_history = False
+    has_charge = False  # nonlinear charge storage: implements stamp_q
     ac_only = False  # frequency-domain element: AC / S-parameter analysis only, no transient
     lte_branches: tuple = ()
 
@@ -144,6 +145,11 @@ class Element:
 
     def stamp_nl(self, x, G: Acc, f: np.ndarray, x_old=None):
         pass
+
+    def stamp_q(self, x, Cq: Acc, q: np.ndarray):
+        """Nonlinear charge: add the charge ``q`` stored at each node (current into the element
+        at a node is ``dq/dt`` there) and its Jacobian ``dq/dx`` to ``Cq``. Linear capacitance
+        belongs in ``stamp_static``."""
 
     def stamp_ac(self, w: float, Y: Acc):
         """Frequency-dependent small-signal stamps at angular frequency ``w`` (AC analysis).

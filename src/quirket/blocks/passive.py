@@ -241,6 +241,64 @@ class LogicInput(Block):
         b.watch(self.a, self.v_ih, self.v_il, lambda level, t: self.y.set(level))
 
 
+class LogicOutput(Block):
+    """A logic output on a net that analog parts load (a transistor base, a MOSFET level
+    shifter, a resistor divider): the output's level from its own digital net ``y`` drives
+    the analog net ``a``, pulled to ``hi`` through ``r_oh`` or to ``lo`` through ``r_ol``
+    (push-pull, high impedance on 'Z'), or for an ``open_drain`` output only to ``lo``. The
+    net's voltage is fed back onto ``y`` as a weak level (``v_ih`` / ``v_il``), so the part
+    (an I2C target reading SDA) sees the bus as the analog side holds it; any strong level
+    from the part wins. ``quirket.library.bridge_analog_outputs`` inserts these."""
+
+    category = "connector"
+
+    y = Digital(out=True, number="1")
+    a = Analog(number="2")
+    hi = Analog(number="3")
+    lo = Analog(number="4")
+    r_oh = Param(25.0, "ohm", "output resistance driving high")
+    r_ol = Param(25.0, "ohm", "output resistance driving low")
+    t_out = Param(2e-9, "s", "output transition time")
+    open_drain = Param(False, "", "only pull low")
+    v_ih = Param(2.0, "V", "level read back as high above this")
+    v_il = Param(0.8, "V", "level read back as low below this")
+
+    def build(self, b):
+        if self.open_drain:
+            self.sw = b.switch(self.a, self.lo, self.r_ol, t_ramp=self.t_out)
+            self.drv = None
+        else:
+            self.drv = b.driver(self.a, self.hi, self.lo, self.r_oh, self.r_ol, t_rise=self.t_out,
+                                init=0, enable=False)
+        self._on = None
+        b.watch(self.a, self.v_ih, self.v_il, self._read_back)
+
+    def _read_back(self, level, t):
+        self.y.set("H" if level == 1 else "L")
+
+    def _apply(self, level):
+        if level == self._on:
+            return
+        self._on = level
+        if self.drv is None:
+            self.sw.set(1 if level == 0 else 0)
+        elif level in (0, 1):
+            self.drv.set(level)
+            self.drv.enable(True)
+        else:
+            self.drv.enable(False)
+
+    def _driven(self, driver, level, t):
+        me = (self.name, "y")
+        if driver != me:
+            self._apply(self._kernel.level_without(self.y.net, me))
+
+    async def process(self):
+        if self.y.connected:
+            self._kernel.listen_drivers(self.y.net, self._driven)
+            self._apply(self._kernel.level_without(self.y.net, (self.name, "y")))
+
+
 class Tie(Block):
     """A digital input strapped to a supply rail: a constant strong level (1 or 0) on its own
     digital net. ``quirket.library.tie_rail_inputs`` inserts these where a schematic wires a

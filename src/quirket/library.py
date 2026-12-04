@@ -465,6 +465,69 @@ def tie_rail_inputs(circuit, rails=("+5V", "+3V3", "VCC", "GND")):
     return moved
 
 
+def bridge_analog_outputs(circuit, rails=()):
+    """Drive analog loads from logic outputs through a :class:`~quirket.blocks.LogicOutput`.
+
+    Where a net holds logic outputs and analog parts other than pull resistors to a rail
+    (a transistor base resistor, a MOSFET level shifter, a filter), each output moves to its
+    own digital net ``<net>~<block>.<pin>`` and a ``LogicOutput`` drives the analog net from it
+    with the block's output resistances (``r_oh``, ``r_ol``, ``t_out``) between its
+    ``out_rail`` and ``out_gnd`` pins; an ``open_drain`` pin only pulls low. The net's level
+    is read back onto the moved net, so a pin that is both output and input (I2C SDA) sees
+    the bus. Returns the pins moved, as ``block.pin``. Call before
+    :func:`bridge_analog_inputs` (which then reads the net for the remaining inputs) and
+    :func:`bridge_pull_resistors`.
+    """
+    from quirket.blocks import LogicInput, LogicOutput, Pull, Tie
+
+    rails = set(rails) | {"GND"}
+    pins: dict[str, list] = {}
+    for blk in circuit.blocks.values():
+        for pname, pin in blk.pins().items():
+            net = blk._nets.get(pname)
+            if net:
+                pins.setdefault(net, []).append((blk, pname, pin))
+
+    def is_pull(blk, pname):
+        if not isinstance(blk, Resistor):
+            return False
+        other = blk._nets.get("b" if pname == "a" else "a")
+        return other in rails
+
+    def attr(blk, name, default):
+        v = getattr(blk, name, default)
+        return getattr(v, "value", v)
+
+    moved = []
+    for net, on in pins.items():
+        if net in ("GND", "0", "gnd"):
+            continue
+        outputs = [p for p in on if p[2].domain == "digital" and p[2].out]
+        loads = [p for p in on if p[2].domain != "digital" and not is_pull(p[0], p[1])]
+        if not outputs or not loads:
+            continue
+        if any(isinstance(b, (Tie, Pull, LogicInput, LogicOutput)) for b, _, _ in outputs):
+            continue
+        for blk, pname, pin in outputs:
+            od = bool(getattr(pin, "open_drain", False))
+            pins_b = blk.pins()
+            lo = blk._nets.get(attr(blk, "out_gnd", "GND")) or "GND"
+            hi = blk._nets.get(attr(blk, "out_rail", "VCC"))
+            if hi is None and not od:
+                raise ValueError(
+                    f"{blk.name}.{pname}: a logic output on analog net {net!r} needs its "
+                    f"supply pin; give {type(blk).__name__} out_rail (a pin name) "
+                    f"(pins: {', '.join(pins_b)})")
+            dnet = f"{net}~{blk.name}.{pname}"
+            kw = {k: attr(blk, k, None) for k in ("r_oh", "r_ol", "t_out", "v_ih", "v_il")}
+            kw = {k: float(v) for k, v in kw.items() if v is not None}
+            circuit.add(LogicOutput(f"OUT_{blk.name}_{pname}", y=dnet, a=net, hi=hi or lo,
+                                    lo=lo, open_drain=od, **kw))
+            blk._nets[pname] = dnet
+            moved.append(f"{blk.name}.{pname}")
+    return moved
+
+
 def bridge_analog_inputs(circuit):
     """Read logic inputs on analog nets through a :class:`~quirket.blocks.LogicInput`.
 

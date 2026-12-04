@@ -58,6 +58,7 @@ class Kernel:
         self._drivers: dict[str, dict] = defaultdict(dict)
         self._level: dict[str, Any] = {}
         self._listeners: dict[str, list[Callable]] = defaultdict(list)
+        self._driver_listeners: dict[str, list[Callable]] = defaultdict(list)
         self._waiters: dict[str, list] = defaultdict(list)
         self.history: dict[str, list[tuple[float, Any]]] = defaultdict(list)
         self.late_events = 0
@@ -73,6 +74,16 @@ class Kernel:
     def level(self, net: str):
         return self._level.get(net, "Z")
 
+    def level_without(self, net: str, driver):
+        """The level ``net`` would resolve to without ``driver``'s contribution (a bridge that
+        both reads a net and feeds its analog level back onto it)."""
+        return resolve(lv for d, lv in self._drivers[net].items() if d is not driver)
+
+    def listen_drivers(self, net: str, fn: Callable):
+        """Call ``fn(driver, level, t)`` on every driver change of ``net``, whether or not the
+        resolved level changes."""
+        self._driver_listeners[net].append(fn)
+
     def listen(self, net: str, fn: Callable):
         self._listeners[net].append(fn)
 
@@ -83,6 +94,8 @@ class Kernel:
 
     def _apply(self, net, driver, level):
         self._drivers[net][driver] = level
+        for fn in list(self._driver_listeners.get(net, ())):
+            fn(driver, level, self.now)
         new = resolve(self._drivers[net].values())
         old = self._level.get(net, "Z")
         if new == old and self.history[net]:

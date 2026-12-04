@@ -66,6 +66,7 @@ from quirket.io.kicad import build_circuit, read_netlist, read_project
 from quirket.library import (
     adapt_logic_inputs,
     bridge_analog_inputs,
+    bridge_analog_outputs,
     bridge_pull_resistors,
     default_rules,
     tie_rail_inputs,
@@ -497,6 +498,7 @@ class Project:
             rails = (*rails, *sorted(self.layout.power_nodes - set(rails)))
         self.ties = tie_rail_inputs(circuit, rails)
         self.logic_inputs = adapt_logic_inputs(circuit)
+        self.drive_outputs = bridge_analog_outputs(circuit, rails)
         self.read_inputs = bridge_analog_inputs(circuit)
         self.pulls = bridge_pull_resistors(circuit, rails)
         for row in self.rows:

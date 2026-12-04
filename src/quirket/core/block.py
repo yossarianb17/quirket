@@ -34,7 +34,17 @@ class Analog(Pin):
 
 
 class Digital(Pin):
+    """A logic pin. ``open_drain``: an output that only pulls low (I2C SDA/SCL, open-drain
+    flags); on an analog net it is bridged as a switch to ground, read back as the net's level.
+    Where an output meets analog parts its block's ``out_rail``/``out_gnd`` pins and
+    ``r_oh``/``r_ol``/``t_out`` (class or Param values) set the analog drive
+    (``quirket.library.bridge_analog_outputs``)."""
+
     domain = "digital"
+
+    def __init__(self, out: bool = False, number: str | None = None, open_drain: bool = False):
+        super().__init__(out=out or open_drain, number=number)
+        self.open_drain = open_drain
 
 
 class RF(Pin):
