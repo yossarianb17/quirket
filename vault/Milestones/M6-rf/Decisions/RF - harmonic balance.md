@@ -1,5 +1,29 @@
 # Decisions: RF / harmonic balance and the device-level envelope
 
+## 2026-12-04: the envelope keeps its factorisation from step to step (chord Newton)
+
+- **What:** `HarmonicBalance.envelope(..., reuse=True)` (the default) passes `reuse` to
+  `_newton`: the last LU of the (L + J) matrix is kept across iterations and slow steps while
+  it still converges (the residual is always the true one); refactored when an iteration fails
+  to halve the update or a step's a0 changes; a chord iteration is accepted only when the
+  update and the estimated remaining error, ratio x rho / (1 - rho), are both inside the Newton
+  tolerance. A step that fails falls back to full Newton before it is shortened. `steady()`
+  stays full Newton; `reuse=False` restores the old behaviour.
+- **Why:** profiled on a 709-unknown, K 5 board envelope (3 ms, 157 steps), `splu` was 41 % of
+  the run (387 factorisations of a 7.8k system); the Python device stamps (`_nonlinear`) the
+  other half. Consecutive slow steps change little. General: no board or circuit specifics.
+- **Evidence:** board: factorisations 351 to 56, Newton iterations 351 to 463, wall 17.0 s to
+  11.9 s (1.4x incl. load) on one core; samples agree with full Newton within 3.7 mV
+  (1.5x reltol at one start-up step), 0.3 mV at the end. `tests/test_harmonic_balance.py::
+  test_envelope_reusing_the_factorisation_matches_full_newton`: detector and MMBT3904 stage
+  through amplitude ramps, harmonics 0 and 1 within 1e-4 of full Newton (whose envelope is
+  checked against ngspice above), at least 2x fewer factorisations.
+- **Limits:** the Python stamps are now most of a step (next: batched device evaluation);
+  a 1 us ramp into clipping defeats full Newton at one-period steps too (unchanged).
+- **Who decided:** Sam ("2 do it", on reusing the factorisation); the details Claude,
+  confirmed: no.
+- **Supersedes:** none
+
 ## 2026-12-04: time-sample harmonic balance on the transient engine, and an envelope over it
 
 - **What:** `quirket.core.hb`. Every unknown at N = 2K + 1 samples over one carrier period;

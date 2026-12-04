@@ -269,9 +269,14 @@ class HarmonicBalance:
                 if not fresh and ratio > 1.0 and ratio > 0.5 * prev:
                     lu = None  # the old matrix no longer converges: discard, refactor
                     continue
+                # a chord iteration converges only linearly, at rate rho: the error left after
+                # an update of size `ratio` is about ratio * rho / (1 - rho), so it is accepted
+                # only when that is inside the tolerance too, not just the update
+                rho = ratio / prev if prev > 0 else 0.0
+                left = ratio * rho / (1.0 - rho) if rho < 1.0 else math.inf
                 prev = ratio
                 X = Xn
-                if it > 0 and ratio <= 1.0 and not limited:
+                if it > 0 and ratio <= 1.0 and not limited and (fresh or left <= 1.0):
                     return X
         raise ConvergenceError(f"harmonic balance: Newton did not converge at t={t:.6g}")
 
@@ -311,12 +316,17 @@ class HarmonicBalance:
         return HBResult(self, [t], X[None])
 
     def envelope(self, stop: float, step: float, x0: HBResult | None = None, method="gear2",
-                 on_step=None) -> HBResult:
+                 on_step=None, reuse: bool = True) -> HBResult:
         """Run the envelope from 0 to ``stop`` in slow steps of up to ``step`` (whole carrier
         periods). A step whose Newton fails is retried at a quarter of its length (down to one
         period) and the step grows back by doubling, so a fast event (a rail switching, the
         logic settling after t = 0) is taken in short steps. ``x0``: the starting periodic
-        state (default: :meth:`steady` at 0)."""
+        state (default: :meth:`steady` at 0).
+
+        ``reuse`` (default) keeps the Jacobian's factorisation from step to step while it still
+        converges (see :meth:`_newton`): consecutive slow steps change little, so most steps
+        need no new factorisation. The residual is always the true one, so the answer is the
+        same to the Newton tolerance; ``reuse=False`` refactors every iteration."""
         if method not in ("be", "gear2"):
             raise ValueError("envelope method is 'be' or 'gear2'")
         eng, kernel, N = self.engine, self.engine.kernel, self.N
@@ -326,6 +336,7 @@ class HarmonicBalance:
             x0 = self.steady(0.0)
         X = x0.samples[-1].copy()
         states = self._fresh_states()
+        self._lu, self._lu_a0 = None, None
 
         def charge(Xs):
             Q = np.asarray((eng.C0 @ Xs.T).T)
@@ -366,11 +377,13 @@ class HarmonicBalance:
             Xg = X if X_prev is None else X + (X - X_prev) * (h / h_prev)
             try:
                 try:
-                    Xn = self._newton(t1, Xg, states, B, a0=a0, hist=hist)
+                    Xn = self._newton(t1, Xg, states, B, a0=a0, hist=hist, reuse=reuse)
                 except ConvergenceError:
                     if X_prev is None:
                         raise
                     states = [{e: dict(v) for e, v in st.items()} for st in saved]
+                    # the fallback is full Newton: a stale factorisation is never the reason a
+                    # step is rejected
                     Xn = self._newton(t1, X, states, B, a0=a0, hist=hist)
             except ConvergenceError:
                 self.stats["rejected"] += 1

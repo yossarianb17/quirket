@@ -36,9 +36,13 @@ class Detector(Block):
 class Stage(Block):
     """A common-emitter stage driven into clipping."""
 
+    def __init__(self, name, amp=0.3, **kw):
+        self.amp = amp
+        super().__init__(name, **kw)
+
     def build(self, b):
         b.vsource("vcc", "GND", 12.0, name="VCC")
-        b.vsource("sig", "GND", Tones([(F, 0.3)]), name="VIN")
+        b.vsource("sig", "GND", Tones([(F, self.amp)]), name="VIN")
         b.resistor("sig", "x", 50, name="RS")
         b.capacitor("x", "bb", 10e-9, name="CIN")
         b.resistor("vcc", "bb", 47e3, name="RB1")
@@ -108,6 +112,38 @@ def test_envelope_follows_a_detector_through_amplitude_steps():
     assert np.ptp(r.dc("k")) > 0.9
     assert float(np.sqrt(np.mean(errs ** 2))) < 2e-3
     assert errs.max() < 15e-3
+
+
+@pytest.mark.parametrize("which", ["detector", "transistor"])
+def test_envelope_reusing_the_factorisation_matches_full_newton(which):
+    # the chord iteration keeps the true residual, so it lands on the same answer as full
+    # Newton (the ngspice-validated reference above) to the Newton tolerance, with far fewer
+    # factorisations
+    # 5 us ramps: a 1 us step into clipping defeats full Newton at one-period steps too
+    steps = [(0, 0.05), (30e-6, 0.05), (35e-6, 0.3), (100e-6, 0.3), (105e-6, 0.1)]
+
+    def circuit():
+        c = Circuit("hb_reuse")
+        if which == "detector":
+            c.add(Detector("A", amp=PWL([(t, 10 * a) for t, a in steps]), rs=1e3, cl=2e-9,
+                           rl=20e3))
+            return c, "k"
+        c.add(Stage("A", amp=PWL(steps)))  # small signal, then into clipping
+        c.add(MMBT3904("Q1", C="c", B="bb", E="e"))
+        return c, "c"
+
+    runs = {}
+    for reuse in (False, True):
+        c, net = circuit()
+        hb = c.harmonic_balance(F, n_harm=11)
+        r = hb.envelope(150e-6, 1e-6, method="gear2", reuse=reuse)
+        runs[reuse] = (r, hb.stats["factor"], net)
+    (full, f_full, net), (chord, f_chord, _) = runs[False], runs[True]
+    assert np.allclose(full.times, chord.times)
+    for h in (0, 1):
+        a, b = full.amplitude(net, h), chord.amplitude(net, h)
+        assert np.max(np.abs(a - b)) < 1e-4 * max(1.0, np.max(np.abs(a)))
+    assert f_chord * 2 < f_full
 
 
 def test_spice_export_of_a_pwl_amplitude_holds_its_last_value():
