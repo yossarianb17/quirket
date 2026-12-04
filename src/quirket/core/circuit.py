@@ -198,6 +198,26 @@ class Builder:
         self._add(st)
         return DriverHandle(st, self.block)
 
+    def table_driver(self, out, rail_hi, rail_lo, pullup=None, pulldown=None,
+                     power_clamp=None, gnd_clamp=None, t_rise=1e-9, t_fall=None, init=0,
+                     enable=None):
+        """Output from I-V tables (see :class:`quirket.core.elements.TableStage`, an IBIS
+        buffer): each table an :class:`~quirket.core.elements.IVTable` or ``(v, i)`` lists, or
+        None. ``t_rise`` / ``t_fall``: the switching control's ramp time each way. Returns a
+        handle as :meth:`driver` does (``set``, ``enable``)."""
+        def tab(x):
+            return x if x is None or isinstance(x, E.IVTable) else E.IVTable(*x)
+
+        st = E.TableStage(self._name("X"), self._n(rail_hi), self._n(out), self._n(rail_lo),
+                          tab(pullup), tab(pulldown), tab(power_clamp), tab(gnd_clamp),
+                          t_rise, s0=float(init))
+        if t_fall is not None:
+            st.t_fall = float(t_fall)
+        if enable is not None:
+            st.enable_control(1.0 if enable else 0.0)
+        self._add(st)
+        return DriverHandle(st, self.block)
+
     def switch(self, a, b, r_on, r_off=0.0, t_ramp=1e-9, init=0):
         """Analog switch a-b (see :class:`quirket.core.elements.Switch`): ``handle.set(1)``
         closes it, ``handle.set(0)`` opens it, ramping over ``t_ramp``. ``r_off`` 0: open is

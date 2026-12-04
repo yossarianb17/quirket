@@ -643,6 +643,123 @@ class SwitchedStage(Element):
         ]
 
 
+class IVTable:
+    """A tabulated current ``i(v)``: linear between rows, extended linearly past both ends with
+    the end segments' slopes. ``(i, di/dv) = table(v)``."""
+
+    def __init__(self, v, i):
+        self.v = np.asarray(v, dtype=float)
+        self.i = np.asarray(i, dtype=float)
+        if self.v.size == 1:
+            self.v = np.array([self.v[0], self.v[0] + 1.0])
+            self.i = np.array([self.i[0], self.i[0]])
+        self.slope = np.diff(self.i) / np.diff(self.v)
+
+    def __call__(self, v: float) -> tuple[float, float]:
+        k = int(np.searchsorted(self.v, v, side="right")) - 1
+        k = min(max(k, 0), self.slope.size - 1)
+        g = float(self.slope[k])
+        return float(self.i[k] + g * (v - self.v[k])), g
+
+    def spice(self, arg: str) -> str:
+        pts = ", ".join(f"{a:.9g}, {b:.9g}" for a, b in zip(self.v, self.i, strict=True))
+        return f"pwl({arg}, {pts})"
+
+
+class TableStage(SwitchedStage):
+    """Behavioural I/O buffer from I-V tables (IBIS): between ``hi`` (pull-up reference),
+    ``out`` (the pad) and ``lo`` (pull-down reference), the current into the pad is::
+
+        ku(t) Ipu(V_hi - V_out) + kd(t) Ipd(V_out - V_lo) + Ipc(V_hi - V_out) + Igc(V_out - V_lo)
+
+    with ``ku = s e`` and ``kd = (1 - s) e``: ``s(t)`` the switching control a digital input
+    ramps over ``t_ramp`` (as :class:`SwitchedStage`), ``e(t)`` the output enable. The clamp
+    tables always conduct; a missing table is no current. Currents are into the pad, the IBIS
+    sign. In SPICE: B sources with ``pwl()`` of the pad voltage, scaled by the control node.
+    """
+
+    nonlinear = True
+    has_rhs = True  # rhs(t) is the first call of every solve: it records the solve's time
+
+    def __init__(self, name, hi, out, lo, pullup=None, pulldown=None, power_clamp=None,
+                 gnd_clamp=None, t_ramp=1e-9, s0=0.0):
+        Element.__init__(self, name, [hi, out, lo])
+        self.pu, self.pd, self.pc, self.gc = pullup, pulldown, power_clamp, gnd_clamp
+        self.t_ramp = self.t_rise = float(t_ramp)
+        self.s = PWL([(0.0, s0)])
+        self.e = None
+        self.started = False
+        self._t = 0.0
+
+    t_fall = None  # falling-edge ramp time; None: t_ramp both ways
+
+    def command(self, level: float, t_start: float):
+        """Ramp s(t) to ``level`` from ``t_start``: over ``t_ramp`` rising, ``t_fall`` falling."""
+        rise = float(level) >= self.s(t_start)
+        self.t_ramp = self.t_rise if rise or self.t_fall is None else self.t_fall
+        self._ramp("s", level, t_start)
+
+    def rhs(self, t, b):
+        self._t = t
+
+    def rhs_dc(self, b):
+        self._t = 0.0
+
+    def stamp_tv(self, t, G):
+        pass
+
+    def currents(self, v_hi, v_out, v_lo, t):
+        """(current pad -> lo, d/dV_out-V_lo, current pad -> hi, d/dV_out-V_hi) at time t."""
+        s = self.s(t)
+        e = 1.0 if self.e is None else self.e(t)
+        u, d = v_hi - v_out, v_out - v_lo
+        i_lo = g_lo = i_hi = g_hi = 0.0
+        for tab, k in ((self.pd, (1.0 - s) * e), (self.gc, 1.0)):
+            if tab is not None and k:
+                i, g = tab(d)
+                i_lo += k * i
+                g_lo += k * g
+        for tab, k in ((self.pu, s * e), (self.pc, 1.0)):
+            if tab is not None and k:
+                i, g = tab(u)
+                i_hi += k * i
+                g_hi -= k * g  # d/d(V_out - V_hi) of i(V_hi - V_out)
+        return i_lo, g_lo, i_hi, g_hi
+
+    def stamp_nl(self, x, G, f, x_old=None):
+        hi, out, lo = self.ix
+        v_hi, v_out, v_lo = _v(x, hi), _v(x, out), _v(x, lo)
+        i_lo, g_lo, i_hi, g_hi = self.currents(v_hi, v_out, v_lo, self._t)
+        for other, i, g, v in ((lo, i_lo, g_lo, v_out - v_lo), (hi, i_hi, g_hi, v_out - v_hi)):
+            g += 1e-12
+            ieq = i - g * v
+            G.conductance(out, other, g)
+            if out >= 0:
+                f[out] += ieq
+            if other >= 0:
+                f[other] -= ieq
+
+    def spice(self, nm):
+        hi, out, lo = (nm(n) for n in self.nodes)
+        base = "".join(ch if ch.isalnum() else "_" for ch in self.name)
+        ctl = "s_" + base
+        lines = [f"V{self.name}_s {ctl} 0 {self.s.spice()}"]
+        en = ""
+        if self.e is not None:
+            lines.append(f"V{self.name}_e e_{base} 0 {self.e.spice()}")
+            en = f"*V(e_{base})"
+        u, d = f"V({hi},{out})", f"V({out},{lo})"
+        if self.pd is not None:
+            lines.append(f"B{self.name}_pd {out} {lo} I=(1-V({ctl})){en}*{self.pd.spice(d)}")
+        if self.gc is not None:
+            lines.append(f"B{self.name}_gc {out} {lo} I={self.gc.spice(d)}")
+        if self.pu is not None:
+            lines.append(f"B{self.name}_pu {out} {hi} I=V({ctl}){en}*{self.pu.spice(u)}")
+        if self.pc is not None:
+            lines.append(f"B{self.name}_pc {out} {hi} I={self.pc.spice(u)}")
+        return lines
+
+
 class Switch(SwitchedStage):
     """Analog switch between ``a`` and ``b``: conductance g_off + (g_on - g_off) s(t), with s(t)
     the piecewise-linear control (0 open, 1 closed) a digital input sets through
