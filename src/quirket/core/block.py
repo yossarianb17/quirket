@@ -124,6 +124,19 @@ class BoundPin:
         return kernel.level(self.net)
 
 
+CONFIDENCE = {
+    "measured": "fitted to a measurement of this part or design",
+    "maker model": "the maker's own SPICE or S-parameter model",
+    "datasheet typ": "typical figures from the datasheet",
+    "fitted": "free parameters fitted to datasheet curves or tables",
+    "bounds": "datasheet limits only: results are bounds, run at the corners",
+    "corners": "a corner of a datasheet range, chosen by the bench",
+    "physics": "from geometry and material data, no part datasheet",
+    "assumed": "no source: a stated assumption, results are indicative only",
+}
+"""Model confidence, strongest first. A result inherits the weakest confidence on its path."""
+
+
 class Block:
     """Base class for every part.
 
@@ -133,9 +146,18 @@ class Block:
     ``category``: what the part is (``"switch"``, ``"filter"``, ``"ic"``, ...; the ids in
     ``quirket.app.model.TYPES``), for how the app draws and groups it. Left empty, the app works it
     out from the class name and the reference designator.
+
+    ``confidence``: how far the model can be trusted, one of :data:`CONFIDENCE` (``""``: not
+    stated). A block whose figures depend on its parameters (a corner, a fitted value) says so
+    in :meth:`trust`.
     """
 
     category: str = ""
+    confidence: str = ""
+
+    def trust(self) -> str:
+        """This instance's confidence (see :data:`CONFIDENCE`); the class's by default."""
+        return type(self).confidence
 
     def __init__(self, name: str, **kwargs):
         self.name = name

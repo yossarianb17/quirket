@@ -63,6 +63,12 @@ def cmd_import(a) -> int:
         nl = read_netlist(src) if src.suffix == ".net" else read_project(src)
         _, rows = build_circuit(nl, default_rules())
     print(report_table(rows))
+    sheets = getattr(pr, "notes", {}).get("sheets", {}) if toml is not None and toml.exists() else {}
+    if sheets:
+        print("\nNotes on the schematic (text in no field: windings, bias points, measurements):")
+        for sheet, notes in sorted(sheets.items()):
+            for text, ref in notes:
+                print(f"  {sheet}: {text!r}" + (f" (beside {ref})" if ref else ""))
     mapped = sum(1 for r in rows if r.blocks)
     silent = [r.ref for r in rows if not r.blocks and not r.flag]
     print(f"\n{len(rows)} parts: {mapped} mapped, {len(rows) - mapped} flagged"

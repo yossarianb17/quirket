@@ -14,6 +14,9 @@ Sources:
   PU10211EJ01V0DS (Jan 2003). SOT-89: 1 B, 2 C, 3 E (2SC3357 sheet Rev:2022A2).
 - BSS138: onsemi BSS138L/D Rev. 2 (Sept 2023). SOT-23: 1 G, 2 S, 3 D.
 - Si2369DS: Vishay 62865, S13-1663-Rev. A (29-Jul-13). SOT-23: 1 G, 2 S, 3 D.
+- MMBFJ310: onsemi MMBFJ309LT1/D Rev. 7 (October 2013). SOT-23: 1 D, 2 S, 3 G.
+- BAT54: Diodes Incorporated (Zetex) BAT54 SPICE model v1.0 (25/04/00, diodes.com); limits
+  DS11005 Rev. 30-2. SOT-23: 1 A, 3 K.
 """
 
 from __future__ import annotations
@@ -126,3 +129,73 @@ class SI2369DS(_MOS):
     D = Analog(number="3")
     CARD: ClassVar[dict] = {"VTO": -1.85, "KP": 28.3, "LAMBDA": 0.0, "RD": 0.0197, "RG": 7.7, "CGSO": 1165e-12,
                 "CGDO": 130e-12, "CBD": 20e-12, "MJ": 0.0, "IS": 1.6e-13}
+
+
+class _JFET(Block):
+    category = "transistor"
+    polarity = 1
+    CARD: ClassVar[dict] = {}
+
+    card = Param(None, "", "model card overrides, {NAME: value}")
+
+    def build(self, b):
+        card = dict(self.CARD)
+        card.update({k.upper(): v for k, v in (self.card or {}).items()})
+        self.j = b.jfet(self.D, self.G, self.S, polarity=self.polarity, name=f"{self.name}.J",
+                        **card)
+
+
+# J310 square-law points inside every limit of MMBFJ309LT1/D Rev. 7 (IDSS 24-60 mA, VGS(off)
+# -2 to -6.5 V, |Yfs| 8-18 mS at 10 mA): the sheet gives no typical values
+J310_CORNERS = {
+    "typ": (38e-3, -3.25),   # IDSS the geometric mean of 24 and 60 mA; |Yfs| 12 mS at 10 mA
+    "low": (24e-3, -2.0),    # IDSS min, VGS(off) at its least negative: |Yfs| 15.5 mS
+    "high": (60e-3, -6.1),   # IDSS max; VGS(off) where |Yfs| is its 8 mS minimum
+}
+
+
+class MMBFJ310(_JFET):
+    """N-channel JFET (VHF/UHF amplifier), SOT-23 (1 D, 2 S, 3 G). MMBFJ309LT1/D Rev. 7 gives
+    limits only (IDSS 24-60 mA, VGS(off) -2 to -6.5 V, |Yfs| 8-18 mS at 10 mA, Ciss 5 pF max,
+    Crss 2.5 pF max at VGS -10 V). ``corner`` picks a level-1 card from
+    :data:`J310_CORNERS` (BETA = IDSS / VTO^2): ``typ`` (the middle of the ranges), ``low``
+    or ``high``; a test that depends on the JFET reports all three. Capacitances are the
+    maxima, scaled to zero bias with PB 1 V, M 0.5 (CGD 2.5 pF and CGS 2.5 pF at -10 V give
+    8.3 pF each at 0 V). LAMBDA 0 (no output conductance figure); IS 1e-14 A (the gate's
+    forward current is not specified)."""
+    confidence = "corners"
+
+    D = Analog(number="1")
+    S = Analog(number="2")
+    G = Analog(number="3")
+    corner = Param("typ", "", "typ, low or high (see J310_CORNERS)")
+
+    def build(self, b):
+        idss, vto = J310_CORNERS[str(self.corner)]
+        c0 = 2.5e-12 * (1 + 10 / 1.0) ** 0.5
+        self.CARD = {"VTO": vto, "BETA": idss / vto**2, "LAMBDA": 0.0, "CGS": c0, "CGD": c0,
+                     "PB": 1.0, "M": 0.5, "IS": 1e-14}
+        super().build(b)
+
+
+class BAT54(Block):
+    """Schottky diode, SOT-23 (1 anode, 3 cathode; 2 not connected). The maker's SPICE model
+    (Zetex BAT54 v1.0, 25/04/00, from diodes.com) as given: IS 649 nA, N 1.04, RS 2.09 ohm,
+    IKF 20 mA, CJO 12.4 pF, M 0.381, VJ 0.391 V, BV 50 V, IBV 100 uA, ISR 431 nA, NR 4.99
+    (XTI, EG: no effect at 27 C). Data sheet DS11005 Rev. 30-2 maxima to compare: VF 320 mV at
+    1 mA, 400 mV at 10 mA, 800 mV at 100 mA; CT 10 pF at 1 V; trr 5 ns (no TT in the card)."""
+    confidence = "maker model"
+
+    category = "diode"
+    A = Analog(number="1")
+    K = Analog(number="3")
+    CARD: ClassVar[dict] = {"IS": 649e-9, "N": 1.04, "RS": 2.09, "IKF": 20e-3, "XTI": 2, "EG": 0.58,
+                            "CJO": 12.4e-12, "M": 0.381, "VJ": 0.391, "BV": 50, "IBV": 100e-6,
+                            "ISR": 431e-9, "NR": 4.99}
+
+    card = Param(None, "", "model card overrides, {NAME: value}")
+
+    def build(self, b):
+        card = dict(self.CARD)
+        card.update({k.upper(): v for k, v in (self.card or {}).items()})
+        self.d = b.junction_diode(self.A, self.K, name=f"{self.name}.D", **card)

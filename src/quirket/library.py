@@ -184,6 +184,19 @@ for _name, _pats, _mod, _cls, _desc in (
      "Microchip 64-Kbit I2C EEPROM, SOT-23-5 (DS20005772C)"),
     ("AS169-73", ["AS169-73*"], "skyworks", "AS169_73",
      "SPDT GaAs switch, SOT-23-6; switches from insertion loss and isolation (11/99A)"),
+    ("MMBFJ310", ["MMBFJ310*", "SMMBFJ310*"], "discretes", "MMBFJ310",
+     ("N-JFET VHF/UHF, SOT-23 (1 D, 2 S, 3 G); level-1 card at typ / low / high corners "
+      "inside the limits of MMBFJ309LT1/D Rev. 7 (no typical values published)")),
+    ("BAT54", ["BAT54", "BAT54-7*", "BAT54-7-F"], "discretes", "BAT54",
+     "Schottky diode, SOT-23 (1 A, 3 K); Diodes Inc. (Zetex) SPICE model v1.0"),
+    ("ADE-1", ["ADE-1", "ADE-1+"], "minicircuits", "ADE1",
+     "Mini-Circuits level 7 double-balanced mixer; diode ring fitted to its conversion loss"),
+    ("LMC6482", ["LMC6482*"], "ti", "LMC6482",
+     "TI dual CMOS rail-to-rail op-amp, SOIC-8; behavioural (SNOS674J)"),
+    ("LM380", ["LM380*"], "ti", "LM380",
+     "TI 2.5 W audio power amplifier, 14-pin PDIP; behavioural (SNAS546C)"),
+    ("DG449", ["DG449*"], "vishay", "DG449",
+     "Vishay SPDT analog switch, SOT23-8 (73897 Rev. B)"),
 ):
     register(Part(_name, _pats, _bind(_mod, _cls), _desc, aliases=[f"{_mod}.{_name}"]))
 
@@ -220,6 +233,18 @@ register(Part("AirCoil", [], lambda ref, pins, **kw: [AirCoil(ref, pins.get("1")
 register(Part("ToroidCoil", [], lambda ref, pins, **kw: [ToroidCoil(ref, pins.get("1"), pins.get("2"), **kw)],
               "wire on a toroid core of datasheet AL (turns, core size, wire)",
               aliases=["coils.ToroidCoil"]))
+
+
+# crystals and crystal filters: the part number does not give the motional figures, so a
+# project picks them with [blocks] Y1 = { part = "Crystal", params = { f = ..., cm = ... } }
+register(Part("Crystal", [], lambda ref, pins, **kw: bind_by_number(
+    __import__("quirket.parts.crystals", fromlist=["Crystal"]).Crystal, ref, pins, **kw),
+    "quartz crystal, Butterworth-Van Dyke (f, cl, cm, rm, c0)", aliases=["crystals.Crystal"]))
+register(Part("CoupledResonatorFilter", [], lambda ref, pins, **kw: bind_by_number(
+    __import__("quirket.parts.crystals", fromlist=["CoupledResonatorFilter"]).CoupledResonatorFilter,
+    ref, pins, **kw),
+    "two-pole monolithic crystal filter from its data sheet (f0, bw, loss, termination)",
+    aliases=["crystals.CoupledResonatorFilter", "MCF2"]))
 
 
 # ---------------------------------------------------------------------------------------------

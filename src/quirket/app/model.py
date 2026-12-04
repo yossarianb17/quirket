@@ -317,11 +317,13 @@ def _board_from_project(name, pr, circuit, classes, prefix=""):
                 continue
             classes.setdefault(_cls_name(blk), type(blk))
             subs.append({"name": b, "cls": _cls_name(blk), "nets": _strip(blk._nets, prefix),
-                         "params": {k: _jsonable(v) for k, v in blk._params.items()}})
+                         "params": {k: _jsonable(v) for k, v in blk._params.items()},
+                         "confidence": blk.trust()})
         parts.append({"ref": row.ref, "value": comp.value, "footprint": comp.footprint.split(":")[-1],
                       "mpn": comp.fields.get("MPN", ""), "datasheet": comp.fields.get("Datasheet", ""),
                       "pins": {k: net_name(v) or "" for k, v in comp.pins.items()},
                       "rule": row.rule, "flag": row.flag, "kind": part_kind(row), "blocks": subs,
+                      "notes": list(getattr(row, "notes", []) or []),
                       "type": component_type(row.ref, [x["cls"] for x in subs],
                                              [getattr(classes.get(x["cls"]), "category", "") for x in subs]),
                       "origin": "schematic",

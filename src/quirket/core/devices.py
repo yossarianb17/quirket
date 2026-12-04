@@ -1,5 +1,5 @@
-"""Semiconductor devices at the SPICE model level: bipolar transistor (Gummel-Poon) and MOSFET
-(level 1), with nonlinear junction and diffusion charge.
+"""Semiconductor devices at the SPICE model level: bipolar transistor (Gummel-Poon), MOSFET
+(level 1), JFET (level 1) and junction diode, with nonlinear junction and diffusion charge.
 
 Each follows ngspice's equations for the parameters it accepts, so a part's vendor model card
 runs the same in Quirket and in ngspice; a card's parameters this module does not model are
@@ -454,6 +454,258 @@ class MOSFET(Element):
         return [f".model {self._mname()} {kind}(LEVEL=1 {body})"]
 
 
+JFET_DEFAULTS = {
+    "vto": -2.0, "beta": 1e-4, "lambda": 0.0, "rd": 0.0, "rs": 0.0,
+    "cgs": 0.0, "cgd": 0.0, "pb": 1.0, "is": 1e-14, "n": 1.0, "fc": 0.5, "m": 0.5,
+}
+# accepted at their no-effect value only (B: ngspice's doping-tail term, 1 = square law)
+JFET_NEUTRAL = {"b": 1.0, "kf": 0.0, "af": 1.0, "betatce": 0.0, "vtotc": 0.0, "xti": None,
+                "tnom": None}
+
+
+class JFET(Element):
+    """Junction FET, SPICE level 1 (Shichman-Hodges, ngspice ``jfet`` with B = 1): drain
+    current BETA (1 + LAMBDA vds) (2 vgst - vds) vds in the linear region and
+    BETA (1 + LAMBDA vds) vgst^2 in saturation (vgst = vgs - VTO, so IDSS = BETA VTO^2),
+    symmetric in drain and source; gate-source and gate-drain junctions (IS, N) with
+    depletion charge (CGS, CGD at zero bias, PB, M, FC); series RD, RS to internal nodes.
+    ``polarity`` +1 N-channel, -1 P-channel; VTO is negative for both (depletion), as in SPICE.
+
+    Nodes: d, g, s and the internal di, si.
+    """
+
+    nonlinear = True
+    has_charge = True
+
+    def __init__(self, name, d, g, s, di, si, polarity=1, **params):
+        super().__init__(name, [d, g, s, di, si])
+        self.pol = 1 if polarity >= 0 else -1
+        card = dict(params)
+        for k in list(card):
+            neutral = JFET_NEUTRAL.get(k.lower(), "absent")
+            if neutral == "absent":
+                continue
+            v = card.pop(k)
+            if neutral is not None and float(v) != neutral:
+                raise Unsupported(f"JFET {name}: {k.upper()}={v} is not modelled")
+        self.p = _card(card, JFET_DEFAULTS, f"JFET {name}")
+        self.nvt = self.p["n"] * VT
+        self.vcrit = self.nvt * math.log(self.nvt / (math.sqrt(2) * self.p["is"]))
+        self.vgs = self.vgd = 0.0
+        self.limited = False
+
+    def stamp_static(self, G, C):
+        d, _g, s, di, si = self.ix
+        for r, a, k in ((self.p["rd"], d, di), (self.p["rs"], s, si)):
+            if r > 0:
+                G.conductance(a, k, 1.0 / r)
+
+    def channel(self, vgs, vgd):
+        """Drain current (into the internal drain, N-channel sense) and its derivatives
+        (d/dvgs, d/dvgd) for junction voltages ``vgs``, ``vgd`` (ngspice ``jfetload``, B = 1)."""
+        p = self.p
+        vds = vgs - vgd
+        if vds >= 0.0:  # normal mode
+            vgst = vgs - p["vto"]
+            if vgst <= 0.0:
+                return 0.0, 0.0, 0.0
+            betap = p["beta"] * (1.0 + p["lambda"] * vds)
+            if vgst >= vds:  # linear
+                cd = betap * vds * (2.0 * vgst - vds)
+                gm = 2.0 * betap * vds
+                gds = betap * 2.0 * (vgst - vds) + p["beta"] * p["lambda"] * vds * (2.0 * vgst - vds)
+            else:
+                cd = betap * vgst * vgst
+                gm = 2.0 * betap * vgst
+                gds = p["beta"] * p["lambda"] * vgst * vgst
+            # vds = vgs - vgd: d/dvgs = gm + gds, d/dvgd = -gds
+            return cd, gm + gds, -gds
+        # inverse mode: the drain acts as source
+        cd, dvgd, dvgs = self.channel(vgd, vgs)
+        return -cd, -dvgs, -dvgd
+
+    def _volts(self, x):
+        _d, g, _s, di, si = self.ix
+        s_ = self.pol
+        return s_ * (_v(x, g) - _v(x, si)), s_ * (_v(x, g) - _v(x, di))
+
+    def stamp_nl(self, x, G, f, x_old=None):
+        s_ = self.pol
+        _d, g, _s, di, si = self.ix
+        vgs_raw, vgd_raw = self._volts(x)
+        vgs = pnjlim(vgs_raw, self.vgs, self.nvt, self.vcrit)
+        vgd = pnjlim(vgd_raw, self.vgd, self.nvt, self.vcrit)
+        self.limited = (abs(vgs - vgs_raw) > 1e-9 + 1e-6 * abs(vgs_raw)
+                        or abs(vgd - vgd_raw) > 1e-9 + 1e-6 * abs(vgd_raw))
+        self.vgs, self.vgd = vgs, vgd
+        ig_s, ggs = _junction(vgs, self.p["is"], self.nvt)
+        ig_d, ggd = _junction(vgd, self.p["is"], self.nvt)
+        cd, dvgs, dvgd = self.channel(vgs, vgd)
+        # currents into (di, g, si), N sense; vgs = vg - vsi, vgd = vg - vdi
+        # into di: cd - ig_d; into g: ig_s + ig_d; into si: -cd - ig_s
+        jd = [-(dvgd - ggd), dvgs + dvgd - ggd, -dvgs]  # d(cd - ig_d)/d(vdi, vg, vsi)
+        jg = [-ggd, ggs + ggd, -ggs]
+        js = [-(jd[k] + jg[k]) for k in range(3)]
+        vg = _v(x, g)
+        vlin = [vg - s_ * vgd, vg, vg - s_ * vgs]
+        cur = [s_ * (cd - ig_d), s_ * (ig_s + ig_d), s_ * (-cd - ig_s)]
+        _stamp_terminals([di, g, si], cur, [jd, jg, js], vlin, G, f)
+
+    def stamp_q(self, x, Cq, q):
+        p = self.p
+        s_ = self.pol
+        _d, g, _s, di, si = self.ix
+        vgs, vgd = self._volts(x)
+        for cj, node, v in ((p["cgs"], si, vgs), (p["cgd"], di, vgd)):
+            if cj:
+                qj, cc = depletion(v, cj, p["pb"], p["m"], p["fc"])
+                _stamp_charges([g, node], [s_ * qj, -s_ * qj], [[cc, -cc], [-cc, cc]], Cq, q)
+
+    def _mname(self):
+        return "J_" + "".join(ch if ch.isalnum() else "_" for ch in self.name)
+
+    def spice(self, nm):
+        d, g, s = self.nodes[:3]
+        return [f"J{self.name} {nm(d)} {nm(g)} {nm(s)} {self._mname()}"]
+
+    def spice_models(self):
+        kind = "NJF" if self.pol > 0 else "PJF"
+        # ngspice's JFET has no emission coefficient: N is written only when it is not 1
+        body = " ".join(f"{k.upper()}={v:.6g}" for k, v in self.p.items()
+                        if k != "n" or v != 1.0)
+        return [f".model {self._mname()} {kind}(LEVEL=1 {body})"]
+
+
+DIODE_DEFAULTS = {"is": 1e-14, "n": 1.0, "rs": 0.0, "cjo": 0.0, "vj": 1.0, "m": 0.5, "fc": 0.5,
+                  "tt": 0.0, "ikf": 0.0, "isr": 0.0, "nr": 2.0, "bv": 0.0, "ibv": 1e-3,
+                  "nbv": 0.0}
+DIODE_NEUTRAL = {"xti": None, "eg": None, "kf": 0.0, "af": 1.0, "tnom": None}
+
+
+def breakdown_voltage(bv, ibv, i_s, nbv_vt):
+    """ngspice ``diotemp``: the junction voltage where the reverse breakdown current reaches
+    IBV, so the breakdown exponential joins the reverse current."""
+    if ibv < i_s * bv / VT:
+        return bv
+    xbv = bv - nbv_vt * math.log(1 + ibv / i_s)
+    for _ in range(25):
+        xbv = bv - nbv_vt * math.log(ibv / i_s + 1 - xbv / VT)
+        xcbv = i_s * (math.exp((bv - xbv) / nbv_vt) - 1 + xbv / VT)
+        if abs(xcbv - ibv) <= 1e-3 * ibv:
+            break
+    return xbv
+
+
+class JunctionDiode(Element):
+    """Diode, SPICE level 1 (ngspice ``dio`` at its nominal temperature): Shockley current
+    (IS, N) with the cubic reverse tail below -3 N Vt, recombination current (ISR, NR, shaped
+    by VJ and M), high-injection knee IKF, reverse breakdown (BV, IBV, NBV), GMIN; series RS to
+    an internal anode; depletion charge (CJO, VJ, M, FC) and diffusion charge TT x current.
+    A vendor card runs unchanged; parameters it does not model are refused by name.
+
+    Nodes: a, k and the internal ai (= a when RS is 0).
+    """
+
+    nonlinear = True
+    has_charge = True
+
+    def __init__(self, name, a, k, ai, **params):
+        super().__init__(name, [a, k, ai])
+        card = {("cjo" if key.lower() == "cj0" else key.lower()): v for key, v in params.items()}
+        for key in list(card):
+            neutral = DIODE_NEUTRAL.get(key, "absent")
+            if neutral == "absent":
+                continue
+            v = card.pop(key)
+            if neutral is not None and float(v) != neutral:
+                raise Unsupported(f"diode {name}: {key.upper()}={v} is not modelled")
+        self.given = set(card)
+        self.p = _card(card, DIODE_DEFAULTS, f"diode {name}")
+        p = self.p
+        self.vte = p["n"] * VT
+        self.vtr = p["nr"] * VT
+        self.vtb = (p["nbv"] or p["n"]) * VT
+        self.vcrit = self.vte * math.log(self.vte / (math.sqrt(2) * p["is"]))
+        self.xbv = breakdown_voltage(p["bv"], p["ibv"], p["is"], self.vtb) if p["bv"] else 0.0
+        self.vd = 0.0
+        self.limited = False
+
+    def current(self, vd):
+        """Junction current (anode to cathode, GMIN excluded) and its conductance."""
+        p, vte, i_s = self.p, self.vte, self.p["is"]
+        if vd >= -3 * vte:
+            evd = math.exp(min(vd / vte, 200.0))
+            cd, gd = i_s * (evd - 1), i_s * evd / vte
+            if p["isr"]:
+                er = math.exp(min(vd / self.vtr, 200.0))
+                cr, gr = p["isr"] * (er - 1), p["isr"] * er / self.vtr
+                t1 = (1 - vd / p["vj"]) ** 2 + 0.005
+                fac = t1 ** (p["m"] / 2)
+                dfac = -p["m"] * (1 - vd / p["vj"]) / p["vj"] * t1 ** (p["m"] / 2 - 1)
+                cd, gd = cd + cr * fac, gd + gr * fac + cr * dfac
+            if p["ikf"] and cd > 1e-18:
+                sq = math.sqrt(cd / p["ikf"])
+                gd = ((1 + sq) * gd - cd * gd / (2 * sq * p["ikf"])) / (1 + 2 * sq + cd / p["ikf"])
+                cd = cd / (1 + sq)
+            return cd, gd
+        rec = 0.0
+        if p["isr"]:
+            v3 = -3 * vte
+            rec = (((1 - v3 / p["vj"]) ** 2 + 0.005) ** (p["m"] / 2)
+                   * p["isr"] * (math.exp(v3 / self.vtr) - 1))
+        if not p["bv"] or vd >= -self.xbv:
+            arg = (3 * vte / (vd * math.e)) ** 3
+            return -i_s * (1 + arg) + rec, i_s * 3 * arg / vd
+        ev = math.exp(min(-(self.xbv + vd) / self.vtb, 200.0))
+        return -i_s * ev + rec, i_s * ev / self.vtb
+
+    def _limit(self, v_raw):
+        p = self.p
+        if p["bv"] and v_raw < min(0.0, -self.xbv + 10 * self.vtb):
+            vt = -(v_raw + self.xbv)
+            vt = pnjlim(vt, -(self.vd + self.xbv), self.vtb, self.vcrit)
+            return -(vt + self.xbv)
+        return pnjlim(v_raw, self.vd, self.vte, self.vcrit)
+
+    def stamp_static(self, G, C):
+        a, _k, ai = self.ix
+        if self.p["rs"] > 0:
+            G.conductance(a, ai, 1.0 / self.p["rs"])
+
+    def stamp_nl(self, x, G, f, x_old=None):
+        _a, k, ai = self.ix
+        v_raw = _v(x, ai) - _v(x, k)
+        vd = self._limit(v_raw)
+        self.limited = abs(vd - v_raw) > 1e-9 + 1e-6 * abs(v_raw)
+        self.vd = vd
+        i, g = self.current(vd)
+        i, g = i + GMIN * vd, g + GMIN
+        vk = _v(x, k)
+        _stamp_terminals([ai, k], [i, -i], [[g, -g], [-g, g]], [vk + vd, vk], G, f)
+
+    def stamp_q(self, x, Cq, q):
+        p = self.p
+        _a, k, ai = self.ix
+        vd = _v(x, ai) - _v(x, k)
+        qd, cd = depletion(vd, p["cjo"], p["vj"], p["m"], p["fc"])
+        if p["tt"]:
+            i, g = self.current(vd)
+            qd += p["tt"] * i
+            cd += p["tt"] * g
+        if qd or cd:
+            _stamp_charges([ai, k], [qd, -qd], [[cd, -cd], [-cd, cd]], Cq, q)
+
+    def _mname(self):
+        return "D_" + "".join(ch if ch.isalnum() else "_" for ch in self.name)
+
+    def spice(self, nm):
+        return [f"D{self.name} {nm(self.nodes[0])} {nm(self.nodes[1])} {self._mname()}"]
+
+    def spice_models(self):
+        body = " ".join(f"{k.upper()}={v:.6g}" for k, v in self.p.items()
+                        if k in self.given or k in ("is", "n"))
+        return [f".model {self._mname()} D({body})"]
+
 def ids_level1(vgs, vds, vto, kp, lam=0.0):
     """Level-1 drain current for vds >= 0 (N-channel sign convention); a helper for fits."""
     vov = vgs - vto
@@ -464,4 +716,4 @@ def ids_level1(vgs, vds, vto, kp, lam=0.0):
     return kp / 2 * vov * vov * (1 + lam * vds)
 
 
-__all__ = ["BJT", "MOSFET", "Unsupported", "depletion", "ids_level1", "np"]
+__all__ = ["BJT", "JFET", "MOSFET", "JunctionDiode", "Unsupported", "depletion", "ids_level1", "np"]

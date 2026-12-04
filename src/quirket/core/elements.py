@@ -286,6 +286,101 @@ class CoupledInductors(Element):
         return out
 
 
+class SeriesRLC(Element):
+    """R, L and C in series between a and b, with no internal node: branch current i and the
+    capacitor voltage u are its unknowns (v_a - v_b = R i + L di/dt + u, C du/dt = i). A
+    high-Q arm (a crystal's motional branch) has internal node voltages Q times its terminal
+    voltage, so a node leak there (GMIN) would load it; as branch unknowns they carry none.
+    ``c`` 0 leaves the capacitor out (u held at 0)."""
+
+    n_branch = 2
+
+    def __init__(self, name, a, b, r, ind, c):
+        super().__init__(name, [a, b])
+        self.r, self.l, self.c = float(r), float(ind), float(c)
+
+    def bind(self, index, first_branch):
+        super().bind(index, first_branch)
+        self.lte_branches = tuple(self.br)
+
+    def stamp_static(self, G, C):
+        a, b = self.ix
+        k, ku = self.br
+        G.add(a, k, 1.0)
+        G.add(b, k, -1.0)
+        G.add(k, a, 1.0)
+        G.add(k, b, -1.0)
+        G.add(k, k, -self.r)
+        C.add(k, k, -self.l)
+        G.add(k, ku, -1.0)
+        if self.c:
+            G.add(ku, k, 1.0)
+            C.add(ku, ku, -self.c)
+        else:
+            G.add(ku, ku, 1.0)
+
+    def spice(self, nm):
+        import re
+
+        base = re.sub(r"[^A-Za-z0-9_]", "_", self.name)
+        a, b = nm(self.nodes[0]), nm(self.nodes[1])
+        m1, m2 = f"{base}_m1", f"{base}_m2"
+        return [f"L{base} {a} {m1} {self.l:.15g}",
+                f"R{base} {m1} {m2} {self.r:.15g}",
+                (f"C{base} {m2} {b} {self.c:.15g}" if self.c else f"V{base} {m2} {b} 0")]
+
+
+class IdealTransformer(Element):
+    """Ideal transformer: windings ``pairs[i] = (dot, end)`` with ``turns[i]``. Every winding
+    has the same volts per turn, v_i / n_i = v_0 / n_0, and the ampere-turns sum to zero
+    (sum n_i i_i = 0, currents into the dot ends). No magnetising current or leakage: a block
+    adds those as ordinary elements. Windings are DC-isolated from each other.
+
+    Each winding after the first carries a branch current; the first's is minus the others'
+    ampere-turns. SPICE: a voltage-controlled source per winding with a current-controlled
+    source back into the first.
+    """
+
+    def __init__(self, name, pairs, turns):
+        if len(pairs) < 2 or len(turns) != len(pairs):
+            raise ValueError(f"{name}: an ideal transformer needs two or more windings and "
+                             f"one turns count each")
+        if any(float(t) == 0.0 for t in turns):
+            raise ValueError(f"{name}: a winding has zero turns")
+        super().__init__(name, [n_ for p in pairs for n_ in p])
+        self.n_branch = len(pairs) - 1
+        self.turns = [float(t) for t in turns]
+
+    def stamp_static(self, G, C):
+        p0, n0 = self.ix[0], self.ix[1]
+        for j, k in enumerate(self.br, start=1):
+            a = self.turns[j] / self.turns[0]
+            pj, nj = self.ix[2 * j], self.ix[2 * j + 1]
+            G.add(pj, k, 1.0)
+            G.add(nj, k, -1.0)
+            G.add(p0, k, -a)
+            G.add(n0, k, a)
+            G.add(k, pj, 1.0)
+            G.add(k, nj, -1.0)
+            G.add(k, p0, -a)
+            G.add(k, n0, a)
+
+    def spice(self, nm):
+        import re
+
+        base = re.sub(r"[^A-Za-z0-9_]", "_", self.name)
+        p0, n0 = nm(self.nodes[0]), nm(self.nodes[1])
+        out = []
+        for j in range(1, len(self.turns)):
+            a = self.turns[j] / self.turns[0]
+            pj, nj = nm(self.nodes[2 * j]), nm(self.nodes[2 * j + 1])
+            mid = f"{base}_m{j}"
+            out += [f"E{base}_{j} {pj} {mid} {p0} {n0} {a:.15g}",
+                    f"V{base}_{j} {mid} {nj} 0",
+                    f"F{base}_{j} {p0} {n0} V{base}_{j} {-a:.15g}"]
+        return out
+
+
 class VSource(Element):
     """Voltage source p-n; value is a float, a PWL, or a callable of t."""
 

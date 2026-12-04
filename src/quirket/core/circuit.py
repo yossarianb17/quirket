@@ -94,6 +94,17 @@ class Builder:
         return self._add(E.CoupledInductors(name or self._name("K"),
                                             [(self._n(a), self._n(b)) for a, b in pairs], L))
 
+    def series_rlc(self, a, b, r, ind, c, name=None):
+        """R, L, C in series with no internal node (see :class:`quirket.core.elements.SeriesRLC`)."""
+        return self._add(E.SeriesRLC(name or self._name("M"), self._n(a), self._n(b), r, ind, c))
+
+    def ideal_transformer(self, pairs, turns, name=None):
+        """Ideal transformer (see :class:`quirket.core.elements.IdealTransformer`): windings
+        ``pairs[i] = (dot, end)`` of ``turns[i]``."""
+        return self._add(E.IdealTransformer(name or self._name("X"),
+                                            [(self._n(a), self._n(b)) for a, b in pairs],
+                                            turns))
+
     def vsource(self, p, n, value, name=None):
         if isinstance(value, (list, tuple)):
             value = E.PWL(value)
@@ -138,6 +149,31 @@ class Builder:
         gi = self.node(short + "_g") if pl.get("rg", 0) > 0 else g
         si = self.node(short + "_s") if pl.get("rs", 0) > 0 else s
         return self._add(MOSFET(name, d, g, s, di, gi, si, polarity, **pl))
+
+    def jfet(self, d, g, s, polarity=1, name=None, **params):
+        """JFET, SPICE level 1 (see :class:`quirket.core.devices.JFET`); ``params`` are the
+        model card's. Internal nodes exist where RD, RS > 0."""
+        from quirket.core.devices import JFET
+
+        name = name or self._name("J")
+        short = name.split(".")[-1]
+        pl = {k.lower(): float(v) for k, v in params.items()}
+        d, g, s = self._n(d), self._n(g), self._n(s)
+        di = self.node(short + "_d") if pl.get("rd", 0) > 0 else d
+        si = self.node(short + "_s") if pl.get("rs", 0) > 0 else s
+        return self._add(JFET(name, d, g, s, di, si, polarity, **pl))
+
+    def junction_diode(self, a, k, name=None, **params):
+        """Diode from a SPICE model card (see :class:`quirket.core.devices.JunctionDiode`):
+        IS, N, RS, CJO, VJ, M, FC, TT."""
+        from quirket.core.devices import JunctionDiode
+
+        name = name or self._name("D")
+        short = name.split(".")[-1]
+        pl = {k_.lower(): float(v) for k_, v in params.items()}
+        a, k = self._n(a), self._n(k)
+        ai = self.node(short + "_a") if pl.get("rs", 0) > 0 else a
+        return self._add(JunctionDiode(name, a, k, ai, **pl))
 
     def tline(self, p1, n1, p2, n2, z0, td, name=None):
         return self._add(E.TLine(name or self._name("T"), self._n(p1), self._n(n1), self._n(p2), self._n(n2),
@@ -236,10 +272,15 @@ def floating_nets(elements) -> list[str]:
     for e in elements:
         ns = ["GND" if n in E.GROUND else n for n in e.nodes]
         nodes += ns
-        if isinstance(e, (E.Capacitor, E.ISource, E.RFPort)):
+        if isinstance(e, (E.Capacitor, E.ISource, E.RFPort)) or (
+                isinstance(e, E.SeriesRLC) and e.c):
             continue
         if isinstance(e, E.Amplifier):  # inputs draw no current: only out and the pole are held
             ns = ["GND", ns[3], ns[6]]
+        if isinstance(e, E.IdealTransformer):  # each winding is isolated from the others
+            for i in range(0, len(ns), 2):
+                parent[find(ns[i + 1])] = find(ns[i])
+            continue
         if type(e).__name__ == "MOSFET":  # the gate has no DC path to the channel
             parent[find(ns[4])] = find(ns[1])
             ns = [ns[0], ns[2], ns[3], ns[5]]
@@ -311,7 +352,9 @@ class Circuit:
         rf = set(self.rf_nets)
         # Lumped and distributed passives carry the RF domain onto their other nets (matching
         # networks, filters); sources, drivers and junctions stop it.
-        passive = (E.Resistor, E.Capacitor, E.Inductor, E.CoupledInductors, E.TLine)
+        passive = (E.Resistor, E.Capacitor, E.Inductor, E.CoupledInductors, E.IdealTransformer,
+                   E.SeriesRLC,
+                   E.TLine)
         grew = True
         while grew:
             grew = False

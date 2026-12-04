@@ -366,6 +366,22 @@ class Project:
         b = self.config.get("board", {})
         return self.root / b[key] if key in b else None
 
+    def schematic(self) -> Path | None:
+        """The root ``.kicad_sch`` beside [board] kicad or pcb, if there is one."""
+        for key in ("kicad", "pcb"):
+            f = self.file(key)
+            if f is not None and f.with_suffix(".kicad_sch").exists():
+                return f.with_suffix(".kicad_sch")
+        return None
+
+    def schematic_notes(self) -> dict:
+        """Free text on the schematic and the part each note sits beside
+        (:func:`quirket.io.kicad.schematic_notes`); empty without a KiCad 6+ schematic."""
+        from quirket.io.kicad import schematic_notes
+
+        sch = self.schematic()
+        return schematic_notes(sch) if sch else {"parts": {}, "sheets": {}}
+
     def read_netlist(self):
         src = self.file("kicad") or self.file("netlist")
         if src is None and self.config.get("board", {}).get("netlist_from_pcb") and self.file("pcb"):
@@ -446,6 +462,9 @@ class Project:
 
             netlist = split_netlist(netlist, set(lay_nets) | set(lay_power))
         circuit, self.rows = build_circuit(netlist, rules, name=name)
+        self.notes = self.schematic_notes()
+        for row in self.rows:
+            row.notes = self.notes.get("parts", {}).get(row.ref, [])
         self.layout = None
         if lay_nets or lay_power:
             from quirket.layout.netlist import apply_layout

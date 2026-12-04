@@ -21,3 +21,8 @@ page or figure), the block class that implements it, and validation status.
 - [[I2C peripherals]]: PCA9554A, MCP4725, 24CW640 (M7)
 - [[AS169-73]]: SPDT GaAs switch (M7)
 - [[Logic and regulators]]: SN74LVC1G00, NCP1117, MC78M08, ME6211 (M7)
+- [[Crystals]]: BVD crystal and two-pole crystal filter (M7)
+- [[Ferrite cores]]: Fair-Rite 43 and 67 permeability curves on wound parts (M7)
+- [[Audio and op-amps]]: op-amp macro, LMC6482, LM380, DG449 (M7)
+- [[ADE-1]]: diode-ring mixer, fitted to its conversion loss (M7)
+- [[Characterization flow]]: how to choose a model, record its confidence and characterize a board (M7)

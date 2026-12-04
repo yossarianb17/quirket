@@ -28,3 +28,20 @@ voltage-dependent capacitances.
 charge (tube 1 % of 5 V), a PNP follower (2 mV), an NMOS level shifter and a PMOS high-side
 switch (1 % of the swing). Fourth trial board, 2SC3357 stages: 1.895 V base, 1.08 V emitter, 36 mA
 against the schematic's 1.9 V / 1.2 V / 40 mA.
+
+## JFET and junction diodes (2026-12-04)
+
+- **Elements:** `JFET` (ngspice level 1, B = 1: VTO, BETA, LAMBDA, RD, RS, CGS, CGD, PB, IS,
+  N, FC, M) and `JunctionDiode` (ngspice dioload: IS, N, RS, CJO, VJ, M, FC, TT, IKF, ISR, NR,
+  BV, IBV, NBV), both with ngspice's junction limiting.
+- **MMBFJ310:** onsemi MMBFJ309LT1/D Rev 7 (Oct 2013) gives limits only: IDSS 24-60 mA,
+  VGS(off) -2 to -6.5 V, Ciss 5 pF max, Crss 2.5 pF max. The block takes `corner` = typ
+  (38 mA, -3.25 V), low (24 mA, -2.0 V) or high (60 mA, -6.1 V); a bench runs all three.
+  Confidence: corners. The Siliconix AN104 J310 row (VTO -1.22 V) disagrees with the onsemi
+  limits and is not used.
+- **BAT54:** Zetex/Diodes SPICE model v1.0 card. Checked against Diodes DS11005 Rev 30-2 VF
+  maxima (320 / 400 / 800 mV at 1 / 10 / 100 mA). Confidence: maker's card.
+
+**Validation:** `tests/test_part_types.py`: JFET against ngspice in both polarities through a
+step (1 mV) and in .ac (0.1 %); the BAT54 card through breakdown (0.3 mV) and in a 20 MHz
+detector (tube 1 mV); J310 corners land on their IDSS and VGS(off).

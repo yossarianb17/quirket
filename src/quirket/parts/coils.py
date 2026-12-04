@@ -80,6 +80,7 @@ class AirCoil(Inductor):
     """A single-layer air-cored coil wound on a former. Inductance, winding resistance at
     ``f_ac`` and self-capacitance come from the winding; ``l``, ``rs`` and ``cp``, when given,
     are not used."""
+    confidence = "physics"
 
     turns = Param(10.0, "", "number of turns")
     former_d = Param(5e-3, "m", "former (inside) diameter")
@@ -103,7 +104,13 @@ class AirCoil(Inductor):
 class ToroidCoil(Inductor):
     """Wire wound on a toroid core: L = al * turns^2, ``al`` from the core's datasheet. The
     winding resistance at ``f_ac`` comes from the turn length around the core's section.
-    ``cp`` (self-capacitance) and ``rp`` (core loss) are taken as given."""
+    ``cp`` (self-capacitance) and ``rp`` (core loss) are taken as given.
+
+    With ``material`` (a ferrite in :mod:`quirket.parts.ferrite`, e.g. ``"fair-rite 43"``)
+    the core's inductance and loss follow the material's measured complex permeability at
+    every frequency: Z = j w (al / mu_i) turns^2 (mu' - j mu''), as a fitted R-L-C network
+    (valid up to ``f_max``); ``rp`` is then not needed for core loss."""
+    confidence = "physics"
 
     al = Param(10e-9, "H", "inductance factor per turn squared (datasheet AL)")
     turns = Param(10.0, "", "number of turns")
@@ -112,6 +119,9 @@ class ToroidCoil(Inductor):
     height = Param(4.8e-3, "m", "core height")
     wire_d = Param(0.6e-3, "m", "wire diameter (bare copper)")
     f_ac = Param(10e6, "Hz", "frequency the winding resistance is taken at")
+    material = Param("", "", "ferrite core material (e.g. fair-rite 43): mu(f) from its curve")
+    mu_i = Param(0.0, "", "the material's initial permeability, the AL's (0: the material's)")
+    f_max = Param(250e6, "Hz", "highest frequency the material fit covers")
 
     def values(self) -> dict:
         n, w = float(self.turns), (float(self.od) - float(self.id)) / 2
@@ -122,7 +132,21 @@ class ToroidCoil(Inductor):
 
     def build(self, b):
         v = self.values()
-        _lossy_inductor(self, b, v["l"], v["rs"], v["cp"], self.rp)
+        if not self.material:
+            _lossy_inductor(self, b, v["l"], v["rs"], v["cp"], self.rp)
+            return
+        from quirket.parts.ferrite import material, winding
+
+        mat = material(self.material)
+        l0 = v["l"] / (float(self.mu_i) or mat.mu_i)
+        end = b.node("rs") if v["rs"] else self.b
+        winding(b, self.a, end, l0, mat, float(self.f_max), "core")
+        if v["rs"]:
+            b.resistor(end, self.b, v["rs"], name=f"{self.name}.rs")
+        if v["cp"]:
+            b.capacitor(self.a, self.b, v["cp"], name=f"{self.name}.cp")
+        if self.rp:
+            b.resistor(self.a, self.b, self.rp, name=f"{self.name}.rp")
 
 
 class Transformer(Block):
@@ -132,7 +156,14 @@ class Transformer(Block):
     ``l_pri`` and every winding pair couples by ``k``; ``r_core`` (core loss) sits across the
     primary. On a ferrite core, ``turns``, ``al``, ``mu_i`` and the material's complex
     permeability ``mu`` at ``f_core`` give both (:meth:`magnetising`). A generic part: its pins carry no
-    numbers, so a project wires them by name (``pins = { P1 = "3", ... }`` in [blocks])."""
+    numbers, so a project wires them by name (``pins = { P1 = "3", ... }`` in [blocks]).
+
+    With ``material`` (a ferrite in :mod:`quirket.parts.ferrite`) instead of ``mu`` and
+    ``f_core``, the magnetising branch follows the material's measured permeability at every
+    frequency (a fitted R-L-C chain across the primary, see :func:`~quirket.parts.ferrite.winding`)
+    and the windings are an ideal transformer; ``k`` then sets a leakage inductance of
+    (1 - k) times each winding's inductance at ``f_leak`` in series with it."""
+    confidence = "physics"
 
     category = "transformer"
 
@@ -152,6 +183,10 @@ class Transformer(Block):
     mu_i = Param(0.0, "", "core material's initial permeability (the AL's)")
     mu = Param((0.0, 0.0), "", "core material's (mu', mu'') at f_core")
     f_core = Param(0.0, "Hz", "frequency mu is given at")
+    material = Param("", "", "ferrite core material (e.g. fair-rite 43): mu(f) from its curve")
+    f_leak = Param(0.0, "Hz", "with material: frequency the leakage (1 - k) L is taken at "
+                   "(0: at f_max)")
+    f_max = Param(250e6, "Hz", "with material: highest frequency the material fit covers")
 
     def magnetising(self) -> tuple[float, float]:
         """(l_pri, r_core): from l_pri / r_core, or for a ferrite core from AL x turns^2 scaled
@@ -170,6 +205,9 @@ class Transformer(Block):
         return (z2 / xs / w if xs else math.inf), (z2 / rs if rs else 0.0)
 
     def build(self, b):
+        if self.material:
+            self._build_material(b)
+            return
         lp, rc = self.magnetising()
         n, k = float(self.ratio), float(self.k)
         if rc:
@@ -183,3 +221,33 @@ class Transformer(Block):
         m = [[ls[i] if i == j else k * math.sqrt(ls[i] * ls[j]) for j in range(len(ls))]
              for i in range(len(ls))]
         b.coupled_inductors(pairs, m)
+
+    def _build_material(self, b):
+        from quirket.parts.ferrite import material, winding
+
+        mat = material(self.material)
+        n1 = float(self.turns)
+        if not (n1 and self.al):
+            raise ValueError(f"{self.name}: material needs turns and al")
+        l0 = float(self.al) / (float(self.mu_i) or mat.mu_i) * n1 * n1
+        n = float(self.ratio)
+        if self.CT.connected:
+            ends = [(self.P1, self.P2), (self.S1, self.CT), (self.CT, self.S2)]
+            turns = [n1, n1 * n / 2, n1 * n / 2]
+        else:
+            ends = [(self.P1, self.P2), (self.S1, self.S2)]
+            turns = [n1, n1 * n]
+        k = float(self.k)
+        f_leak = float(self.f_leak) or float(self.f_max)
+        mu_hi = abs(complex(mat.mu_fit(f_leak, float(self.f_max))))
+        inner = []
+        for i, (dot, end) in enumerate(ends):
+            if k < 1.0:
+                mid = b.node(f"w{i}")
+                ll = (1 - k) * l0 / (n1 * n1) * turns[i] ** 2 * mu_hi
+                b.inductor(dot, mid, ll, name=f"{self.name}.Lk{i}")
+                inner.append((mid, end))
+            else:
+                inner.append((dot, end))
+        winding(b, inner[0][0], inner[0][1], l0, mat, float(self.f_max), "core")
+        b.ideal_transformer(inner, turns, name=f"{self.name}.X")

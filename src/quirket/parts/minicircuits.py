@@ -3,11 +3,16 @@
 GALI-39 (InGaP HBT gain block, DC-7 GHz): the die data sheet GALI-39-D+ REV. OR, M168961,
 180731, whose figures are measured on the die in an SOT-89 package (the packaged part's own
 sheet was not reachable). Model note: vault/Shared/Models/GALI-39.md.
+
+ADE-1 (level 7 double-balanced mixer, 0.5-500 MHz): Mini-Circuits ADE-1 specification and
+typical performance data (catalogue page; conversion loss at LO +4 / +7 / +10 dBm, IF 30 MHz).
+Model note: vault/Shared/Models/ADE-1.md.
 """
 
 from __future__ import annotations
 
 import math
+from typing import ClassVar
 
 from quirket.core.block import Analog, Block, Param
 
@@ -47,3 +52,52 @@ class GALI39(Block):
         b.inductor(self.OUT, dc, self.z_out / (2 * math.pi * self.f_split))
         b.resistor(dc, b.node("vd"), self.r_d)
         b.vsource(b.node("vd"), self.GND, self.vd - self.r_d * self.i_d)
+
+
+# Broadcom (Avago) HSMS-282x typical SPICE parameters, AV02-0533EN (April 14, 2010), Table 1
+HSMS282X = {"IS": 2.2e-8, "N": 1.08, "RS": 6.0, "CJO": 0.7e-12, "VJ": 0.65, "M": 0.5, "BV": 15.0,
+            "IBV": 1e-4, "EG": 0.69, "XTI": 2}
+
+
+class ADE1(Block):
+    """ADE-1 double-balanced diode-ring mixer, 6-pin (Mini-Circuits: 1 GND, 2 IF, 3 RF, 4 not
+    used, 5 GND, 6 LO).
+
+    Built as the classic ring: an LO balun (LO to ground, a centre-tapped secondary with the
+    tap grounded), an RF balun whose secondary centre tap is the IF port, and four Schottky
+    diodes in a ring between the two secondaries. Mini-Circuits does not publish the diodes or
+    transformers inside, so (model choices, stated): the diodes are a generic RF mixer
+    Schottky, the HSMS-282x card (:data:`HSMS282X`); the baluns are ideal 1:1:1 transformers
+    with magnetising inductance ``l_mag`` on each primary. Validation against the published
+    conversion loss (LO +7 dBm, 0.5-40 MHz): ``tests/test_lefty_parts.py``. Not modelled:
+    package and winding parasitics (so the upper band edge), transformer core loss.
+    Because it is built from diodes, compression, LO drive dependence, isolation from ring
+    imbalance (none: the ring is perfectly matched) and intermodulation come from the circuit.
+    """
+    confidence = "fitted"
+
+    category = "mixer"
+    GND = Analog(number="1")
+    IF = Analog(number="2")
+    RF = Analog(number="3")
+    GND2 = Analog(number="5")
+    LO = Analog(number="6")
+
+    l_mag = Param(20e-6, "H", "balun magnetising inductance (fitted to the 0.5 MHz loss)")
+    card = Param(None, "", "ring diode card overrides, {NAME: value}")
+    DIODE: ClassVar[dict] = HSMS282X
+
+    def build(self, b):
+        card = dict(self.DIODE)
+        card.update({k.upper(): v for k, v in (self.card or {}).items()})
+        a, c = b.node("lo_a"), b.node("lo_b")
+        d, e = b.node("rf_a"), b.node("rf_b")
+        lm = float(self.l_mag)
+        b.inductor(self.LO, self.GND, lm, name=f"{self.name}.Lm_lo")
+        b.ideal_transformer([(self.LO, self.GND), (a, "GND"), ("GND", c)], [1, 1, 1],
+                            name=f"{self.name}.T_lo")
+        b.inductor(self.RF, self.GND, lm, name=f"{self.name}.Lm_rf")
+        b.ideal_transformer([(self.RF, self.GND), (d, self.IF), (self.IF, e)], [1, 1, 1],
+                            name=f"{self.name}.T_rf")
+        for k, (an, ca) in enumerate(((a, d), (d, c), (c, e), (e, a))):
+            b.junction_diode(an, ca, name=f"{self.name}.D{k + 1}", **card)

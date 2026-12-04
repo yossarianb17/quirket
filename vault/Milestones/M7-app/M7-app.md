@@ -11,7 +11,7 @@ release_of_record: none yet
 ## Goal
 Quirket as a general app anyone can use: drop board files in, give every part a block, see
 the system as blocks in blocks, run tests, read results. Boards are examples
-that drive new tools and grow the block library.
+that grow the tools and block library.
 
 ## Requirements (Sam's words, dated)
 - 2026-12-01: "it should have a front facing application that let's a human appreciate the tests being performed"
@@ -32,11 +32,11 @@ that drive new tools and grow the block library.
 | A | Systems: `[[board]]` / `[[link]]`, hierarchy in runs | rev C as 9 boards = fixture run; A2b 1e-5 V (Sam) | [[Run 20261202-m7a-checks]] |
 | B, C | Shell, code editor; system view, connect by hand | parts show the mapping rule; nets, links drawn once | `tests/test_app.py` |
 | D | Tests, run library, viewer | app run = CLI run | [[Run 20261202-m7d-checks]] |
-| E | Verification tests (block or board vs a reference file), compare runs | M1 channel through the app's Verify reproduces the M1 gate (see [[App - verification]]) | [[Run 20261202-m7e-checks]] |
+| E | Verification tests (block or board vs a reference file), compare runs | app Verify reproduces the M1 gate ([[App - verification]]) | [[Run 20261202-m7e-checks]] |
 | F | Settings, raw TOML, undo, cancel, UX pass | app run = CLI run with the progress hook | [[Run 20261202-m7d-recheck]] |
 | G | Part models, BER test, run report | see [[App - parts and results]] | [[Run 20261202-m7g-checks]] |
 | H | Layout views: trace map, routes, plane drop, copper on/off | H1-H4; H2, H3 failed as written, H2b/H3b (Sam) | [[Run 20261202-m7h-checks2]] |
-| I | [[App - components]], [[App - RF board import]], [[App - test benches]], [[App - outside board trial]] | tests | pytest |
+| I | [[App - components]], [[App - RF board import]], [[App - test benches]], [[App - outside board trial]], [[App - part types and confidence]] | tests | pytest |
 
 ## Design today
 - Workflow, answers, technology: [[App - plan]]

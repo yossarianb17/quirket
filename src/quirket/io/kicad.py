@@ -192,6 +192,66 @@ class MapRow:
     rule: str
     blocks: list[str]
     flag: str = ""
+    notes: list[str] = field(default_factory=list)  # schematic text placed beside the part
+
+
+NOTE_RADIUS = 40.0  # mm: a note further than this from every symbol belongs to no part
+
+
+def schematic_notes(root, radius: float = NOTE_RADIUS) -> dict:
+    """Free text on a KiCad 6+ schematic and the part each note sits beside.
+
+    Designers often write what a part is only as loose text next to its symbol: a winding
+    ("FT37-43: 10T #30 AWG BIFILAR"), a bias point ("1.9V"), a measured response. Such text is
+    in no field, so a netlist never carries it. This reads ``root`` and every sheet it uses
+    and returns ``{"parts": {ref: [text, ...]}, "sheets": {file: [(text, ref or "")]}}``: each
+    note goes to the nearest symbol on its sheet within ``radius`` mm (power symbols and
+    ``#`` references excluded), else to no part. Hierarchical sheets used more than once give
+    the references stored in the sheet file. KiCad 5 ``.sch`` files are not read.
+    """
+    root = Path(root)
+    seen, todo = set(), [root]
+    parts: dict[str, list[str]] = {}
+    sheets: dict[str, list[tuple[str, str]]] = {}
+    while todo:
+        f = todo.pop()
+        if f in seen or not f.exists():
+            continue
+        seen.add(f)
+        try:
+            t = parse_sexpr(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        syms, texts = [], []
+        for item in t[1:]:
+            if not (isinstance(item, list) and item):
+                continue
+            if item[0] == "sheet":
+                for prop in item:
+                    if (isinstance(prop, list) and len(prop) > 2 and prop[0] == "property"
+                            and prop[1] in ("Sheet file", "Sheetfile")):
+                        todo.append(f.parent / prop[2])
+            elif item[0] == "symbol":
+                at = next(_find(item, "at"), None)
+                ref = next((i[2] for i in item if isinstance(i, list) and len(i) > 2
+                            and i[0] == "property" and i[1] == "Reference"), None)
+                if at and ref and not ref.startswith("#"):
+                    syms.append((ref, float(at[1]), float(at[2])))
+            elif item[0] == "text" and len(item) > 1 and isinstance(item[1], str):
+                at = next(_find(item, "at"), None)
+                if at:
+                    texts.append((" ".join(item[1].split()), float(at[1]), float(at[2])))
+        out = []
+        for text, x, y in texts:
+            best = min(syms, key=lambda s_: (s_[1] - x) ** 2 + (s_[2] - y) ** 2, default=None)
+            ref = ""
+            if best and ((best[1] - x) ** 2 + (best[2] - y) ** 2) ** 0.5 <= radius:
+                ref = best[0]
+                parts.setdefault(ref, []).append(text)
+            out.append((text, ref))
+        if out:
+            sheets[f.name] = out
+    return {"parts": parts, "sheets": sheets}
 
 
 def build_circuit(nl: Netlist, rules: list[Rule], name: str = "board"):
@@ -224,8 +284,13 @@ def _natural(s):
 
 
 def report_table(rows: list[MapRow]) -> str:
-    out = ["| ref | value | rule | blocks | flag |", "|---|---|---|---|---|"]
+    notes = any(r.notes for r in rows)
+    out = ["| ref | value | rule | blocks | flag |" + (" schematic notes |" if notes else ""),
+           "|---|---|---|---|---|" + ("---|" if notes else "")]
     for r in rows:
         blocks = ", ".join(r.blocks) if len(r.blocks) <= 4 else f"{len(r.blocks)} blocks"
-        out.append(f"| {r.ref} | {r.value} | {r.rule} | {blocks} | {r.flag} |")
+        line = f"| {r.ref} | {r.value} | {r.rule} | {blocks} | {r.flag} |"
+        if notes:
+            line += " " + "; ".join(n.replace("|", "/") for n in r.notes) + " |"
+        out.append(line)
     return "\n".join(out)
