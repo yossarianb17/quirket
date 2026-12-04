@@ -83,9 +83,12 @@ class ADE1(Block):
     GND2 = Analog(number="5")
     LO = Analog(number="6")
 
-    l_mag = Param(20e-6, "H", "balun magnetising inductance (fitted to the 0.5 MHz loss)")
+    l_mag = Param(22.67e-6, "H", "balun magnetising inductance (fitted: validation/benches/fit_ade1.py)")
     card = Param(None, "", "ring diode card overrides, {NAME: value}")
-    DIODE: ClassVar[dict] = HSMS282X
+    # RS fitted with l_mag to the typical conversion loss (validation/benches/fit_ade1.py,
+    # 2026-12-04): 17 ohm in place of the card's 6, standing in for the unpublished quad's and
+    # the windings' loss
+    DIODE: ClassVar[dict] = {**HSMS282X, "RS": 16.98}
 
     def build(self, b):
         card = dict(self.DIODE)

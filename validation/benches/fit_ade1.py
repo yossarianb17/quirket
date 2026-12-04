@@ -45,7 +45,10 @@ def conversion_loss(f_rf, p_lo=7.0, p_rf=-20.0, **params) -> float:
     c.add(Bench("B"))
     c.add(ADE1("U", LO="lo", RF="rf", IF="if", GND="GND", GND2="GND", **params))
     settle = max(2e-6, 3 / f_rf)
-    stop = settle + 1e-6
+    # a whole number of RF periods, at least 1 us: spurs at IF +- k f_rf then fall on the
+    # window's nulls instead of leaking into the IF phasor (at 0.8 MHz, LO - 2 RF is 0.8 MHz
+    # from the IF)
+    stop = settle + math.ceil(1e-6 * f_rf) / f_rf
     r = c.run(stop, max_step=1 / (f_lo * 40), reltol=1e-4)
     w = r.v("if")
     t = np.linspace(settle, stop, 20001)
@@ -73,7 +76,7 @@ def main():
     res = minimize(cost, [best[1], best[2]], method="Nelder-Mead",
                    options={"xatol": 0.05, "fatol": 1e-4, "maxfev": 40})
     rs, lm = res.x
-    e, got = error(rs, lm * 1e-6)
+    e, got = error(rs, lm * 1e-6)  # the block's defaults are set from this line
     print(f"RS = {rs:.3f} ohm, l_mag = {lm:.3f} uH")
     for (f, cl), g, d in zip(ADE1_CL_7DBM, got, e, strict=True):
         print(f"  RF {f:5.1f} MHz: data {cl:.2f} dB, model {g:.2f} dB, {d:+.2f}")

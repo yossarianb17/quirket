@@ -15,4 +15,5 @@
 figures are optimistic; the diode quad is a stand-in, so IP3 and compression are estimates.
 
 **Validation:** `tests/test_part_types.py::test_ade1_ring_matches_the_published_conversion_loss` (slow): conversion loss
-against the datasheet table within 0.3 dB (see FIT below).
+against the datasheet table within 0.3 dB. Fit (2026-12-04): RS 17.0 ohm, l_mag 22.7 uH;
+model against data 0.5-40 MHz: +0.04, -0.25, -0.15, -0.05, +0.05, -0.02, +0.11 dB.
