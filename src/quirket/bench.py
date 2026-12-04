@@ -15,6 +15,8 @@ before a frequency-domain test reads its state. Nothing here knows a board. Exam
     DATA = {bits = "1011 0010", rate = 1e6, high = 3.3}     # NRZ bits (or prbs = n)
     RXD = {uart = "48 65 6c", baud = 115200, high = 3.3}    # 8N1 bytes, hex (or prbs = n)
     SCL = {i2c = "38: 03 7F; 50: 00 10 / 4", sda = "SDA", rate = 100e3}  # an I2C controller
+    SCK = {protocol = "spi", data = "9F 00 00; 03 00 10", rate = 10e6, mode = 0,
+           pins = {MOSI = "MOSI", CS = "FLASH_CS"}}   # any registered protocol's transactor
 
     ANT = {rf = 2.4e9, dbm = -60}                           # an RF generator (dbm may be (t, dBm) points)
     RFIN = {sine = 7.1e6, dbm = -50}                        # the same as a waveform in the transient
@@ -46,7 +48,11 @@ A drive on a net whose pins are all digital becomes a :class:`~quirket.digital.P
 that mixes, switches or samples the signal (a sampling mixer, an ADC). An ``i2c`` drive on the SCL net
 is a bus controller with open-drain pins on SCL and the ``sda`` net, running the script's
 transfers (:func:`quirket.digital.i2c.parse_script`) from ``delay``; the board's pull-ups make
-the high level, and its log is on the bench block (``BENCH_<net>``).
+the high level, and its log is on the bench block (``BENCH_<net>``). A ``protocol`` drive is
+the transactor of a registered protocol (:mod:`quirket.digital.protocols`: uart, spi, qspi,
+rgmii, or the project's own) sending ``data`` (hex bytes, transactions split by ``;``) from
+``delay``, ``gap`` apart; ``pins`` maps its roles to nets, and the drive's own net is its first
+output role unless ``pins`` names that; every other key is a protocol setting.
 Decision: vault/Milestones/M7-app/Decisions/App - RF board import.md (test benches).
 """
 
@@ -59,7 +65,8 @@ from itertools import pairwise
 
 from quirket.digital.uart import prbs_bytes, uart_frame
 
-WAVE_KEYS = ("dc", "pwl", "clock", "bits", "uart", "rf", "sine", "load", "r", "i2c")
+WAVE_KEYS = ("dc", "pwl", "clock", "bits", "uart", "rf", "sine", "load", "r", "i2c", "protocol")
+PROTOCOL_KEYS = {"protocol", "data", "pins", "delay", "gap"}
 RF_OFF = -200.0  # dBm, drawn for a generator that is off
 
 
@@ -220,6 +227,9 @@ def lanes(drive: dict, stop: float, max_points: int = 4000) -> list[dict]:
         if kind == "i2c":  # a bus: its transfers, not a voltage (the pull-ups set the levels)
             row.pop("pts", None)
             row["bus"] = [[a, b, lab] for a, b, lab in i2c_transfers(spec, net) if lab]
+        if kind == "protocol":
+            row.pop("pts", None)
+            row["bus"] = [[a, b, lab] for a, b, lab in protocol_transfers(spec, net) if lab]
         if kind == "uart" and isinstance(spec, dict) and "uart" in spec:  # byte labels at each start bit
             try:
                 data = _hex(spec["uart"], net)
@@ -283,6 +293,8 @@ def waveform(spec, stop: float, where: str = "drive") -> list[tuple[float, float
         return _rf_points(spec, kind, where)
     if kind == "i2c":
         return _i2c_span(spec, where)
+    if kind == "protocol":
+        return [(0.0, 1.0), (protocol_transfers(spec, where)[-1][1], 1.0)]
     if kind == "r":
         if set(spec) != {"r"}:
             raise ValueError(f"{where}: r (a resistor to ground) has no setting "
@@ -367,6 +379,50 @@ def _i2c_span(spec, where) -> list[tuple[float, float]]:
     """An I2C drive as two points, idle (1) from 0 to the script's estimated end: the bus
     levels come from the board's pull-ups, so only the span is drawn."""
     return [(0.0, 1.0), (i2c_transfers(spec, where)[-1][1], 1.0)]
+
+
+def protocol_setup(spec, where="protocol"):
+    """A ``protocol`` drive checked: (protocol class, settings, transactions as bytes)."""
+    from quirket.digital import protocols
+
+    try:
+        proto = protocols.get(str(spec["protocol"]))
+    except KeyError as e:
+        raise ValueError(f"{where}: {e.args[0]}") from None
+    settings = {k: v for k, v in spec.items() if k not in PROTOCOL_KEYS}
+    extra = set(settings) - set(proto.params)
+    if extra:
+        raise ValueError(f"{where}: {proto.name} takes {sorted(proto.params)} and "
+                         f"{sorted(PROTOCOL_KEYS - {'protocol'})} (not {sorted(extra)})")
+    pins = spec.get("pins", {})
+    if not isinstance(pins, dict) or set(pins) - set(proto.roles()) - {"VCC", "GND"}:
+        raise ValueError(f"{where}: pins maps {proto.name} roles {list(proto.roles())} (and "
+                         f"VCC, GND: the logic supply where outputs meet analog parts) to nets")
+    try:
+        data = proto.parse(spec.get("data", ""))
+    except ValueError as e:
+        raise ValueError(f"{where}: {e}") from None
+    if not data:
+        raise ValueError(f"{where}: {proto.name} needs data = \"hex bytes; more bytes\"")
+    full = {k: v[0] for k, v in proto.params.items()} | settings
+    return proto, full, data
+
+
+def protocol_transfers(spec, where="protocol") -> list[tuple[float, float, str]]:
+    """A protocol drive's transactions as ``(start, end, label)``, times from the protocol's
+    own estimate, ``delay`` and ``gap``."""
+    from quirket.core.digital import Transaction
+
+    proto, full, data = protocol_setup(spec, where)
+    t = _f(spec.get("delay", 0.0), f"{where} delay")
+    gap = _f(spec.get("gap", 0.0), f"{where} gap")
+    out = []
+    for d in data:
+        dt = proto().duration(Transaction("", d), full)
+        lab = d[:16].hex(" ").upper() + (" ..." if len(d) > 16 else "")
+        out.append((t, t + dt, lab))
+        t += dt + gap
+    return out
 
 
 def i2c_transfers(spec, where="i2c") -> list[tuple[float, float, str]]:
@@ -469,6 +525,27 @@ def apply_drives(circuit, bench: Bench, stop: float, copper=None, pins=None) -> 
             circuit.add(I2CScript(name, SCL=net, SDA=sda, script=spec["i2c"],
                                   rate=_f(spec.get("rate", 100e3), f"{where} rate"),
                                   start_at=_f(spec.get("delay", 10e-6), f"{where} delay")))
+            added.append(name)
+            continue
+        if isinstance(spec, dict) and "protocol" in spec:
+            from quirket.digital import protocols
+
+            proto, full, data = protocol_setup(spec, where)
+            roles = dict(spec.get("pins", {}))
+            first = proto.outputs[0] if proto.outputs else proto.roles()[0]
+            roles.setdefault(first, net0)
+            nets = {}
+            for role, n0 in roles.items():
+                n0 = str(n0)
+                n = (pins[n0] if n0 in (pins or {}) and n0 not in doms
+                     else (copper or {}).get(n0, n0))
+                if n not in doms:
+                    raise ValueError(f"{where}: no net {n!r} in the circuit ({role})")
+                nets[role] = n
+            settings = {k: v for k, v in full.items() if k in spec}
+            circuit.add(protocols.transactor(proto.name)(
+                name, script=tuple(data), start_at=_f(spec.get("delay", 0.0), f"{where} delay"),
+                gap=_f(spec.get("gap", 0.0), f"{where} gap"), **nets, **settings))
             added.append(name)
             continue
         if isinstance(spec, dict) and "r" in spec:
