@@ -260,9 +260,10 @@ class SN74AC74(Block):
 
     Timing is read at the supply each event sees (``VCC`` pin voltage; ``vcc`` before the
     operating point), linear between the 3.3 V and 5 V columns. A D change less than ``t_su``
-    before a clock edge is not seen (the flip-flop keeps the earlier D): the model's choice for
-    a setup violation, which the datasheet does not describe. Each violation, a clock above
-    f_max and a pulse below t_w is listed by :meth:`problems`. Outputs are logic levels; drive
+    before a clock edge is late; the datasheet does not say what Q does then, so ``late`` picks:
+    "unknown" (Q goes to X until a clock edge takes a good D), "old" (the earlier D) or "new"
+    (the late D). A counter that feeds itself stays unknown once it has gone unknown. Each
+    violation, a clock above f_max and a pulse below t_w is listed by :meth:`problems`. Outputs are logic levels; drive
     strength and supply current are not modelled."""
 
     category = "ic"
@@ -298,11 +299,16 @@ class SN74AC74(Block):
     vcc_min = Param(2.0, "V", "recommended VCC min (SCAS521H 5.2)")
     vcc_max = Param(6.0, "V", "recommended VCC max (SCAS521H 5.2)")
     init = Param((0, 0), "", "Q of each flip-flop at power-up (the datasheet gives none)")
+    late = Param("unknown", "", "what Q takes when D changes inside t_su: unknown, old or new")
 
     UNITS = ("1", "2")
+    LATE: ClassVar[dict] = {"unknown": "Q is unknown", "old": "the earlier D is kept",
+                            "new": "the late D is taken"}
 
     def __init__(self, name, **kw):
         super().__init__(name, **kw)
+        if self.late not in self.LATE:
+            raise ValueError(f"{name}: late is {self.late!r}, not one of {', '.join(self.LATE)}")
         self.state = {}
         self.log: list[tuple[float, str, str]] = []  # (t, unit, problem)
         self.edges: dict[str, list[float]] = {u: [] for u in self.UNITS}
@@ -347,7 +353,7 @@ class SN74AC74(Block):
 
     async def process(self):
         for k, u in enumerate(self.UNITS):
-            self.state.setdefault(u, {"d": "X", "d_prev": "X", "d_t": -1.0, "clk": "X",
+            self.state.setdefault(u, {"d": "X", "d_prev": "X", "d_t": -1.0, "d_known": False, "clk": "X",
                                       "clk_t": -1.0, "pre": 1, "clr": 1, "q": "X",
                                       "low_t": None})
             st = self.state[u]
@@ -360,7 +366,7 @@ class SN74AC74(Block):
             self._out(u, q, 0.0)
 
     def _st(self, u):
-        return self.state.setdefault(u, {"d": "X", "d_prev": "X", "d_t": -1.0, "clk": "X",
+        return self.state.setdefault(u, {"d": "X", "d_prev": "X", "d_t": -1.0, "d_known": False, "clk": "X",
                                          "clk_t": -1.0, "pre": 1, "clr": 1, "q": "X",
                                          "low_t": None})
 
@@ -369,7 +375,9 @@ class SN74AC74(Block):
         if t - st["clk_t"] < self.t_h and st["clk"] == 1 and st["clk_t"] >= 0:
             self._flag(u, f"D changed {(t - st['clk_t']) * 1e9:.2f} ns after CLK rose "
                           f"(hold {self.t_h * 1e9:g} ns)")
-        first = st["d"] not in (0, 1)  # its level at power-up: not a change to time
+        # the first known level is the one at power-up: not a change to time
+        first = not st["d_known"]
+        st["d_known"] = st["d_known"] or lv in (0, 1)
         st["d_prev"], st["d"], st["d_t"] = st["d"], lv, (-1.0 if first else t)
 
     def _clk(self, u, lv, t):
@@ -397,8 +405,8 @@ class SN74AC74(Block):
             d = st["d"]
             if t - st["d_t"] < tsu * (1 - 1e-9) and st["d_t"] >= 0:
                 self._flag(u, f"D changed {(t - st['d_t']) * 1e9:.2f} ns before CLK rose "
-                              f"(setup {tsu * 1e9:.2f} ns): the earlier D is kept")
-                d = st["d_prev"]
+                              f"(setup {tsu * 1e9:.2f} ns): {self.LATE[self.late]}")
+                d = {"unknown": "X", "old": st["d_prev"], "new": d}[self.late]
             self._out(u, d if d in (0, 1) else "X", self.timing("t_pd"))
         elif lv == 0 and prev == 1:
             if st["clk_t"] >= 0 and t - st["clk_t"] < tw * (1 - 1e-9):

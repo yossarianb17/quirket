@@ -153,3 +153,4 @@ One row per decision, appended, never rewritten. Detail lives in the milestone's
 | 2026-12-03 | M7-app | bench | Bench assembly options ([bench.NAME.blocks]); sine (waveform generator) and r (resistor) drives | [[App - outside board trial]] | Claude, confirmed: no |
 | 2026-12-03 | M7-app | parts | SN74AC74, SN74CBT3253, AD8226, AP2120, GALI-39 blocks; generic Transformer; pin maps | [[App - outside board trial]] | Claude, confirmed: no |
 | 2026-12-03 | M7-app | import | Logic inputs on analog nets read through LogicInput; SPICE names made collision-free | [[App - outside board trial]] | Claude, confirmed: no |
+| 2026-12-03 | M7-app | parts | SN74AC74 `late` setting: a D inside the setup time gives unknown (default), old or new | [[App - outside board trial]] | Sam approved the setting; default Claude, confirmed: no |

@@ -157,14 +157,14 @@ def test_amplifier_matches_ngspice():
 
 
 # Supply probe and SN74AC74 -------------------------------------------------------------------------
-def _divider(vcc, f_clk, t_end=2e-6):
+def _divider(vcc, f_clk, t_end=2e-6, **params):
     c = Circuit("jc")
     c.add(Supply("s", v=vcc))
     c.add(Tie("T1", y="hi", rail="vcc"))
     c.add(_clock("CK", "clk", f_clk, t_end))
     c.add(SN74AC74("U4", CLR1="hi", D1="fb2", CLK1="clk", PRE1="hi", Q1="fb1", QN1="loq",
                    GND="GND", QN2="fb2", Q2="loi", PRE2="hi", CLK2="clk", D2="fb1", CLR2="hi",
-                   VCC="vcc"))
+                   VCC="vcc", **params))
     return c, c.run(t_end)
 
 
@@ -193,8 +193,39 @@ def test_flip_flops_divide_by_four_in_quadrature():
     assert first_q == pytest.approx(1 / (2 * 28e6) + 6e-9, rel=1e-9)
 
 
+@pytest.mark.parametrize("late", ["unknown", "old", "new"])
+def test_late_input_choice(late):
+    # 114 MHz at 5 V: D arrives 0.23 ns inside the setup time, every time it changes
+    c, r = _divider(5.0, 114e6, late=late)
+    assert any(SN74AC74.LATE[late] in p[2] for p in c.blocks["U4"].problems())
+    if late == "unknown":
+        # the counter feeds itself, so it cannot recover
+        assert r.d("loi").events[-1][1] == "X"
+    elif late == "new":
+        assert _period(r, "loi") == pytest.approx(4 / 114e6, rel=1e-6)
+    else:
+        assert _period(r, "loi") == pytest.approx(8 / 114e6, rel=1e-3)
+
+
+def test_unknown_after_a_late_input_clears_at_the_next_good_edge():
+    c = Circuit("ff")
+    c.add(Supply("s"))
+    c.add(Tie("T1", y="hi", rail="vcc"))
+    c.add(Pattern("CK", OUT="clk", init=0, times=(20e-9, 40e-9, 60e-9), levels=(1, 0, 1)))
+    c.add(Pattern("DP", OUT="d", init=0, times=(19e-9,), levels=(1,)))
+    c.add(SN74AC74("U1", CLR1="hi", D1="d", CLK1="clk", PRE1="hi", Q1="q", GND="GND",
+                   PRE2="hi", CLR2="hi", D2="hi", CLK2="hi", VCC="vcc"))
+    ev = c.run(100e-9).d("q").events
+    assert [lv for t, lv in ev if t > 0] == ["X", 1]
+
+
+def test_late_must_be_a_known_choice():
+    with pytest.raises(ValueError, match="unknown, old, new"):
+        SN74AC74("U1", late="maybe")
+
+
 def test_flip_flops_flag_f_max_and_setup_at_low_supply():
-    c, r = _divider(3.3, 114e6)
+    c, r = _divider(3.3, 114e6, late="old")
     probs = [p[2] for p in c.blocks["U4"].problems()]
     assert any("above f_max 95.0 MHz at 3.30 V" in p for p in probs)
     assert any("before CLK rose (setup 4.50 ns)" in p for p in probs)
