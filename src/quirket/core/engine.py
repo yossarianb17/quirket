@@ -347,9 +347,6 @@ class Engine:
 
         return matrix
 
-    def _on_touch(self, t_start: float):
-        self._touch = min(self._touch, float(t_start))
-
     # breakpoints ---------------------------------------------------------------------------------
     def _next_bp(self, t):
         tn = math.inf
