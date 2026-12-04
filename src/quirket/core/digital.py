@@ -167,6 +167,17 @@ class Kernel:
             fn()
         self.now = max(self.now, t)
 
+    def rewind(self, dt: float):
+        """Move the clock back by ``dt`` (after the logic settled before t = 0): queued events
+        and recorded history move with it, none earlier than 0."""
+        if dt <= 0:
+            return
+        self._q = [(max(0.0, t - dt), k, fn) for t, k, fn in self._q]
+        heapq.heapify(self._q)
+        for net, h in self.history.items():
+            self.history[net] = [(max(0.0, t - dt), v) for t, v in h]
+        self.now = max(0.0, self.now - dt)
+
     # processes ----------------------------------------------------------------------------------
     def start(self, coro):
         self.schedule(self.now, lambda: self._step(coro, None))

@@ -33,6 +33,7 @@ slow time; digital events land on slow steps, not between them.
 from __future__ import annotations
 
 import math
+import os
 
 import numpy as np
 import scipy.sparse as sp
@@ -41,6 +42,7 @@ import scipy.sparse.linalg as spla
 from quirket.core.elements import Acc
 from quirket.core.engine import ConvergenceError
 
+_DEBUG = bool(os.environ.get("QUIRKET_HB_DEBUG"))
 _SKIP = {"name", "nodes", "ix", "br", "limited"}
 
 
@@ -112,6 +114,7 @@ class HarmonicBalance:
         self.state_el = list(dict.fromkeys(self.nl + self.q_el))
         self._fd = self._freq_blocks()
         self.stats = {"newton": 0, "steps": 0, "rejected": 0}
+        self._lu, self._lu_a0 = None, None
 
     # linear part ------------------------------------------------------------------------------
     def _freq_blocks(self):
@@ -204,14 +207,21 @@ class HarmonicBalance:
             J = sp.csr_matrix((n * N, n * N))
         return J, f, q, cqx, limited
 
-    def _newton(self, t, X0, states, B, a0=0.0, hist=None, max_iter=None):
+    def _newton(self, t, X0, states, B, a0=0.0, hist=None, max_iter=None, reuse=False):
         """Solve one period at slow time ``t``: ``hist`` (N, n) is the slow-derivative history
-        (BE: -(C x + q)_prev / h, scaled into a0 by the caller), None for the steady state."""
+        (from the caller's integration formula), None for the steady state.
+
+        With ``reuse`` the last factorisation is kept while it converges well (a chord
+        iteration: the residual is always the true one, only the matrix is old), and refactored
+        when an iteration fails to halve the error; envelope steps change little from one to
+        the next, and the factorisation is most of a step's cost."""
         eng, opt = self.engine, self.engine.opt
         n, N = eng.n, self.N
         L = self._linear(t, a0)
         X = X0.copy()
         max_iter = max_iter or opt.max_newton
+        lu = self._lu if reuse and self._lu is not None and self._lu_a0 == a0 else None
+        prev = math.inf
         with np.errstate(over="ignore", invalid="ignore"):
             for it in range(max_iter):
                 J, f, q, cqx, limited = self._nonlinear(X, states, a0)
@@ -222,18 +232,41 @@ class HarmonicBalance:
                 if hist is not None:
                     rhs = rhs - hist
                 A = (L + J).tocsc()
+                if not reuse:
+                    lu = None  # full Newton: a new factorisation every iteration
+                fresh = lu is None
                 try:
-                    Xn = spla.splu(A).solve(rhs.ravel()).reshape(N, n)
+                    if fresh:
+                        lu = spla.splu(A)
+                        self._lu, self._lu_a0 = lu, a0
+                        self.stats["factor"] = self.stats.get("factor", 0) + 1
+                    x = X.ravel()
+                    res = rhs.ravel() - A @ x
+                    d = lu.solve(res)
+                    # one step of iterative refinement: a node held only by a tiny conductance
+                    # at harmonic 0 (a floating island's tie) otherwise chatters at roundoff
+                    d = d + lu.solve(res - A @ d)
                 except RuntimeError as err:  # singular
                     raise ConvergenceError(f"harmonic balance: singular matrix at t={t:.6g}") \
                         from err
+                Xn = (x + d).reshape(N, n)
                 self.stats["newton"] += 1
                 if not np.all(np.isfinite(Xn)):
+                    if not fresh:
+                        lu = None
+                        continue
                     raise ConvergenceError(f"harmonic balance diverged at t={t:.6g}")
                 dx = np.abs(Xn - X)
                 tol = opt.reltol * np.maximum(np.abs(Xn), np.abs(X)) + opt.abstol_v
+                ratio = float(np.max(dx / tol))
+                if _DEBUG:
+                    print(f"t={t:.4g} it={it} fresh={fresh} ratio={ratio:.3g} limited={limited}")
+                if not fresh and ratio > 1.0 and ratio > 0.5 * prev:
+                    lu = None  # the old matrix no longer converges: discard, refactor
+                    continue
+                prev = ratio
                 X = Xn
-                if it > 0 and np.all(dx <= tol) and not limited:
+                if it > 0 and ratio <= 1.0 and not limited:
                     return X
         raise ConvergenceError(f"harmonic balance: Newton did not converge at t={t:.6g}")
 
@@ -274,12 +307,16 @@ class HarmonicBalance:
 
     def envelope(self, stop: float, step: float, x0: HBResult | None = None, method="gear2",
                  on_step=None) -> HBResult:
-        """Run the envelope from 0 to ``stop`` in slow steps of ``step`` (rounded to whole
-        carrier periods). ``x0``: the starting periodic state (default: :meth:`steady` at 0)."""
+        """Run the envelope from 0 to ``stop`` in slow steps of up to ``step`` (whole carrier
+        periods). A step whose Newton fails is retried at a quarter of its length (down to one
+        period) and the step grows back by doubling, so a fast event (a rail switching, the
+        logic settling after t = 0) is taken in short steps. ``x0``: the starting periodic
+        state (default: :meth:`steady` at 0)."""
         if method not in ("be", "gear2"):
             raise ValueError("envelope method is 'be' or 'gear2'")
         eng, kernel, N = self.engine, self.engine.kernel, self.N
-        h = max(1, round(step / self.T)) * self.T
+        n_max = max(1, round(step / self.T))
+        n_stop = math.floor(stop / self.T + 1e-9)
         if x0 is None:
             x0 = self.steady(0.0)
         X = x0.samples[-1].copy()
@@ -298,37 +335,54 @@ class HarmonicBalance:
             return Q
 
         times, out = [0.0], [X.copy()]
-        Q1, Q0 = charge(X), None
+        Q1, Q0, h_prev, X_prev = charge(X), None, None, None
+        k_now, n_h = 0, 1  # periods done; periods in the next step (start short)
         t = 0.0
         x_mean = X.mean(axis=0)
-        n_steps = math.floor(stop / h + 1e-9)
-        for k in range(1, n_steps + 1):
-            t1 = k * h
+        while k_now < n_stop:
+            n_h = min(n_h, n_max, n_stop - k_now)
+            h = n_h * self.T
+            t1 = (k_now + n_h) * self.T
             kernel.run_until(t1)
             for e in eng.el:
                 e.t_ac = t1
             B = self._sources(t1)
             if method == "gear2" and Q0 is not None:
-                a0 = 1.5 / h
-                hist = -(2.0 * Q1 - 0.5 * Q0) / h
+                h0 = h_prev
+                a0 = (2 * h + h0) / (h * (h + h0))
+                a1 = -(h + h0) / (h * h0)
+                a2 = h / (h0 * (h + h0))
+                hist = a1 * Q1 + a2 * Q0
             else:
                 a0 = 1.0 / h
                 hist = -Q1 / h
+            saved = [{e: dict(v) for e, v in st.items()} for st in states]
+            # predictor: the last two steps' samples extrapolated (fewer Newton iterations)
+            Xg = X if X_prev is None else X + (X - X_prev) * (h / h_prev)
             try:
-                Xn = self._newton(t1, X, states, B, a0=a0, hist=hist)
+                try:
+                    Xn = self._newton(t1, Xg, states, B, a0=a0, hist=hist)
+                except ConvergenceError:
+                    if X_prev is None:
+                        raise
+                    states = [{e: dict(v) for e, v in st.items()} for st in saved]
+                    Xn = self._newton(t1, X, states, B, a0=a0, hist=hist)
             except ConvergenceError:
                 self.stats["rejected"] += 1
-                # one retry from a fresh per-sample history (a junction state left far away)
-                states = self._fresh_states()
-                Xn = self._newton(t1, X, states, B, a0=a0, hist=hist, max_iter=4 * eng.opt.max_newton)
-            X = Xn
-            Q0, Q1 = Q1, charge(X)
+                states = saved
+                if n_h == 1:
+                    raise
+                n_h = max(1, n_h // 4)
+                continue
+            X_prev, X = X, Xn
+            Q0, Q1, h_prev = Q1, charge(X), h
             xm = X.mean(axis=0)
             eng._check_watches(t, t1, x_mean, xm)
-            x_mean, t = xm, t1
+            x_mean, t, k_now = xm, t1, k_now + n_h
             self.stats["steps"] += 1
             times.append(t1)
             out.append(X.copy())
             if on_step:
                 on_step(t1, X)
+            n_h *= 2
         return HBResult(self, times, np.array(out))

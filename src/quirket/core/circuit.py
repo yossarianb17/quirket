@@ -473,12 +473,12 @@ class Circuit:
     # run -----------------------------------------------------------------------------------------
     def run(self, stop: float, record=None, method="trap", reltol=1e-3, abstol_v=1e-6,
             abstol_i=1e-9, max_step=None, first_step=1e-12, lte_factor=1.0,
-            rf_points: int = 401) -> Result:
+            rf_points: int = 401, settle_logic: bool = False) -> Result:
         """Transient run. With RF pins present, the RF nets are solved as a complex envelope
         after the transient (``res.rf``, at ``rf_points`` uniform times plus every RF state
         change); see :mod:`quirket.rf.envelope`."""
         opts = Options(method, reltol, abstol_v, abstol_i, max_step, first_step,
-                       lte_factor=lte_factor)
+                       lte_factor=lte_factor, settle_logic=settle_logic)
         engine, kernel, watches, node_names, index = self._setup(opts, partition=True)
         ac_only = [e.name for e in engine.el if e.ac_only]
         if ac_only:
@@ -516,28 +516,29 @@ class Circuit:
             res.rf = solve_envelope(self, res, self._rf_elements, n_points=rf_points)
         return res
 
-    def harmonic_balance(self, f0: float, n_harm: int = 7, reltol=1e-4, abstol_v=1e-7,
-                         abstol_i=1e-10, max_newton=100):
+    def harmonic_balance(self, f0: float, n_harm: int = 7, reltol=1e-4, abstol_v=1e-6,
+                         abstol_i=1e-10, max_newton=100, gmin=1e-12, settle_logic=False):
         """A :class:`quirket.core.hb.HarmonicBalance` on this circuit at carrier ``f0`` with
         harmonics 0 to ``n_harm``: ``.steady()`` for the periodic steady state,
         ``.envelope(stop, step)`` for the device-level circuit envelope."""
         from quirket.core.hb import HarmonicBalance
 
-        opts = Options("trap", reltol, abstol_v, abstol_i, None, 1e-12, max_newton=max_newton)
+        opts = Options("trap", reltol, abstol_v, abstol_i, None, 1e-12, max_newton=max_newton,
+                       gmin=gmin, settle_logic=settle_logic)
         engine, *_ = self._setup(opts)
         self.engine = engine
         return HarmonicBalance(engine, f0, n_harm)
 
     def run_envelope(self, stop: float, f0: float, harmonics: int = 7, step: float | None = None,
-                     method: str = "gear2", reltol=1e-4, abstol_v=1e-7, abstol_i=1e-10,
-                     **_ignored) -> Result:
+                     method: str = "gear2", reltol=1e-3, abstol_v=1e-6, abstol_i=1e-10,
+                     gmin=1e-12, settle_logic=False, **_ignored) -> Result:
         """A run as a device-level circuit envelope (:mod:`quirket.core.hb`): every net carries
         harmonics 0 to ``harmonics`` of ``f0`` that change from slow step to slow step
         (``step``, default stop / 2000, rounded to whole carrier periods). The Result's
         voltages are each step's period mean (harmonic 0); ``res.carrier`` holds the whole
         periodic solution (``.harmonics(net)``, ``.amplitude(net, k)``)."""
         hb = self.harmonic_balance(f0, harmonics, reltol=reltol, abstol_v=abstol_v,
-                                   abstol_i=abstol_i)
+                                   abstol_i=abstol_i, gmin=gmin, settle_logic=settle_logic)
         engine = self.engine
         env = hb.envelope(stop, step or stop / 2000.0, method=method)
         names = list(engine.node_names)

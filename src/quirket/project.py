@@ -713,7 +713,7 @@ class Project:
         opts = {**solver_options(rcfg), **bench_opts, **kw}
         env = self.bench.envelope if self.bench is not None else {}
         if env:  # a circuit envelope (harmonic balance on slow steps)
-            keep = ("reltol", "abstol_v", "abstol_i")
+            keep = ("reltol", "abstol_v", "abstol_i", "settle_logic")
             result = circuit.run_envelope(stop, **env, **{k: opts[k] for k in keep if k in opts})
         else:
             result = circuit.run(stop, record=record, **opts)

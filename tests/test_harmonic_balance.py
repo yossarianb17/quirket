@@ -127,3 +127,30 @@ def test_a_bench_runs_as_an_envelope():
     r = c.run_envelope(20e-6, F, harmonics=15, step=1e-6)
     assert r.v("k").y[-1] == pytest.approx(1.2013, abs=1e-3)  # steady state, as above
     assert r.carrier.amplitude("a", 1)[-1] > 1.0
+
+
+def test_settle_logic_starts_a_run_from_a_state_the_logic_agrees_with():
+    # a NAND with both inputs pulled low drives a rail through 1 k into 10 uF: at t = 0 the
+    # gate's output (2.3 ns after power-up) has not reached the rail, unless the logic is
+    # settled on the DC point first
+    from quirket.blocks import Pull, Resistor, VSource
+    from quirket.library import bridge_analog_outputs
+    from quirket.parts.ti import SN74LVC1G00
+
+    def board():
+        c = Circuit("settle")
+        c.add(VSource("V1", p="+3V3", n="GND", dc=3.3))
+        c.add(SN74LVC1G00("U1", A="IN", B="IN", Y="EN", VCC="+3V3", GND="GND"))
+        c.add(Pull("R1", y="IN", rail="GND", level="L", r=10e3))
+        c.add(Resistor("R2", a="EN", b="RAIL", r=1e3))
+        c.add(Resistor("R3", a="RAIL", b="GND", r=1e6))
+        from quirket.blocks import Capacitor
+        c.add(Capacitor("C1", a="RAIL", b="GND", c=10e-6))
+        bridge_analog_outputs(c)
+        return c
+
+    cold = board().run(1e-6, max_step=1e-7).v("RAIL")
+    warm = board().run(1e-6, max_step=1e-7, settle_logic=True).v("RAIL")
+    assert cold.y[0] < 0.01 and cold.y[-1] < 0.01  # 10 ms to charge
+    assert warm.y[0] == pytest.approx(3.3 * 1e6 / 1.001e6, rel=1e-3)
+    assert warm.y[-1] == pytest.approx(warm.y[0], rel=1e-4)
