@@ -473,12 +473,18 @@ class Circuit:
     # run -----------------------------------------------------------------------------------------
     def run(self, stop: float, record=None, method="trap", reltol=1e-3, abstol_v=1e-6,
             abstol_i=1e-9, max_step=None, first_step=1e-12, lte_factor=1.0,
-            rf_points: int = 401, settle_logic: bool = False) -> Result:
+            rf_points: int = 401, settle_logic: bool = False,
+            digital_lookahead: bool = True) -> Result:
         """Transient run. With RF pins present, the RF nets are solved as a complex envelope
         after the transient (``res.rf``, at ``rf_points`` uniform times plus every RF state
-        change); see :mod:`quirket.rf.envelope`."""
+        change); see :mod:`quirket.rf.envelope`.
+
+        ``digital_lookahead`` (default): a digital event that changes nothing analog does not
+        stop the analog step; False lands the analog solve on every event time (the old,
+        slower behaviour, kept to check the fast one against)."""
         opts = Options(method, reltol, abstol_v, abstol_i, max_step, first_step,
-                       lte_factor=lte_factor, settle_logic=settle_logic)
+                       lte_factor=lte_factor, settle_logic=settle_logic,
+                       digital_lookahead=digital_lookahead)
         engine, kernel, watches, node_names, index = self._setup(opts, partition=True)
         ac_only = [e.name for e in engine.el if e.ac_only]
         if ac_only:

@@ -156,6 +156,18 @@ class Kernel:
     def next_time(self) -> float:
         return self._q[0][0] if self._q else float("inf")
 
+    def run_next(self) -> float:
+        """Process the earliest queued event alone; returns its time (inf with none queued)."""
+        if not self._q:
+            return float("inf")
+        te, _, fn = heapq.heappop(self._q)
+        if te < self.now - 1e-15:
+            self.late_events += 1
+        self.now = max(self.now, te)
+        self.n_events += 1
+        fn()
+        return te
+
     def run_until(self, t: float, eps: float = 1e-18):
         """Process every event at or before ``t``."""
         while self._q and self._q[0][0] <= t + eps:
