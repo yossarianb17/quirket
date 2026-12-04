@@ -29,3 +29,5 @@
 - The app is the goal; boards are examples for building general tools (2026-12-02).
 - Generic app: tests and boards are user-defined in the project, nothing in `src/` is shaped to
   one board (2026-12-02).
+- Speed-ups are general: any computer uses its own cores and GPU, detected at run time,
+  nothing tuned to one machine; the core count is a user argument, not all cores (2026-12-04).
