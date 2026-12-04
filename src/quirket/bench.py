@@ -28,6 +28,9 @@ before a frequency-domain test reads its state. Nothing here knows a board. Exam
     R29 = { skip = "not fitted on this build" }
     R30 = "default"                    # drop the project's entry: the usual rules map R30
 
+    [bench.band_L.run]                 # solver settings for this bench, over [run]'s
+    max_step = 20e-6                   # an oscillator needs steps well under its period
+
     [[bench.band_L.fixture]]           # fixtures and [stimulus] entries work as at top level
     ...
 
@@ -58,8 +61,19 @@ from quirket.digital.uart import prbs_bytes, uart_frame
 
 WAVE_KEYS = ("dc", "pwl", "clock", "bits", "uart", "rf", "sine", "load", "r", "i2c")
 RF_OFF = -200.0  # dBm, drawn for a generator that is off
+
+
+def _solver(name: str, run: dict) -> dict:
+    """A bench's own solver settings (``[bench.NAME.run]``: ``max_step``, ``reltol``...)."""
+    from quirket.system import SOLVER_KEYS
+
+    extra = set(run) - set(SOLVER_KEYS)
+    if extra:
+        raise ValueError(f"bench {name!r}: [run] takes {', '.join(SOLVER_KEYS)}; "
+                         f"not {', '.join(sorted(extra))}")
+    return dict(run)
 BENCH_KEYS = {"drive", "params", "fixture", "stimulus", "settle", "stop", "doc", "test",
-              "blocks"}
+              "blocks", "run"}
 
 
 @dataclass
@@ -74,6 +88,7 @@ class Bench:
     doc: str = ""
     tests: list = field(default_factory=list)  # [[bench.NAME.test]]: {type, setting = value}
     blocks: dict = field(default_factory=dict)  # [bench.NAME.blocks]: [blocks] entries replaced
+    run: dict = field(default_factory=dict)  # [bench.NAME.run]: solver settings over [run]'s
 
     @classmethod
     def from_config(cls, name: str, cfg: dict) -> Bench:
@@ -92,7 +107,7 @@ class Bench:
                    list(cfg.get("fixture", [])), dict(cfg.get("stimulus", {})),
                    float(cfg.get("settle", 20e-6)), None if stop in (None, "auto") else float(stop),
                    str(cfg.get("doc", "")), [dict(t) for t in tests],
-                   dict(cfg.get("blocks", {})))
+                   dict(cfg.get("blocks", {})), _solver(name, cfg.get("run", {})))
 
     def last_event(self) -> float:
         """Time of the last scheduled change across the drives (clocks count as none)."""

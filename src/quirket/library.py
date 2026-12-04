@@ -420,6 +420,12 @@ def default_rules(params: dict | None = None) -> list[Rule]:
     def passive(comp, pins):
         cls, key = _TWO_PIN[_passive_kind(comp) or _prefix(comp.ref)]
         up = _user_params(comp, params)
+        if cls is Resistor and "3" in comp.pins:  # three pins: a potentiometer, wiper on 2
+            from quirket.blocks import Potentiometer
+
+            value = up.pop("r") if "r" in up else _value(comp.value)
+            ends = {k: pins[n] for k, n in (("a", "1"), ("w", "2"), ("b", "3")) if pins.get(n)}
+            return [Potentiometer(comp.ref, r=value, **ends, **up)]
         value = up.pop(key) if key in up else _value(comp.value)  # [params] may give a bare part its value
         return [cls(comp.ref, pins.get("1"), pins.get("2"), value, **up)]
 

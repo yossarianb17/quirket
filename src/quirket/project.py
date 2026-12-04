@@ -143,7 +143,27 @@ def arduino_mega(board, part: str, channels, project=None, params=None, name="ME
     board.add(ATmega2560(name, soft_pins=tuple(soft), channel_order=tuple(order), **kw, **p))
 
 
-FIXTURES = {"rs422_far_end": rs422_far_end, "arduino_mega": arduino_mega}
+def _node(project, net):
+    return project.port_node(net) if project is not None else net
+
+
+def potentiometer(board, top, wiper, bottom="GND", r=10e3, position=0.5, name="POT",
+                  project=None, **_):
+    """An off-board potentiometer on a connector (a volume or gain knob): track ``r`` from
+    ``bottom`` to ``top``, the wiper at ``position`` (0 bottom, 1 top). Nets or ``REF.PIN``."""
+    from quirket.blocks import Potentiometer
+
+    board.add(Potentiometer(name, a=_node(project, bottom), w=_node(project, wiper),
+                            b=_node(project, top), r=float(r), position=float(position)))
+
+
+def resistor(board, a, b="GND", r=50.0, name="RLOAD", project=None, **_):
+    """An off-board resistor between two nets or connector pins (a speaker, a load)."""
+    board.add(Resistor(name, _node(project, a), _node(project, b), float(r)))
+
+
+FIXTURES = {"rs422_far_end": rs422_far_end, "arduino_mega": arduino_mega,
+            "potentiometer": potentiometer, "resistor": resistor}
 
 
 def load_block_class(root: Path, spec: str):
@@ -689,7 +709,8 @@ class Project:
         record = rcfg.get("record", "all")
         from quirket.system import solver_options
 
-        result = circuit.run(stop, record=record, **{**solver_options(rcfg), **kw})
+        bench_opts = self.bench.run if self.bench is not None else {}
+        result = circuit.run(stop, record=record, **{**solver_options(rcfg), **bench_opts, **kw})
         if save_to is not None:
             from quirket.results import save
 

@@ -455,3 +455,39 @@ def test_a_matched_pair_joined_by_its_capacitor_meets_the_pairs_data_sheet():
     assert (band[-1] + band[0]) / 2 == pytest.approx(45.1e6, abs=50)
     assert g[600] == pytest.approx(-2.0, abs=0.05)
     assert np.interp(45.1e6 + 25e3, f, g) < -35  # four poles
+
+
+def test_a_three_pin_resistor_is_a_potentiometer_with_its_wiper_on_pin_2():
+    from quirket.blocks import Potentiometer, VSource
+
+    c = Circuit("p")
+    c.add(VSource("V1", p="top", n="GND", dc=10.0))
+    c.add(Potentiometer("R1", a="GND", w="mid", b="top", r=20e3, position=0.25))
+    assert c.run(1e-6).v("mid").y[-1] == pytest.approx(2.5, rel=1e-6)  # node gmin
+
+
+def test_a_bench_sets_its_own_solver_step():
+    from quirket.bench import Bench
+
+    b = Bench.from_config("tune", {"run": {"max_step": 20e-6}})
+    assert b.run == {"max_step": 20e-6}
+    with pytest.raises(ValueError, match="takes"):
+        Bench.from_config("tune", {"run": {"speed": 2}})
+
+
+class _Unpowered(Block):
+    def build(self, b):
+        b.vsource("vp", "GND", [(0, 5.0), (1e-6, 5.0), (2e-6, 0.05)], name="VP")  # supply falls away
+        b.vsource("in", "GND", 1.0, name="VIN")
+        b.resistor("o", "GND", 10e3, name="RL")
+
+
+def test_an_op_amp_whose_supply_falls_below_its_swing_sits_midway():
+    from quirket.parts.opamp import OpAmp
+
+    c = Circuit("u")
+    c.add(_Unpowered("A"))
+    c.add(OpAmp("U1", INP="in", INN="o", OUT="o", VPOS="vp", VNEG="GND", swing_hi=0.1, swing_lo=0.1))
+    w = c.run(5e-6, max_step=50e-9).v("o")
+    assert np.interp(0.9e-6, w.t, w.y) == pytest.approx(1.0, abs=1e-3)  # a follower, powered
+    assert w.y[-1] == pytest.approx(0.025, abs=1e-3)  # unpowered: midway between the rails

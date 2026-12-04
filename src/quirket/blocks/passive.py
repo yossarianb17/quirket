@@ -34,6 +34,33 @@ class Resistor(_TwoTerminal):
         b.resistor(self.a, self.b, self.r, name=self.name)
 
 
+class Potentiometer(Block):
+    """A potentiometer or trimmer: track ``r`` from pin 1 to pin 3, wiper on pin 2 at
+    ``position`` (0: at pin 1, 1: at pin 3). A knob is a setting, so the default is mid-track
+    and a bench sets it (``[bench.NAME.params.R5] position = 0.8``). ``r_min`` is the end
+    resistance each part of the track keeps (wiper contact)."""
+
+    category = "resistor"
+    a = Analog(number="1")
+    w = Analog(number="2")
+    b = Analog(number="3")
+    r = Param(10e3, "ohm", "whole track resistance")
+    position = Param(0.5, "", "wiper position along the track, 0 (pin 1) to 1 (pin 3)")
+    r_min = Param(1.0, "ohm", "least resistance either part of the track keeps")
+
+    def build(self, b):
+        x = float(self.position)
+        if not 0.0 <= x <= 1.0:
+            raise ValueError(f"{self.name}: position {x:g} is outside 0 to 1")
+        r, r_min = float(self.r), float(self.r_min)
+        if self.a.connected and self.w.connected:
+            b.resistor(self.a, self.w, max(r * x, r_min), name=f"{self.name}.A")
+        if self.w.connected and self.b.connected:
+            b.resistor(self.w, self.b, max(r * (1 - x), r_min), name=f"{self.name}.B")
+        if self.a.connected and self.b.connected and not self.w.connected:
+            b.resistor(self.a, self.b, r, name=f"{self.name}.T")
+
+
 class Capacitor(_TwoTerminal):
     """A capacitor; ``esl`` and ``esr`` (0: none) put the part's own series inductance and
     resistance in series with it, so it resonates at 1 / (2 pi sqrt(esl c))."""

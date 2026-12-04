@@ -720,10 +720,18 @@ class Amplifier(Element):
         # rail; going through the linear region first lets Newton close the loop again.
         want = ("high" if tgt > top else "low" if tgt < bot else "linear") if self.clamped \
             else "linear"
-        if {want, self.region} == {"high", "low"}:
+        if self.clamped and top < bot:
+            # supply below the two swings (an unpowered part): no range to clamp into, so the
+            # output sits midway; choosing high or low here would flip every iteration
+            want = "dead"
+        elif {want, self.region} == {"high", "low"}:
             want = "linear"
         self.region = want
-        if want == "high":
+        if want == "dead":
+            G.add(k, hi, -0.5)
+            G.add(k, lo, -0.5)
+            f[k] += 0.5 * (self.swing_hi - self.swing_lo)
+        elif want == "high":
             G.add(k, hi, -1.0)
             f[k] += self.swing_hi
         elif want == "low":
