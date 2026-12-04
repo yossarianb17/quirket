@@ -1,0 +1,334 @@
+"""Harmonic balance and the device-level circuit envelope.
+
+Decision: vault/Milestones/M6-rf/Decisions/RF - harmonic balance.md.
+
+Every unknown of the transient engine is held at ``N = 2 K + 1`` time samples over one period
+``T = 1 / f0`` of a carrier (a collocation, or "time-sample", harmonic balance: the samples
+carry harmonics 0 to ``K``). The equations at sample ``s`` are the transient engine's own:
+
+    G x_s + (C x + q(x))' + i(x_s) + [frequency-domain elements] = b(t + s T / N)
+
+with the fast-time derivative ``'`` taken spectrally (a circulant matrix ``D``). Each element
+gives what it gives the transient: ``stamp_static`` (G, C), ``stamp_nl`` (current and its
+Jacobian), ``stamp_q`` (charge and its Jacobian), ``stamp_tv`` (switch and driver states, held
+over the period); elements that the transient runs by history (lines, S-parameter blocks) give
+``stamp_ac`` at each harmonic instead. Newton solves all samples at once.
+
+Steady state (:meth:`HarmonicBalance.steady`): the periodic solution of a circuit driven at
+``f0`` and its harmonics, with source stepping when Newton needs it.
+
+Envelope (:meth:`HarmonicBalance.envelope`): the multi-time form. The slow time steps in whole
+carrier periods, so each step's samples keep the carrier's phase; the slow derivative of
+``C x + q(x)`` is backward Euler or BDF2 on the samples. Sources are read at the absolute times
+of each step's samples, so a tone near the carrier (an LO 1 kHz off, say) rotates its harmonic
+from step to step, and baseband sources (audio, control lines) ride on harmonic 0. The digital
+kernel runs between steps; analog-to-digital watches read harmonic 0 (the period's mean).
+
+Limits: harmonics above ``K`` alias (choose ``K`` for the circuit's nonlinearity); one carrier
+and its harmonics (a mixer whose LO and RF are unrelated needs the offset to ride on the
+envelope, with the slow step fine enough for it); frequency-domain elements are quasi-static in
+slow time; digital events land on slow steps, not between them.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import scipy.sparse as sp
+import scipy.sparse.linalg as spla
+
+from quirket.core.elements import Acc
+from quirket.core.engine import ConvergenceError
+
+_SKIP = {"name", "nodes", "ix", "br", "limited"}
+
+
+def _scalar_state(e) -> dict:
+    """The element's scalar attributes (junction voltages it limits against, the amplifier's
+    region): kept per sample, as each sample is its own Newton history."""
+    return {k: v for k, v in vars(e).items()
+            if k not in _SKIP and isinstance(v, (bool, int, float, str))}
+
+
+def circulant(spectrum: np.ndarray) -> np.ndarray:
+    """N x N real matrix of the operator y = ifft(H fft(x)) for a Hermitian spectrum H."""
+    c = np.real(np.fft.ifft(spectrum))
+    n = len(c)
+    idx = (np.arange(n)[:, None] - np.arange(n)[None, :]) % n
+    return c[idx]
+
+
+class HBResult:
+    """Samples over one period (or one period per envelope step) of every unknown."""
+
+    def __init__(self, hb, times, samples):
+        self.hb = hb
+        self.times = np.asarray(times, dtype=float)
+        self.samples = samples  # (n_steps, N, n_unknowns)
+
+    def node(self, net: str) -> int:
+        return self.hb.engine.index[net]
+
+    def harmonics(self, net: str) -> np.ndarray:
+        """(n_steps, K + 1) complex: harmonic 0 is the mean; harmonic k > 0 the peak phasor,
+        v = Re{V_k exp(j k w0 t)}."""
+        x = self.samples[:, :, self.node(net)]
+        c = np.fft.fft(x, axis=1) / self.hb.N
+        out = c[:, : self.hb.K + 1].copy()
+        out[:, 1:] *= 2.0
+        return out
+
+    def dc(self, net: str) -> np.ndarray:
+        return self.harmonics(net)[:, 0].real
+
+    def amplitude(self, net: str, k: int = 1) -> np.ndarray:
+        return np.abs(self.harmonics(net)[:, k])
+
+    def waveform(self, net: str, step: int = -1):
+        """(t, v) over the period of one step."""
+        t = self.times[step] + np.arange(self.hb.N) * self.hb.T / self.hb.N
+        return t, self.samples[step, :, self.node(net)]
+
+
+class HarmonicBalance:
+    """Harmonic balance on a transient :class:`~quirket.core.engine.Engine` (built by
+    :meth:`quirket.core.circuit.Circuit.harmonic_balance`)."""
+
+    def __init__(self, engine, f0: float, n_harm: int = 7):
+        if f0 <= 0 or n_harm < 1:
+            raise ValueError("harmonic balance: f0 > 0 and n_harm >= 1")
+        self.engine = eng = engine
+        self.f0, self.K = float(f0), int(n_harm)
+        self.N = 2 * self.K + 1
+        self.T = 1.0 / self.f0
+        self.w0 = 2.0 * math.pi * self.f0
+        m = np.fft.fftfreq(self.N, d=1.0 / self.N)
+        self.D = circulant(1j * self.w0 * m)
+        self.freq_el = [e for e in eng.el if (e.has_history or e.ac_only) and not e.nonlinear]
+        self.tv_el = [e for e in eng.tv if e not in self.freq_el]
+        self.nl = list(eng.nl)
+        self.q_el = list(eng.q_el)
+        self.state_el = list(dict.fromkeys(self.nl + self.q_el))
+        self._fd = self._freq_blocks()
+        self.stats = {"newton": 0, "steps": 0, "rejected": 0}
+
+    # linear part ------------------------------------------------------------------------------
+    def _freq_blocks(self):
+        """Circulant blocks of the elements solved in frequency (lines, S-parameter blocks)."""
+        if not self.freq_el:
+            return None
+        vals: dict[tuple[int, int], np.ndarray] = {}
+        for k in range(self.K + 1):
+            y = Acc()
+            for e in self.freq_el:
+                e.stamp_ac(k * self.w0, y)
+            for r, c, v in zip(y.r, y.c, y.v, strict=True):
+                vals.setdefault((r, c), np.zeros(self.K + 1, dtype=complex))[k] += v
+        n, N = self.engine.n, self.N
+        rows, cols, data = [], [], []
+        sidx = np.arange(N)
+        for (r, c), yk in vals.items():
+            spec = np.empty(N, dtype=complex)
+            spec[: self.K + 1] = yk
+            spec[self.K + 1:] = np.conj(yk[1:][::-1])
+            spec[0] = spec[0].real
+            blk = circulant(spec)
+            rows.append(np.repeat(sidx * n + r, N))
+            cols.append(np.tile(sidx * n + c, N))
+            data.append(blk.ravel())
+        return sp.csr_matrix((np.concatenate(data), (np.concatenate(rows), np.concatenate(cols))),
+                             shape=(n * N, n * N))
+
+    def _linear(self, t, a0):
+        eng, N = self.engine, self.N
+        tv = Acc()
+        for e in self.tv_el:
+            e.stamp_tv(t, tv)
+        G = eng.G0
+        if tv.v:
+            G = G + sp.csr_matrix((tv.v, (tv.r, tv.c)), shape=(eng.n, eng.n))
+        eye = sp.identity(N, format="csr")
+        A = sp.kron(eye, G) + sp.kron(sp.csr_matrix(self.D), eng.C0)
+        if a0:
+            A = A + sp.kron(eye, eng.C0 * a0)
+        if self._fd is not None:
+            A = A + self._fd
+        return A.tocsr()
+
+    def _sources(self, t):
+        return np.array([self.engine._rhs(t + s * self.T / self.N) for s in range(self.N)])
+
+    # nonlinear part ---------------------------------------------------------------------------
+    def _nonlinear(self, X, states, a0):
+        """Per sample: Jacobian and Norton terms of the nonlinear currents, and the charges.
+        Returns (sparse Jacobian, f (N, n), q (N, n), Cq x (N, n), any junction limited)."""
+        n, N = self.engine.n, self.N
+        rows, cols, data = [], [], []
+        f = np.zeros((N, n))
+        q = np.zeros((N, n))
+        cqx = np.zeros((N, n))
+        limited = False
+        Dd = self.D
+        for s in range(N):
+            for e in self.state_el:
+                vars(e).update(states[s][e])
+            g = Acc()
+            for e in self.nl:
+                e.stamp_nl(X[s], g, f[s])
+                limited = limited or bool(getattr(e, "limited", False))
+            if g.v:
+                rows.append(s * n + np.asarray(g.r))
+                cols.append(s * n + np.asarray(g.c))
+                data.append(np.asarray(g.v, dtype=float))
+            if self.q_el:
+                cq = Acc()
+                for e in self.q_el:
+                    e.stamp_q(X[s], cq, q[s])
+                if cq.v:
+                    r, c, v = np.asarray(cq.r), np.asarray(cq.c), np.asarray(cq.v, dtype=float)
+                    np.add.at(cqx[s], r, v * X[s][c])
+                    # d/dt (fast, spectral) of the charge at every sample, slow a0 at this one
+                    w = Dd[:, s].copy()
+                    w[s] += a0
+                    nz = np.nonzero(w)[0]
+                    rows.append((nz[:, None] * n + r[None, :]).ravel())
+                    cols.append(np.repeat(s * n + c[None, :], len(nz), axis=0).ravel())
+                    data.append((w[nz][:, None] * v[None, :]).ravel())
+            for e in self.state_el:
+                states[s][e] = _scalar_state(e)
+        if rows:
+            J = sp.csr_matrix((np.concatenate(data), (np.concatenate(rows), np.concatenate(cols))),
+                              shape=(n * N, n * N))
+        else:
+            J = sp.csr_matrix((n * N, n * N))
+        return J, f, q, cqx, limited
+
+    def _newton(self, t, X0, states, B, a0=0.0, hist=None, max_iter=None):
+        """Solve one period at slow time ``t``: ``hist`` (N, n) is the slow-derivative history
+        (BE: -(C x + q)_prev / h, scaled into a0 by the caller), None for the steady state."""
+        eng, opt = self.engine, self.engine.opt
+        n, N = eng.n, self.N
+        L = self._linear(t, a0)
+        X = X0.copy()
+        max_iter = max_iter or opt.max_newton
+        with np.errstate(over="ignore", invalid="ignore"):
+            for it in range(max_iter):
+                J, f, q, cqx, limited = self._nonlinear(X, states, a0)
+                rhs = B - f
+                if self.q_el:
+                    dq = q - cqx
+                    rhs = rhs - self.D @ dq - a0 * dq
+                if hist is not None:
+                    rhs = rhs - hist
+                A = (L + J).tocsc()
+                try:
+                    Xn = spla.splu(A).solve(rhs.ravel()).reshape(N, n)
+                except RuntimeError as err:  # singular
+                    raise ConvergenceError(f"harmonic balance: singular matrix at t={t:.6g}") \
+                        from err
+                self.stats["newton"] += 1
+                if not np.all(np.isfinite(Xn)):
+                    raise ConvergenceError(f"harmonic balance diverged at t={t:.6g}")
+                dx = np.abs(Xn - X)
+                tol = opt.reltol * np.maximum(np.abs(Xn), np.abs(X)) + opt.abstol_v
+                X = Xn
+                if it > 0 and np.all(dx <= tol) and not limited:
+                    return X
+        raise ConvergenceError(f"harmonic balance: Newton did not converge at t={t:.6g}")
+
+    def _fresh_states(self):
+        base = {e: _scalar_state(e) for e in self.state_el}
+        return [{e: dict(v) for e, v in base.items()} for _ in range(self.N)]
+
+    # analyses ---------------------------------------------------------------------------------
+    def steady(self, t: float = 0.0, x_op=None, steps=(1.0,)) -> HBResult:
+        """Periodic steady state with the sources as they are at slow time ``t`` (digital side
+        settled, switches in their state then). Starts from the DC operating point and steps
+        the sources' periodic part up (``steps``, then halving) if Newton needs it."""
+        eng = self.engine
+        if x_op is None:
+            x_op = eng.operating_point()
+        for e in eng.el:
+            e.t_ac = float(t)
+        B = self._sources(t)
+        b_dc = B.mean(axis=0)
+        X = np.tile(x_op, (self.N, 1))
+        states = self._fresh_states()
+        done, alphas = 0.0, list(steps)
+        while alphas:
+            a = alphas[0]
+            Ba = b_dc + a * (B - b_dc)
+            saved = [{e: dict(v) for e, v in st.items()} for st in states]
+            try:
+                X = self._newton(t, X, states, Ba)
+                done = a
+                alphas.pop(0)
+            except ConvergenceError:
+                states = saved
+                mid = 0.5 * (done + a)
+                if mid - done < 1e-4:
+                    raise
+                alphas.insert(0, mid)
+        return HBResult(self, [t], X[None])
+
+    def envelope(self, stop: float, step: float, x0: HBResult | None = None, method="gear2",
+                 on_step=None) -> HBResult:
+        """Run the envelope from 0 to ``stop`` in slow steps of ``step`` (rounded to whole
+        carrier periods). ``x0``: the starting periodic state (default: :meth:`steady` at 0)."""
+        if method not in ("be", "gear2"):
+            raise ValueError("envelope method is 'be' or 'gear2'")
+        eng, kernel, N = self.engine, self.engine.kernel, self.N
+        h = max(1, round(step / self.T)) * self.T
+        if x0 is None:
+            x0 = self.steady(0.0)
+        X = x0.samples[-1].copy()
+        states = self._fresh_states()
+
+        def charge(Xs):
+            Q = np.asarray((eng.C0 @ Xs.T).T)
+            if self.q_el:
+                for s in range(N):
+                    for e in self.state_el:
+                        vars(e).update(states[s][e])
+                    q = np.zeros(eng.n)
+                    for e in self.q_el:
+                        e.stamp_q(Xs[s], Acc(), q)
+                    Q[s] += q
+            return Q
+
+        times, out = [0.0], [X.copy()]
+        Q1, Q0 = charge(X), None
+        t = 0.0
+        x_mean = X.mean(axis=0)
+        n_steps = math.floor(stop / h + 1e-9)
+        for k in range(1, n_steps + 1):
+            t1 = k * h
+            kernel.run_until(t1)
+            for e in eng.el:
+                e.t_ac = t1
+            B = self._sources(t1)
+            if method == "gear2" and Q0 is not None:
+                a0 = 1.5 / h
+                hist = -(2.0 * Q1 - 0.5 * Q0) / h
+            else:
+                a0 = 1.0 / h
+                hist = -Q1 / h
+            try:
+                Xn = self._newton(t1, X, states, B, a0=a0, hist=hist)
+            except ConvergenceError:
+                self.stats["rejected"] += 1
+                # one retry from a fresh per-sample history (a junction state left far away)
+                states = self._fresh_states()
+                Xn = self._newton(t1, X, states, B, a0=a0, hist=hist, max_iter=4 * eng.opt.max_newton)
+            X = Xn
+            Q0, Q1 = Q1, charge(X)
+            xm = X.mean(axis=0)
+            eng._check_watches(t, t1, x_mean, xm)
+            x_mean, t = xm, t1
+            self.stats["steps"] += 1
+            times.append(t1)
+            out.append(X.copy())
+            if on_step:
+                on_step(t1, X)
+        return HBResult(self, times, np.array(out))

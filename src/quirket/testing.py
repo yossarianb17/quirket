@@ -205,6 +205,18 @@ class Board:
         rf = self.result.rf
         return None if rf is None else _PinNames(rf, self.project)
 
+    def carrier(self, net: str, k: int = 1):
+        """Peak amplitude of harmonic ``k`` of the carrier on a net over time (a Waveform),
+        from a bench run as a circuit envelope (``[bench.NAME.envelope]``)."""
+        from quirket.core.waveform import Waveform
+
+        env = getattr(self.result, "carrier", None)
+        if env is None:
+            raise ValueError("carrier(): the bench is not run as an envelope "
+                             "([bench.NAME.envelope] f0 = ...)")
+        node = net if net in env.hb.engine.index else self.node(net)
+        return Waveform(env.times, env.amplitude(node, k), f"{net} h{k}")
+
     def settled(self) -> float:
         """The bench's settle time, or the end of the run when that is earlier."""
         return min(self.bench.settle, self.result.stop) if self.bench is not None else self.result.stop

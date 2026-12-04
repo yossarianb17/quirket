@@ -72,8 +72,31 @@ def _solver(name: str, run: dict) -> dict:
         raise ValueError(f"bench {name!r}: [run] takes {', '.join(SOLVER_KEYS)}; "
                          f"not {', '.join(sorted(extra))}")
     return dict(run)
+
+
+ENVELOPE_KEYS = ("f0", "harmonics", "step", "method")
+
+
+def _envelope(name: str, env: dict) -> dict:
+    """A bench run as a circuit envelope (``[bench.NAME.envelope]``: ``f0`` the carrier,
+    ``harmonics`` kept, ``step`` the slow step, ``method`` 'gear2' or 'be')."""
+    if not env:
+        return {}
+    extra = set(env) - set(ENVELOPE_KEYS)
+    if extra or "f0" not in env:
+        raise ValueError(f"bench {name!r}: [envelope] takes f0 (required), harmonics, step, "
+                         f"method" + (f"; not {', '.join(sorted(extra))}" if extra else ""))
+    out = {"f0": float(env["f0"]), "harmonics": int(env.get("harmonics", 7))}
+    if "step" in env:
+        out["step"] = float(env["step"])
+    if env.get("method", "gear2") not in ("gear2", "be"):
+        raise ValueError(f"bench {name!r}: [envelope] method is 'gear2' or 'be'")
+    out["method"] = env.get("method", "gear2")
+    return out
+
+
 BENCH_KEYS = {"drive", "params", "fixture", "stimulus", "settle", "stop", "doc", "test",
-              "blocks", "run"}
+              "blocks", "run", "envelope"}
 
 
 @dataclass
@@ -89,6 +112,7 @@ class Bench:
     tests: list = field(default_factory=list)  # [[bench.NAME.test]]: {type, setting = value}
     blocks: dict = field(default_factory=dict)  # [bench.NAME.blocks]: [blocks] entries replaced
     run: dict = field(default_factory=dict)  # [bench.NAME.run]: solver settings over [run]'s
+    envelope: dict = field(default_factory=dict)  # [bench.NAME.envelope]: run as an envelope
 
     @classmethod
     def from_config(cls, name: str, cfg: dict) -> Bench:
@@ -107,7 +131,8 @@ class Bench:
                    list(cfg.get("fixture", [])), dict(cfg.get("stimulus", {})),
                    float(cfg.get("settle", 20e-6)), None if stop in (None, "auto") else float(stop),
                    str(cfg.get("doc", "")), [dict(t) for t in tests],
-                   dict(cfg.get("blocks", {})), _solver(name, cfg.get("run", {})))
+                   dict(cfg.get("blocks", {})), _solver(name, cfg.get("run", {})),
+                   _envelope(name, cfg.get("envelope", {})))
 
     def last_event(self) -> float:
         """Time of the last scheduled change across the drives (clocks count as none)."""

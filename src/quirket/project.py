@@ -710,7 +710,13 @@ class Project:
         from quirket.system import solver_options
 
         bench_opts = self.bench.run if self.bench is not None else {}
-        result = circuit.run(stop, record=record, **{**solver_options(rcfg), **bench_opts, **kw})
+        opts = {**solver_options(rcfg), **bench_opts, **kw}
+        env = self.bench.envelope if self.bench is not None else {}
+        if env:  # a circuit envelope (harmonic balance on slow steps)
+            keep = ("reltol", "abstol_v", "abstol_i")
+            result = circuit.run_envelope(stop, **env, **{k: opts[k] for k in keep if k in opts})
+        else:
+            result = circuit.run(stop, record=record, **opts)
         if save_to is not None:
             from quirket.results import save
 

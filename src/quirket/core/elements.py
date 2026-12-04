@@ -100,7 +100,9 @@ class Tones:
         terms = []
         for f, a in self.tones:
             if isinstance(a, PWL):
-                pts = ", ".join(f"{t:.15g}, {v:.15g}" for t, v in zip(a.t, a.v))
+                # ngspice's pwl() extrapolates past its last point: hold the last value
+                tv = [*zip(a.t, a.v), (a.t[-1] + 1e3, a.v[-1])]
+                pts = ", ".join(f"{t:.15g}, {v:.15g}" for t, v in tv)
                 amp = f"pwl(time, {pts})" if len(a.t) > 1 else f"{a.v[0]:.15g}"
             else:
                 amp = f"{a:.15g}"

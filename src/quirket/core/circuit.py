@@ -516,6 +516,39 @@ class Circuit:
             res.rf = solve_envelope(self, res, self._rf_elements, n_points=rf_points)
         return res
 
+    def harmonic_balance(self, f0: float, n_harm: int = 7, reltol=1e-4, abstol_v=1e-7,
+                         abstol_i=1e-10, max_newton=100):
+        """A :class:`quirket.core.hb.HarmonicBalance` on this circuit at carrier ``f0`` with
+        harmonics 0 to ``n_harm``: ``.steady()`` for the periodic steady state,
+        ``.envelope(stop, step)`` for the device-level circuit envelope."""
+        from quirket.core.hb import HarmonicBalance
+
+        opts = Options("trap", reltol, abstol_v, abstol_i, None, 1e-12, max_newton=max_newton)
+        engine, *_ = self._setup(opts)
+        self.engine = engine
+        return HarmonicBalance(engine, f0, n_harm)
+
+    def run_envelope(self, stop: float, f0: float, harmonics: int = 7, step: float | None = None,
+                     method: str = "gear2", reltol=1e-4, abstol_v=1e-7, abstol_i=1e-10,
+                     **_ignored) -> Result:
+        """A run as a device-level circuit envelope (:mod:`quirket.core.hb`): every net carries
+        harmonics 0 to ``harmonics`` of ``f0`` that change from slow step to slow step
+        (``step``, default stop / 2000, rounded to whole carrier periods). The Result's
+        voltages are each step's period mean (harmonic 0); ``res.carrier`` holds the whole
+        periodic solution (``.harmonics(net)``, ``.amplitude(net, k)``)."""
+        hb = self.harmonic_balance(f0, harmonics, reltol=reltol, abstol_v=abstol_v,
+                                   abstol_i=abstol_i)
+        engine = self.engine
+        env = hb.envelope(stop, step or stop / 2000.0, method=method)
+        names = list(engine.node_names)
+        rec = env.samples.mean(axis=1)[:, : len(names)]
+        engine.stats.update(hb.stats)
+        res = Result(self, env.times, rec, names, engine.kernel, engine, stop)
+        res.watches = engine.watches
+        res.rf = None
+        res.carrier = env
+        return res
+
     # SPICE export ----------------------------------------------------------------------------------
     def spice(self, title=None, stop=None, options="", maxstep=None, save=None) -> str:
         """The same netlist as SPICE text (call after ``run`` so driver PWLs hold the run's edges)."""

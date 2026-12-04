@@ -1,0 +1,129 @@
+"""Harmonic balance and the device-level circuit envelope against ngspice transients
+(decision: vault/Milestones/M6-rf/Decisions/RF - harmonic balance.md)."""
+
+import numpy as np
+import pytest
+
+from quirket.core.block import Block
+from quirket.core.circuit import Circuit
+from quirket.core.elements import PWL, Tones
+from quirket.io import ngspice
+from quirket.parts.discretes import MMBT3904
+
+needs_ngspice = pytest.mark.skipif(not ngspice.available(), reason="ngspice not installed")
+
+F = 10e6
+T = 1.0 / F
+# Zetex BAT54 card (as tests/test_part_types.py)
+BAT54 = {"IS": 649e-9, "N": 1.04, "RS": 2.09, "IKF": 20e-3, "XTI": 2, "EG": 0.58,
+         "CJO": 12.4e-12, "M": 0.333, "VJ": 0.35, "FC": 0.5, "BV": 50.0, "IBV": 10e-6,
+         "NBV": 1.5, "ISR": 0.0, "TT": 0.0}
+
+
+class Detector(Block):
+    def __init__(self, name, amp=1.5, rs=50.0, cl=1e-9, rl=10e3, **kw):
+        self.amp, self.rs, self.cl, self.rl = amp, rs, cl, rl
+        super().__init__(name, **kw)
+
+    def build(self, b):
+        b.vsource("vin", "GND", Tones([(F, self.amp)]), name="VIN")
+        b.resistor("vin", "a", self.rs, name="RS")
+        b.junction_diode("a", "k", name="D1", **BAT54)
+        b.capacitor("k", "GND", self.cl, name="CL")
+        b.resistor("k", "GND", self.rl, name="RL")
+
+
+class Stage(Block):
+    """A common-emitter stage driven into clipping."""
+
+    def build(self, b):
+        b.vsource("vcc", "GND", 12.0, name="VCC")
+        b.vsource("sig", "GND", Tones([(F, 0.3)]), name="VIN")
+        b.resistor("sig", "x", 50, name="RS")
+        b.capacitor("x", "bb", 10e-9, name="CIN")
+        b.resistor("vcc", "bb", 47e3, name="RB1")
+        b.resistor("bb", "GND", 10e3, name="RB2")
+        b.resistor("vcc", "c", 1e3, name="RC")
+        b.resistor("e", "GND", 220, name="RE")
+        b.capacitor("e", "GND", 100e-9, name="CE")
+        b.capacitor("c", "GND", 20e-12, name="CC")
+
+
+def _last_period(ref, stop, t_samples):
+    return np.interp(stop - T + t_samples, ref.t, ref.y)
+
+
+def test_hb_d_matrix_differentiates_a_sine():
+    from quirket.core.hb import circulant
+
+    n, w0 = 15, 2 * np.pi * F
+    m = np.fft.fftfreq(n, d=1.0 / n)
+    D = circulant(1j * w0 * m)
+    t = np.arange(n) * T / n
+    assert np.allclose(D @ np.sin(3 * w0 * t), 3 * w0 * np.cos(3 * w0 * t), rtol=0, atol=1e-6 * w0)
+
+
+@needs_ngspice
+def test_steady_state_of_a_diode_detector_matches_ngspice():
+    c = Circuit("hb_det")
+    c.add(Detector("A"))
+    r = c.harmonic_balance(F, n_harm=15).steady()
+    stop = 60e-6  # six RC time constants: settled
+    ref = ngspice.run(c.spice(stop=stop, options="reltol=1e-6", maxstep=1e-9, save=["a", "k"]))
+    for net, tol in (("k", 1e-3), ("a", 2e-3)):  # 2.9 V p-p at a
+        t, v = r.waveform(net)
+        assert np.max(np.abs(v - _last_period(ref[net], stop, t - t[0]))) < tol
+
+
+@needs_ngspice
+def test_steady_state_of_a_clipping_transistor_stage_matches_ngspice():
+    c = Circuit("hb_amp")
+    c.add(Stage("A"))
+    c.add(MMBT3904("Q1", C="c", B="bb", E="e"))
+    r = c.harmonic_balance(F, n_harm=25).steady()
+    stop = 400e-6
+    ref = ngspice.run(c.spice(stop=stop, options="reltol=1e-6", maxstep=2e-9, save=["c", "bb"]))
+    t, v = r.waveform("c")
+    vr = _last_period(ref["c"], stop, t - t[0])
+    assert np.ptp(vr) > 9.0  # driven to both rails
+    assert np.max(np.abs(v - vr)) < 0.01 * np.ptp(vr)
+    assert r.dc("c")[0] == pytest.approx(vr.mean(), abs=5e-3)
+
+
+@needs_ngspice
+def test_envelope_follows_a_detector_through_amplitude_steps():
+    # attack 1 k x 2 nF (20 carrier periods) and decay 20 k x 2 nF: slow against the carrier,
+    # as the envelope assumes; the amplitude steps take 10 periods
+    amp = PWL([(0, 0.5), (30e-6, 0.5), (31e-6, 2.0), (100e-6, 2.0), (101e-6, 1.0)])
+    c = Circuit("hb_env")
+    c.add(Detector("A", amp=amp, rs=1e3, cl=2e-9, rl=20e3))
+    stop = 200e-6
+    ref = ngspice.run(c.spice(stop=stop, options="reltol=1e-6", maxstep=2e-9, save=["k"]))["k"]
+    r = c.harmonic_balance(F, n_harm=15).envelope(stop, 0.5e-6, method="gear2")
+    errs = []
+    for t, x in zip(r.times, r.dc("k"), strict=True):
+        if 25e-6 <= t <= stop - T:  # ngspice starts from DC, the envelope from steady state
+            errs.append(x - _last_period(ref, t + T, np.linspace(0, T, 50, endpoint=False)).mean())
+    errs = np.abs(errs)
+    assert np.ptp(r.dc("k")) > 0.9
+    assert float(np.sqrt(np.mean(errs ** 2))) < 2e-3
+    assert errs.max() < 15e-3
+
+
+def test_spice_export_of_a_pwl_amplitude_holds_its_last_value():
+    src = Tones([(F, PWL([(0, 0.5), (1e-6, 2.0)]))]).spice()
+    assert "1000.000001, 2" in src
+
+
+def test_a_bench_runs_as_an_envelope():
+    from quirket.bench import Bench
+
+    b = Bench.from_config("agc", {"envelope": {"f0": 12.288e6, "harmonics": 5, "step": 20e-6}})
+    assert b.envelope == {"f0": 12.288e6, "harmonics": 5, "step": 20e-6, "method": "gear2"}
+    with pytest.raises(ValueError, match="f0"):
+        Bench.from_config("agc", {"envelope": {"harmonics": 5}})
+    c = Circuit("hb_run")
+    c.add(Detector("A"))
+    r = c.run_envelope(20e-6, F, harmonics=15, step=1e-6)
+    assert r.v("k").y[-1] == pytest.approx(1.2013, abs=1e-3)  # steady state, as above
+    assert r.carrier.amplitude("a", 1)[-1] > 1.0
