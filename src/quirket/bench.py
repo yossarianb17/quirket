@@ -14,6 +14,7 @@ before a frequency-domain test reads its state. Nothing here knows a board. Exam
     CLK = {clock = 10e6, high = 3.3}                        # square wave
     DATA = {bits = "1011 0010", rate = 1e6, high = 3.3}     # NRZ bits (or prbs = n)
     RXD = {uart = "48 65 6c", baud = 115200, high = 3.3}    # 8N1 bytes, hex (or prbs = n)
+    SCL = {i2c = "38: 03 7F; 50: 00 10 / 4", sda = "SDA", rate = 100e3}  # an I2C controller
 
     ANT = {rf = 2.4e9, dbm = -60}                           # an RF generator (dbm may be (t, dBm) points)
     RFIN = {sine = 7.1e6, dbm = -50}                        # the same as a waveform in the transient
@@ -39,7 +40,10 @@ A drive on a net whose pins are all digital becomes a :class:`~quirket.digital.P
 1 above half the drive's high level); on any other net, an ideal voltage source to ground. An
 ``rf`` generator is solved as an envelope on the RF side; a ``sine`` generator (same settings:
 ``sine = Hz``, ``dbm``, ``z0``) is a waveform behind its ``z0`` in the transient, for a board
-that mixes, switches or samples the signal (a sampling mixer, an ADC).
+that mixes, switches or samples the signal (a sampling mixer, an ADC). An ``i2c`` drive on the SCL net
+is a bus controller with open-drain pins on SCL and the ``sda`` net, running the script's
+transfers (:func:`quirket.digital.i2c.parse_script`) from ``delay``; the board's pull-ups make
+the high level, and its log is on the bench block (``BENCH_<net>``).
 Decision: vault/Milestones/M7-app/Decisions/App - RF board import.md (test benches).
 """
 
@@ -52,7 +56,7 @@ from itertools import pairwise
 
 from quirket.digital.uart import prbs_bytes, uart_frame
 
-WAVE_KEYS = ("dc", "pwl", "clock", "bits", "uart", "rf", "sine", "load", "r")
+WAVE_KEYS = ("dc", "pwl", "clock", "bits", "uart", "rf", "sine", "load", "r", "i2c")
 RF_OFF = -200.0  # dBm, drawn for a generator that is off
 BENCH_KEYS = {"drive", "params", "fixture", "stimulus", "settle", "stop", "doc", "test",
               "blocks"}
@@ -181,6 +185,8 @@ def waveform(spec, stop: float, where: str = "drive") -> list[tuple[float, float
     kind = kind[0]
     if kind in ("rf", "sine", "load"):
         return _rf_points(spec, kind, where)
+    if kind == "i2c":
+        return _i2c_span(spec, where)
     if kind == "r":
         if set(spec) != {"r"}:
             raise ValueError(f"{where}: r (a resistor to ground) has no setting "
@@ -261,6 +267,38 @@ def _rf_points(spec, kind, where) -> list[tuple[float, float]]:
     return [(t, max(p, RF_OFF)) for t, p in pts]
 
 
+def _i2c_span(spec, where) -> list[tuple[float, float]]:
+    """An I2C drive as two points, idle (1) from 0 to the script's estimated end: the bus
+    levels come from the board's pull-ups, so only the span is drawn."""
+    from quirket.digital.i2c import parse_script
+
+    extra = set(spec) - {"i2c", "sda", "rate", "delay"}
+    if extra:
+        raise ValueError(f"{where}: i2c takes sda, rate and delay (not {sorted(extra)})")
+    if not spec.get("sda"):
+        raise ValueError(f"{where}: i2c needs sda = \"NET\" (this drive's net is SCL)")
+    try:
+        steps = parse_script(spec["i2c"])
+    except ValueError as e:
+        raise ValueError(f"{where}: {e}") from None
+    rate = _f(spec.get("rate", 100e3), f"{where} rate")
+    if rate <= 0:
+        raise ValueError(f"{where}: rate must be > 0 Hz")
+    t = _f(spec.get("delay", 10e-6), f"{where} delay")
+    for st in steps:
+        if st[0] == "wait":
+            t += st[1]
+            continue
+        if st[0] == "w":
+            n = len(st[2]) + 1
+        elif st[0] == "r":
+            n = st[2] + 1
+        else:
+            n = len(st[2]) + st[3] + 2
+        t += (9 * n + 3 + (1 if st[0] == "wr" else 0)) / rate
+    return [(0.0, 1.0), (t, 1.0)]
+
+
 def _hex(x, where) -> bytes:
     if isinstance(x, list):
         return bytes(int(v) for v in x)
@@ -303,6 +341,28 @@ def apply_drives(circuit, bench: Bench, stop: float, copper=None, pins=None) -> 
         if net not in doms:
             raise ValueError(f"{where}: no net {net!r} in the circuit")
         name = "BENCH_" + re.sub(r"\W", "_", net0)
+        if isinstance(spec, dict) and "i2c" in spec:
+            from quirket.digital.i2c import I2CScript, parse_script
+
+            extra = set(spec) - {"i2c", "sda", "rate", "delay"}
+            if extra or "sda" not in spec:
+                raise ValueError(f"{where}: i2c takes sda = NET, and rate, delay (not "
+                                 f"{sorted(extra)})" if extra else f"{where}: i2c needs sda = "
+                                 "\"NET\" (this drive's net is SCL)")
+            sda0 = str(spec["sda"])
+            sda = (pins[sda0] if sda0 in (pins or {}) and sda0 not in doms
+                   else (copper or {}).get(sda0, sda0))
+            if sda not in doms:
+                raise ValueError(f"{where}: no net {sda!r} in the circuit")
+            try:
+                parse_script(spec["i2c"])
+            except ValueError as e:
+                raise ValueError(f"{where}: {e}") from None
+            circuit.add(I2CScript(name, SCL=net, SDA=sda, script=spec["i2c"],
+                                  rate=_f(spec.get("rate", 100e3), f"{where} rate"),
+                                  start_at=_f(spec.get("delay", 10e-6), f"{where} delay")))
+            added.append(name)
+            continue
         if isinstance(spec, dict) and "r" in spec:
             from quirket.blocks import Resistor
 

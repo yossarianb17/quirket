@@ -184,6 +184,42 @@ project files.
   `[bench.NAME.params.REF]`.
 - **Who decided:** Sam approved the setting; the default is Claude's, confirmed: no
 
+## 2026-12-04: fourth trial, a transceiver motherboard: transistors, I2C behind a level shifter, switched rails
+
+Sam (2026-12-03, through the coordinator): "lets do another board". The board was a published
+CC0 KiCad 6 HF transceiver motherboard (2SC3357 and MMBT3904 amplifier stages with ferrite
+transformers, AS169-73 RF switches, PCA9554A / MCP4725 / 24CW640 on I2C through a BSS138 level
+shifter, PTT switching 13.8 V and 8 V TX / RX rails with Si2369 P-MOSFETs). Files and results
+stay in the project files.
+
+- **What:** SPICE-level transistors: core `BJT` (Gummel-Poon) and `MOSFET` (level 1) elements
+  with nonlinear junction and transit-time charge (`Element.stamp_q`; the engine integrates
+  q(x) with its own history), pnjlim and SPICE's fetlim / limvds; unmodelled card parameters
+  refused by name. Logic outputs into analog loads (`LogicOutput`, inserted by
+  `bridge_analog_outputs`; open-drain pins switch to ground and read the bus back), so an I2C
+  bus runs through a MOSFET level shifter. A bench `i2c` drive (`I2CScript`), targets that NACK
+  their address while busy (`on_address`), DAC outputs (`DriverHandle.to`). Logic inputs on a
+  net take the strictest thresholds of the parts on it. Parts not fitted by value ("DNI",
+  "100n DNP") or KiCad's DNP flag; upper-case P / N / U value suffixes. `Transformer` takes a
+  ferrite core (turns, AL, mu_i, complex mu at f_core) for magnetising L and core loss.
+  `Board.sparams` / `gain_db` / new `Board.dc` linearise the run itself at a time (switches,
+  drivers and sources in their state then: `Engine.linearise_at`) for boards with no RF side.
+  The first step after a breakpoint is checked by step doubling. Parts:
+  [[Discrete transistors]], [[I2C peripherals]], [[AS169-73]], [[Logic and regulators]].
+- **Why:** the board needed every one: bias and gain claims are transistor claims, the I2C bus
+  crosses analog parts, and the PTT sequence is logic driving power MOSFETs. Linearising at
+  t = 0 read the board before its logic had settled (both RX and TX rails half on).
+- **Evidence:** `tests/test_devices.py` (9) against ngspice: bias 1 mV, AC gain 0.03 %,
+  switching and PNP transients within 1 % / 2 mV; `tests/test_io_parts.py` (9),
+  `tests/test_logic_bridge.py` (2), import tests. On the board: 343 of 422 parts map; I2C
+  answers at 0x38, 0x50, 0x62 through the shifter, DAC within 1 mV; 2SC3357 stages 1.895 V
+  base, 1.08 V emitter, 36 mA (schematic 1.9 V / 1.2 V / 40 mA); left-to-right gain 13.8 dB at
+  45.1 MHz (schematic 14 dB with the pad); the AS169 switches select the powered stage in both
+  modes; the 13.8 V rails overlap 0.23 ms at a mode change, the TX 8 V rail stays above half
+  1.5 ms after unkey (22 uF behind R911 feeds it back).
+- **Who decided:** Claude, confirmed: no
+- **Supersedes:** none
+
 ## Open (found, not fixed)
 - A trace on a layer whose ground is a same-layer pour (no plane below) is modelled as R only,
   no inductance; at 50 MHz and up a few cm of trace matters. Needs a model choice.
@@ -195,6 +231,13 @@ project files.
   `netlist_from_pcb` (kicad-cli is not installed here).
 - No part tolerances or Monte Carlo: a claim about balance (I/Q, image rejection) from 1 %
   parts cannot be tested; the model is exactly symmetric.
+- The t = 0 operating point is solved before the logic settles (a gate's output is still at
+  its initial level), so a run starts with rails a settled board would not have; long
+  discharges then show up early in the run. `Board.dc` reads the settled state instead.
+- AS169-73 pin numbers come from a third-party table; the Skyworks drawing could not be read.
+- Ferrite cores are fitted at one frequency (complex mu at f_core); the 10T BD_RF_AMP
+  transformer at HF has no mu figures yet. J310 JFETs, ADE-1 mixers, LM380, LMC6482, DG449,
+  BAT54, crystals and the 45 MHz crystal filter have no models on this board.
 - Mini-Circuits pages refuse automated fetches; GALI-39 uses the die sheet, the ADT4-6T has no
   library part (a generic `Transformer` with guessed inductance in the project).
 

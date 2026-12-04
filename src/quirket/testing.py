@@ -217,6 +217,12 @@ class Board:
         at = self.settled() if at is None else float(at)
         if not 0 <= at <= self.result.stop:
             raise ValueError(f"at = {at:g} s is outside the run (0 to {self.result.stop:g} s)")
+        if getattr(self.circuit, "engine", None) is not None and not getattr(
+                self.circuit, "_rf_elements", None):
+            # no RF side: linearise the run itself at ``at`` (switches, drivers, transistors)
+            return self.circuit.sparams(np.atleast_1d(np.asarray(freqs, dtype=float)),
+                                        [self.node(p) for p in ports], z0=z0, at=at,
+                                        result=self.result)
         blocks = _stateful(self.circuit)
         probe = Probe(self.result, at)
         kept = {b.name: b.__dict__.get("rf_initial", _UNSET) for b in blocks}
@@ -232,6 +238,21 @@ class Board:
                     b.__dict__.pop("rf_initial", None)
                 else:
                     b.rf_initial = kept[b.name]
+
+    def dc(self, net: str, at=None) -> float:
+        """A net's settled DC voltage with every switch, driver and source in its state at
+        time ``at`` (default: :meth:`settled`): capacitors open, so a rail still charging or
+        discharging in the run reads its final value. Needs a run with no RF side."""
+        from quirket.rf.analysis import _engine_at
+
+        at = self.settled() if at is None else float(at)
+        key = round(at, 15)
+        cache = self.__dict__.setdefault("_dc", {})
+        if key not in cache:
+            cache[key] = _engine_at(self.circuit, at, self.result)
+        _engine, index, x = cache[key]
+        node = net if net in index else self.node(net)
+        return 0.0 if node in ("GND", "0") else float(x[index[node]])
 
     def gain_db(self, a: str, b: str, freqs, at=None):
         """Gain from net ``a`` to net ``b`` in dB: one number for one frequency, else an array."""

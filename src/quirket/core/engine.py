@@ -78,6 +78,7 @@ class Engine:
         self.nl = [e for e in elements if e.nonlinear]
         self.src = [e for e in elements if e.has_rhs]
         self.hist_el = [e for e in elements if e.has_history]
+        self.q_el = [e for e in elements if e.has_charge]  # nonlinear charge (junction caps)
         lte_br = [i for e in elements for i in e.lte_branches]
         self.lte_idx = np.array(list(range(self.n_nodes)) + lte_br, dtype=int)
         self.lte_abs = np.array([options.abstol_v] * self.n_nodes + [options.abstol_i] * len(lte_br))
@@ -120,29 +121,54 @@ class Engine:
                 e.rhs(t, b)
         return b
 
-    def _newton(self, t, a0, hist_term, x_guess, dc=False):
+    def charges(self, x):
+        """Nonlinear charge vector q(x) and its Jacobian dq/dx (an Acc) of the charge elements."""
+        q = np.zeros(self.n)
+        cq = Acc()
+        for e in self.q_el:
+            e.stamp_q(x, cq, q)
+        return q, cq
+
+    def _newton(self, t, a0, hist_term, x_guess, dc=False, q_hist=None):
+        """Solve the step's equations. Nonlinear charges q(x) (``stamp_q``) enter as
+        ``a0 q(x) + q_hist`` (``q_hist`` from the integration history), linearised each
+        iteration: ``a0 dq/dx`` joins the matrix, ``a0 (q - dq/dx x)`` the right side."""
         b = self._rhs(t, dc)
         if hist_term is not None:
             b = b - hist_term
+        use_q = bool(self.q_el) and a0 and q_hist is not None
+        if use_q:
+            b = b - q_hist
         x = x_guess.copy()
-        if not self.nl:
+        if not self.nl and not use_q:
             A = self._matrix(a0, t, Acc(), dc)
             self.stats["newton"] += 1
             return self._solve(A, b)
-        for it in range(self.opt.max_newton):
-            Gn = Acc()
-            f = np.zeros(self.n)
-            for e in self.nl:
-                e.stamp_nl(x, Gn, f)
-            A = self._matrix(a0, t, Gn, dc)
-            x_new = self._solve(A, b - f)
-            self.stats["newton"] += 1
-            dx = np.abs(x_new - x)
-            tol = self.opt.reltol * np.maximum(np.abs(x_new), np.abs(x)) + self.opt.abstol_v
-            x = x_new
-            if it > 0 and np.all(dx <= tol) and not any(getattr(e, "limited", False)
-                                                        for e in self.nl):
-                return x
+        # an iterate may wander far (internal transistor nodes, 1e40 V and more) before the
+        # junction limits bring it back: overflow there is not an error, non-convergence is
+        with np.errstate(over="ignore", invalid="ignore"):
+            for it in range(self.opt.max_newton):
+                Gn = Acc()
+                f = np.zeros(self.n)
+                for e in self.nl:
+                    e.stamp_nl(x, Gn, f)
+                if use_q:
+                    q, cq = self.charges(x)
+                    Cx = (sp.csr_matrix((cq.v, (cq.r, cq.c)), shape=(self.n, self.n))
+                          if cq.v else None)
+                    f = f + a0 * (q - (Cx @ x if Cx is not None else 0.0))
+                    Gn.r += cq.r
+                    Gn.c += cq.c
+                    Gn.v += [a0 * v for v in cq.v]
+                A = self._matrix(a0, t, Gn, dc)
+                x_new = self._solve(A, b - f)
+                self.stats["newton"] += 1
+                dx = np.abs(x_new - x)
+                tol = self.opt.reltol * np.maximum(np.abs(x_new), np.abs(x)) + self.opt.abstol_v
+                x = x_new
+                if it > 0 and np.all(dx <= tol) and not any(getattr(e, "limited", False)
+                                                            for e in self.nl):
+                    return x
         raise ConvergenceError(f"Newton did not converge at t={t:.6g}")
 
     # DC operating point ------------------------------------------------------------------------
@@ -163,6 +189,31 @@ class Engine:
             x = self._newton(0.0, 0.0, None, x, dc=True)
         for e in self.hist_el:
             e.dc = False
+        return x
+
+    def linearise_at(self, t: float, x0=None):
+        """The DC point with every time-varying element (switch, driver stage) and source in
+        the state it has at time ``t`` of a run, solved from ``x0`` (the run's solution at t);
+        AC analysis then uses those states (``t_ac``). Capacitors are open and inductors short,
+        as at any operating point, so a rail still discharging at t is taken as settled."""
+        for e in self.el:
+            e.t_ac = float(t)
+        for e in self.hist_el:
+            e.dc = True
+        x0 = np.zeros(self.n) if x0 is None else np.asarray(x0, dtype=float)
+        try:
+            try:
+                x = self._newton(t, 0.0, None, x0, dc=False)
+            except ConvergenceError:
+                g_save, x = self.opt.gmin, x0
+                for g in (1e-2, 1e-4, 1e-6, 1e-8, 1e-10):
+                    self._set_gmin(g)
+                    x = self._newton(t, 0.0, None, x, dc=False)
+                self._set_gmin(g_save)
+                x = self._newton(t, 0.0, None, x, dc=False)
+        finally:
+            for e in self.hist_el:
+                e.dc = False
         return x
 
     def _set_gmin(self, g):
@@ -197,6 +248,8 @@ class Engine:
         for e in self.nl:
             e.stamp_nl(x_op, gn, f_dummy)
         base = self.G0 + sp.csr_matrix((gn.v, (gn.r, gn.c)), shape=(self.n, self.n))
+        _, cq = self.charges(x_op)  # small-signal capacitances of nonlinear charges
+        Cq = sp.csr_matrix((cq.v, (cq.r, cq.c)), shape=(self.n, self.n)) if cq.v else None
         if extra is not None and extra.v:
             base = base + sp.csr_matrix((extra.v, (extra.r, extra.c)), shape=(self.n, self.n))
         base = base.astype(complex)
@@ -207,7 +260,7 @@ class Engine:
             y = Acc()
             for e in self.el:
                 e.stamp_ac(w, y)
-            a = base + 1j * w * self.C0
+            a = base + 1j * w * (self.C0 if Cq is None else self.C0 + Cq)
             if y.v:
                 a = a + sp.csr_matrix((np.asarray(y.v, dtype=complex), (y.r, y.c)),
                                       shape=(self.n, self.n))
@@ -270,6 +323,9 @@ class Engine:
         times = [0.0]
         rec = [x[record_idx].copy()]
         xdot = np.zeros(self.n)
+        qx = self.charges(x)[0] if self.q_el else None  # nonlinear charge history
+        qdot = np.zeros(self.n)
+        q_prev = None
         hist = deque([(0.0, x.copy())], maxlen=3)
         order1 = True  # first step after a breakpoint uses backward Euler
         h = min(opt.first_step, h_max)
@@ -284,21 +340,28 @@ class Engine:
                 h = t_bp - t
                 hit_bp = True
             t1 = t + h
+            qh = None
             if order1 or h_prev is None or (opt.method == "gear2" and h > 20 * h_prev):
                 a0 = 1.0 / h
                 hterm = -x / h
+                if qx is not None:
+                    qh = -qx / h
             elif opt.method == "trap":
                 a0 = 2.0 / h
                 hterm = -(2.0 / h) * x - xdot
+                if qx is not None:
+                    qh = -(2.0 / h) * qx - qdot
             else:
                 h0 = h_prev
                 a0 = (2 * h + h0) / (h * (h + h0))
                 a1 = -(h + h0) / (h * h0)
                 a2 = h / (h0 * (h + h0))
                 hterm = a1 * x + a2 * x_prev
+                if qx is not None:
+                    qh = a1 * qx + a2 * (q_prev if q_prev is not None else qx)
             ch = self.C0 @ hterm
             try:
-                x1 = self._newton(t1, a0, ch, x)
+                x1 = self._newton(t1, a0, ch, x, q_hist=qh)
             except (ConvergenceError, np.linalg.LinAlgError, RuntimeError):
                 self.stats["rejected"] += 1
                 h /= 8.0
@@ -307,7 +370,39 @@ class Engine:
                 continue
             # local truncation error ------------------------------------------------------------
             ratio = 0.0
-            if len(hist) >= 2 and hist[-1][0] > hist[-2][0]:
+            if len(hist) < 2 and h > 10 * opt.first_step:
+                # First step after a breakpoint: no history to predict from, so check it by
+                # step doubling (two backward-Euler half steps); a too-long first step would
+                # otherwise go unchecked across a source's corner (vault lesson "Unchecked
+                # first step after a breakpoint").
+                try:
+                    hh = h / 2.0
+                    qa = -qx / hh if qx is not None else None
+                    xm = self._newton(t + hh, 1.0 / hh, self.C0 @ (-x / hh), x, q_hist=qa)
+                    qm = self.charges(xm)[0] if qx is not None else None
+                    qb = -qm / hh if qm is not None else None
+                    x2 = self._newton(t1, 1.0 / hh, self.C0 @ (-xm / hh), xm, q_hist=qb)
+                except (ConvergenceError, np.linalg.LinAlgError, RuntimeError):
+                    self.stats["rejected"] += 1
+                    h /= 8.0
+                    continue
+                err = np.abs(x2 - x1)[self.lte_idx] * opt.lte_factor
+                mag = np.maximum(np.abs(x2), np.abs(x))[self.lte_idx]
+                nv = self.n_nodes
+                scale = np.empty_like(mag)
+                scale[:nv] = mag[:nv].max() if nv else 0.0
+                if len(mag) > nv:
+                    scale[nv:] = mag[nv:].max()
+                q_ = err / (opt.reltol * scale + self.lte_abs)
+                ratio = float(np.max(q_)) if q_.size else 0.0
+                if ratio > 1.0:
+                    self.stats["rejected"] += 1
+                    k = int(self.lte_idx[int(np.argmax(q_))])
+                    self.limiter[k] = self.limiter.get(k, 0) + 1
+                    h = h * max(0.1, 0.9 * ratio ** (-0.5))
+                    continue
+                x1 = x2  # the two half steps are the more accurate result
+            elif len(hist) >= 2 and hist[-1][0] > hist[-2][0]:
                 ts = [p[0] for p in hist]
                 xs = [p[1][self.lte_idx] for p in hist]
                 if len(hist) >= 3 and not order1 and len({p[0] for p in hist}) == 3:
@@ -346,6 +441,10 @@ class Engine:
                     continue
             # accept --------------------------------------------------------------------------
             xdot = (a0 * x1 + hterm) * self.dyn
+            if qx is not None:
+                q1 = self.charges(x1)[0]
+                qdot = a0 * q1 + qh
+                q_prev, qx = qx, q1
             x_prev, x = x, x1
             self._x = x
             h_prev = h

@@ -3,7 +3,7 @@
 AM26C31: TI SLLS103P (revised March 2024). AM26C32: TI SLLS104M (revised October 2023).
 SN74LVC2G17: TI SCES381O (revised November 2026). SN74LVC1G14: TI SCES218AA (revised October
 2025). SN74AC74: TI SCAS521H (revised June 2025). SN74CBT3253: TI SCDS123B (SN74CBT3253C,
-revised January 2007).
+revised January 2007). SN74LVC1G00: TI SCES212AC. PCA9554A: TI SCPS127F (March 2021).
 Model notes and fits: vault/Shared/Models/AM26C31.md, vault/Shared/Models/AM26C32.md.
 """
 
@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import ClassVar
 
 from quirket.core.block import Analog, Block, Digital, Param
+from quirket.digital.i2c import I2CTarget
 
 
 class AM26C31(Block):
@@ -526,3 +527,140 @@ class SN74CBT3253(Block):
 
     def problems(self) -> list[tuple[float, str, str]]:
         return list(self.log)
+
+
+# Combinational logic and I2C I/O ---------------------------------------------------------------
+class _Logic(Block):
+    """Combinational gates: each output in ``FUNCS`` (output pin -> (inputs, function of their
+    levels)) follows its inputs after ``t_pd``; an unknown or floating input gives 'X'. Inputs
+    on analog nets are read through ``quirket.library.bridge_analog_inputs`` at the part's
+    ``v_ih`` / ``v_il``; outputs into analog loads drive through ``r_oh`` / ``r_ol``."""
+
+    FUNCS: ClassVar[dict] = {}
+    out_rail = "VCC"
+    out_gnd = "GND"
+    t_pd = Param(0.0, "s", "propagation delay")
+
+    def _update(self, t=None):
+        for y, (ins, fn) in self.FUNCS.items():
+            lv = [self.pin(a).value for a in ins]
+            lv = [1 if v in (1, "H") else 0 if v in (0, "L") else None for v in lv]
+            self.pin(y).set("X" if None in lv else int(fn(*lv)), after=self.t_pd)
+
+    def handlers(self):
+        yield from super().handlers()
+        for a in {a for ins, _ in self.FUNCS.values() for a in ins}:
+            yield a, lambda level, t: self._update(t)
+
+    async def process(self):
+        self._update()
+
+
+class SN74LVC1G00(_Logic):
+    """Single 2-input NAND, SOT-23 / SC70 5-pin (SCES212AC: DBV 1 A, 2 B, 3 GND, 4 Y, 5 VCC).
+    At VCC 3 V (data sheet limits): VOH 2.4 V min at -16 mA, VOL 0.4 V max at 16 mA, taken as
+    the output resistances; VIH 2.0 V, VIL 0.8 V (VCC 2.7-3.6 V); tpd 0.8-3.8 ns at 3.3 V,
+    15 pF, the middle 2.3 ns."""
+
+    category = "ic"
+    FUNCS: ClassVar[dict] = {"Y": (("A", "B"), lambda a, b: 1 - (a & b))}
+    A = Digital(number="1")
+    B = Digital(number="2")
+    GND = Analog(number="3")
+    Y = Digital(out=True, number="4")
+    VCC = Analog(number="5")
+    t_pd = Param(2.3e-9, "s", "tpd at 3.3 V, middle of 0.8-3.8 ns (SCES212AC, switching characteristics)")
+    r_oh = Param(37.5, "ohm", "(VCC - VOH) / IOH: 0.6 V at -16 mA, VCC 3 V (SCES212AC, electrical characteristics)")
+    r_ol = Param(25.0, "ohm", "VOL / IOL: 0.4 V at 16 mA, VCC 3 V (SCES212AC, electrical characteristics)")
+    v_ih = Param(2.0, "V", "VIH, VCC 2.7-3.6 V (SCES212AC, recommended operating conditions)")
+    v_il = Param(0.8, "V", "VIL, VCC 2.7-3.6 V (SCES212AC, recommended operating conditions)")
+
+
+class PCA9554A(Block):
+    """PCA9554A 8-bit I2C I/O expander, TSSOP-16 PW pins (SCPS127F: 1 A0, 2 A1, 3 A2, 4-7 P0-P3,
+    8 GND, 9-12 P4-P7, 13 INT, 14 SCL, 15 SDA, 16 VCC).
+
+    Address 0111 A2 A1 A0 (0x38-0x3F). Registers (SCPS127F register map): 0 input (read only), 1 output (POR
+    0xFF), 2 polarity inversion (POR 0x00), 3 configuration (POR 0xFF, all inputs). A write
+    sets the command byte, then each data byte goes to that register (no auto-increment); a
+    read returns the register the command byte names. An output changes ``t_pv`` after the
+    ACK of its data byte. A pin set as an input is pulled up by the internal 100 kohm, a weak
+    high (on an analog net the pull-up is not drawn: the pin is high impedance there).
+    INT (pin 13) is not modelled.
+    """
+
+    category = "ic"
+
+    A0 = Digital(number="1")
+    A1 = Digital(number="2")
+    A2 = Digital(number="3")
+    P0 = Digital(out=True, number="4")
+    P1 = Digital(out=True, number="5")
+    P2 = Digital(out=True, number="6")
+    P3 = Digital(out=True, number="7")
+    GND = Analog(number="8")
+    P4 = Digital(out=True, number="9")
+    P5 = Digital(out=True, number="10")
+    P6 = Digital(out=True, number="11")
+    P7 = Digital(out=True, number="12")
+    INT = Digital(open_drain=True, number="13")
+    SCL = Digital(number="14")
+    SDA = Digital(open_drain=True, number="15")
+    VCC = Analog(number="16")
+    out_rail = "VCC"
+    out_gnd = "GND"
+
+    t_pv = Param(350e-9, "s", "output data valid after ACK, max (SCPS127F, I2C timing)")
+    r_oh = Param(50.0, "ohm", "(VCC - VOH) / IOH: 0.4 V at -8 mA, VCC 3 V (SCPS127F, electrical characteristics)")
+    r_ol = Param(62.5, "ohm", "VOL / IOL: 0.5 V at 8 mA, VCC 3 V (SCPS127F, electrical characteristics)")
+    v_ih = Param(0.7 * 3.3, "V", "SCL / SDA VIH 0.7 VCC at 3.3 V (SCPS127F, electrical characteristics)")
+    v_il = Param(0.3 * 3.3, "V", "SCL / SDA VIL 0.3 VCC at 3.3 V (SCPS127F, electrical characteristics)")
+
+    def _addr(self):
+        a = 0
+        for k, p in enumerate((self.A0, self.A1, self.A2)):
+            if p.connected and p.value in (1, "H"):
+                a |= 1 << k
+        return 0x38 | a
+
+    def _drive(self, after):
+        for k in range(8):
+            pin = self.pin(f"P{k}")
+            if (self.regs[3] >> k) & 1:
+                pin.set("H", after=after)
+            else:
+                pin.set((self.regs[1] >> k) & 1, after=after)
+
+    def inputs(self) -> int:
+        v = 0
+        for k in range(8):
+            pin = self.pin(f"P{k}")
+            if not pin.connected:  # an open pin reads its pull-up, or its output
+                hi = (self.regs[3] >> k) & 1 or (self.regs[1] >> k) & 1
+            else:
+                hi = pin.value in (1, "H")
+            if hi:
+                v |= 1 << k
+        return v ^ self.regs[2]
+
+    async def process(self):
+        self.regs = bytearray([0x00, 0xFF, 0x00, 0xFF])
+        self.cmd = 0
+        self.writes: list[tuple[float, int, int]] = []
+        self._drive(0.0)
+
+        def on_write(byte, index, t):
+            if index == 0:
+                self.cmd = byte & 3
+                return True
+            if self.cmd:
+                self.regs[self.cmd] = byte
+                self.writes.append((t, self.cmd, byte))
+                self._drive(float(self.t_pv))
+            return True
+
+        def on_read(index, t):
+            return self.inputs() if self.cmd == 0 else self.regs[self.cmd]
+
+        self.bus = I2CTarget(self, self.SCL, self.SDA, self._addr(), on_write, on_read)
+        self.bus.start()

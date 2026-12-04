@@ -17,3 +17,7 @@ page or figure), the block class that implements it, and validation status.
 - [[AD8226]]: instrumentation amplifier (M7)
 - [[AP2120]]: LDO regulator (M7)
 - [[GALI-39]]: MMIC gain block, linear with DC bias (M7)
+- [[Discrete transistors]]: MMBT3904/3906, 2SC3357, BSS138, Si2369DS on SPICE-level elements (M7)
+- [[I2C peripherals]]: PCA9554A, MCP4725, 24CW640 (M7)
+- [[AS169-73]]: SPDT GaAs switch (M7)
+- [[Logic and regulators]]: SN74LVC1G00, NCP1117, MC78M08, ME6211 (M7)

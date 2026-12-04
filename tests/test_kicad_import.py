@@ -48,6 +48,22 @@ def test_quirket_field_skip_and_unknown():
     assert "not in the part library" in first(bad).make(bad, {})
 
 
+def test_upper_case_suffixes_and_parts_not_fitted():
+    from quirket.io.kicad import parse_value
+
+    assert parse_value("150P") == pytest.approx(150e-12)
+    assert parse_value("4N7") == pytest.approx(4.7e-9)
+    assert parse_value("10U") == pytest.approx(10e-6)
+    assert parse_value("1M") == 1e6  # M stays mega
+    rules = default_rules()
+    for comp in (Component("R1817", "DNI"), Component("C5", "100n DNP"),
+                 Component("R3", "10k", fields={"DNP": "1"})):
+        rule = next(r for r in rules if r.match(comp))
+        assert rule.name == "not fitted" and "not fitted" in rule.make(comp, {})
+    fitted = Component("C6", "10NF")
+    assert next(r for r in rules if r.match(fitted)).name == "passive"
+
+
 def test_kicad_sim_fields():
     rules = default_rules()
     cases = [

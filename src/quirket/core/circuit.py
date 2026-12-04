@@ -32,6 +32,13 @@ class DriverHandle:
         t0 = (kernel.now if kernel else 0.0) + after
         self.stage.command(lv, t0)
 
+    def to(self, fraction: float, after: float = 0.0):
+        """Ramp the output to a fraction of the way from the low rail to the high rail (a DAC
+        output: VOUT = lo + fraction (hi - lo) behind r_up = r_dn), ``after`` seconds from now."""
+        kernel = self.block._kernel
+        t0 = (kernel.now if kernel else 0.0) + after
+        self.stage.command(min(1.0, max(0.0, float(fraction))), t0)
+
     def enable(self, on: bool, after: float = 0.0):
         """Turn the output on, or to high impedance (both legs off), ``after`` seconds from now."""
         kernel = self.block._kernel
@@ -104,6 +111,33 @@ class Builder:
 
     def diode(self, a, k, i_s=1e-14, n=1.0, cj=0.0, name=None):
         return self._add(E.Diode(name or self._name("D"), self._n(a), self._n(k), i_s, n, cj))
+
+    def bjt(self, c, b, e, polarity=1, name=None, **params):
+        """Bipolar transistor (see :class:`quirket.core.devices.BJT`); ``params`` are the
+        SPICE model card's, lower or upper case. Internal nodes exist where RC, RB, RE > 0."""
+        from quirket.core.devices import BJT
+
+        name = name or self._name("Q")
+        short = name.split(".")[-1]
+        pl = {k.lower(): float(v) for k, v in params.items()}
+        c, b, e = self._n(c), self._n(b), self._n(e)
+        ci = self.node(short + "_c") if pl.get("rc", 0) > 0 else c
+        bi = self.node(short + "_b") if pl.get("rb", 0) > 0 else b
+        ei = self.node(short + "_e") if pl.get("re", 0) > 0 else e
+        return self._add(BJT(name, c, b, e, ci, bi, ei, polarity, **pl))
+
+    def mosfet(self, d, g, s, polarity=1, name=None, **params):
+        """MOSFET, SPICE level 1 with W = L = 1 (see :class:`quirket.core.devices.MOSFET`)."""
+        from quirket.core.devices import MOSFET
+
+        name = name or self._name("M")
+        short = name.split(".")[-1]
+        pl = {k.lower(): float(v) for k, v in params.items()}
+        d, g, s = self._n(d), self._n(g), self._n(s)
+        di = self.node(short + "_d") if pl.get("rd", 0) > 0 else d
+        gi = self.node(short + "_g") if pl.get("rg", 0) > 0 else g
+        si = self.node(short + "_s") if pl.get("rs", 0) > 0 else s
+        return self._add(MOSFET(name, d, g, s, di, gi, si, polarity, **pl))
 
     def tline(self, p1, n1, p2, n2, z0, td, name=None):
         return self._add(E.TLine(name or self._name("T"), self._n(p1), self._n(n1), self._n(p2), self._n(n2),
@@ -206,6 +240,9 @@ def floating_nets(elements) -> list[str]:
             continue
         if isinstance(e, E.Amplifier):  # inputs draw no current: only out and the pole are held
             ns = ["GND", ns[3], ns[6]]
+        if type(e).__name__ == "MOSFET":  # the gate has no DC path to the channel
+            parent[find(ns[4])] = find(ns[1])
+            ns = [ns[0], ns[2], ns[3], ns[5]]
         for a in ns[1:]:
             parent[find(a)] = find(ns[0])
     root = find("GND")
@@ -369,7 +406,8 @@ class Circuit:
 
         return ac(self, freqs, inject, gmin=gmin)
 
-    def sparams(self, freqs, ports, z0=50.0, gmin=1e-12, unknown_tol_db=None):
+    def sparams(self, freqs, ports, z0=50.0, gmin=1e-12, unknown_tol_db=None, at=None,
+                result=None):
         """S-parameters seen at ``ports`` (nets or ``(p, n)`` pairs) with reference ``z0``.
 
         Returns :class:`quirket.rf.Network`. Each port is terminated in its reference impedance.
@@ -378,10 +416,16 @@ class Circuit:
         made with :meth:`Network.extended`), re-solve with that block replaced there by a
         matched absorber, an open, a short and (two-ports) a thru; ``Network.unknown`` is True
         for every entry and frequency that any of them moves by more than this many dB.
+
+        ``at`` (with the run's ``result``): linearise the last run at that time instead of at
+        a fresh t = 0 operating point, every switch, driver and source in its state then
+        (:meth:`Engine.linearise_at`). Needs a run whose engine holds every element (no RF
+        partition).
         """
         from quirket.rf.analysis import sparams
 
-        return sparams(self, freqs, ports, z0=z0, gmin=gmin, unknown_tol_db=unknown_tol_db)
+        return sparams(self, freqs, ports, z0=z0, gmin=gmin, unknown_tol_db=unknown_tol_db,
+                       at=at, result=result)
 
     # run -----------------------------------------------------------------------------------------
     def run(self, stop: float, record=None, method="trap", reltol=1e-3, abstol_v=1e-6,
@@ -433,6 +477,8 @@ class Circuit:
     def spice(self, title=None, stop=None, options="", maxstep=None, save=None) -> str:
         """The same netlist as SPICE text (call after ``run`` so driver PWLs hold the run's edges)."""
 
+        if not hasattr(self, "_elements"):
+            self._elaborate()  # a circuit not yet run or swept
         nm = spice_namer()
         self.spice_names = nm.names
 
