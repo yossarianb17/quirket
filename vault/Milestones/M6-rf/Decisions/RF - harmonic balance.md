@@ -28,6 +28,31 @@
   cracking at it now"; the design is confirmed: no.
 - **Supersedes:** none
 
+## 2026-12-04: batched device models, aliasing guard, carrier default, and --jobs cores
+
+- **What:** (1) `quirket.core.batch`: diodes, BJTs, MOSFETs and JFETs run in harmonic balance
+  as groups, every instance at every sample in one array call (numpy; CuPy with
+  `QUIRKET_DEVICE=gpu`, or `auto` for batches over 200k values); other elements stay one at a
+  time. (2) An envelope refuses a drive whose offset from the nearest kept harmonic, or a
+  clock, exceeds 1 / (20 step). (3) The carrier defaults to the bench's strongest sine drive.
+  (4) `quirket test` takes several tests and `--sweep NAME=V1,V2`, run as independent jobs on
+  `--jobs N` cores (or `QUIRKET_JOBS`); default 1, `auto` = all cores but two; each worker's
+  BLAS/OpenMP held to one thread; spawned workers, so the same on Windows and Linux.
+- **Why:** Sam: make it any machine's cores and GPU, not Utility's; "It could be problematic to
+  simply take every single core", so the core count is the user's. Aliasing: a tone off the
+  carrier grid would rotate faster than the slow step resolves, silently wrong.
+- **Evidence:** `tests/test_batch_devices.py` holds every batched model (both polarities,
+  limiting on, optional terms on) to its scalar model at 1e-9 relative; the batched envelope
+  equals the one-at-a-time envelope step for step (`tests/test_harmonic_balance.py`). On a
+  709-unknown board bench, device stamps 4.4 s to 0.75 s per 1 ms of envelope; the sparse LU
+  is now 70 % of the run, so the whole run gains about 1.2x. CLI sweep on 2 jobs tested.
+- **Limits:** the GPU pays only for large batches; the LU (SuperLU, one thread) is not on the
+  GPU. The carrier default judges strength at the source, not at the nonlinear part: set f0
+  when a weaker drive dominates there. Parallel runs are whole tests or sweep points.
+- **Who decided:** Claude, from Sam's three asks (refuse aliasing, vectorise, cores and GPU on
+  any machine) and his note on the core count; confirmed: no.
+- **Supersedes:** none
+
 ## History
 | date | decision | replaced because | who |
 |---|---|---|---|

@@ -202,6 +202,37 @@ def test_the_command_line_runs_a_projects_test(proj, tmp_path, capsys):
     assert lib[0]["summary"]["pass"] and (proj / "runs" / lib[0]["id"] / "result.qres").exists()
 
 
+
+def test_a_sweep_runs_as_separate_jobs_on_the_cores_asked_for(proj, tmp_path, capsys):
+    from quirket.cli import main
+
+    (proj / "tests" / "limit.py").write_text(
+        "def low(t, limit=-4.0):\n"
+        "    g = t.run(stop=1e-6).gain_db('J1.1', 'J2.1', 1e6)\n"
+        "    t.check('above the limit', g > limit, f'{g:.2f} dB')\n")
+    out = tmp_path / "sw"
+    assert main(["test", str(proj), "low", "--sweep", "limit=-4,-3", "--jobs", "2",
+                 "-o", str(out)]) == 1  # one of the two fails its check
+    text = capsys.readouterr().out
+    assert "2 runs on" in text and text.count("\nPASS\n") == 1 and text.count("\nFAIL\n") == 1
+    assert (out / "limit=-4" / "result.qres").exists() and (out / "limit=-3" / "result.qres").exists()
+
+
+def test_jobs_default_to_one_core_and_auto_leaves_two(monkeypatch):
+    import os
+
+    from quirket.parallel import resolve_jobs
+
+    monkeypatch.delenv("QUIRKET_JOBS", raising=False)
+    assert resolve_jobs() == 1
+    assert resolve_jobs("auto") == max(1, (os.cpu_count() or 1) - 2)
+    assert resolve_jobs(10**6) == os.cpu_count()
+    monkeypatch.setenv("QUIRKET_JOBS", "3")
+    assert resolve_jobs() == min(3, os.cpu_count())
+    with pytest.raises(ValueError):
+        resolve_jobs(0)
+
+
 LC_NET = '''(export (version "D") (components (comp (ref "J1") (value "SMA")) (comp (ref "L1") (value "1uH"))
 (comp (ref "C1") (value "470pF")) (comp (ref "C2") (value "47pF")) (comp (ref "J2") (value "SMA")))
 (nets (net (code "1") (name "Net-(J1-Pad1)") (node (ref "J1") (pin "1")) (node (ref "L1") (pin "1"))
