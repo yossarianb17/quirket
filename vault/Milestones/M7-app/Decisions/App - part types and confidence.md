@@ -33,6 +33,19 @@ Summary: [[M7-app]] "Design today". Detail notes: [[Characterization flow]], [[C
 - **Who decided:** Claude, from Sam's "Let's get the remaining tests modeled"; confirmed: no.
 - **Supersedes:** none
 
+## 2026-12-04: weak pulls settle by their resistance
+
+- **What:** a weak level ('H' / 'L') may carry its pull resistance (`pin.set(level, r=)`);
+  disagreeing weak pulls settle as a divider (`resolve_weak`: 1 at 70 % of the rail or more, 0
+  at 30 % or less, else 'X'). `Pull` and the PCA9554A input pull-up (100 k, SCPS127F) give
+  theirs. A `LogicOutput` bridge drives its analog net only for a strong level: a part's weak
+  internal pull is high impedance there and the board's resistors decide.
+- **Why:** a 1 k pull-down against the expander's 100 k pull-up read 'X', so an analog switch
+  stayed in its power-up state and the AGC detector never saw audio.
+- **Evidence:** three tests in `tests/test_part_types.py` (one fails without the bridge change).
+- **Who decided:** Claude; confirmed: no.
+- **Supersedes:** none
+
 ## History
 | date | decision | replaced because | who |
 |---|---|---|---|
