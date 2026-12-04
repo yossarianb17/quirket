@@ -33,7 +33,7 @@ one carrier per run; frequency-domain elements quasi-static in slow time.
 - `Bus` pins carry whole transfers between blocks; transactors bridge to pins.
 - Generic ADC/DAC types ([[Parts - converters]]).
 - Protocol registry: transactor, monitor, decoder, bench drive ([[Digital - protocols]]).
-- Small-signal noise analysis ([[Engine - noise]]); ngspice check pending.
+- Small-signal noise analysis ([[Engine - noise]]), matches ngspice `.noise`.
 - Setup/hold and eye-mask checks ([[SI - timing checks]]).
 
 ## Stages and gates (proposed, confirmed: no)
@@ -43,5 +43,5 @@ one carrier per run; frequency-domain elements quasi-static in slow time.
 | B | Transaction-level buses | `tests/test_transactions.py` | done |
 | C | Generic ADC/DAC | ideal-converter formulas, `tests/test_converters.py` | done |
 | D | Protocol registry, memory | round trips, UartRx, CRC check value | done |
-| E | Noise analysis | closed forms 1 %; ngspice `.noise` to do | done (tests) |
+| E | Noise analysis | closed forms 1 %; ngspice `.noise` 0.5 % | done |
 | F | Setup/hold, eye masks | exact on traces; RGMII analog run | done (tests) |

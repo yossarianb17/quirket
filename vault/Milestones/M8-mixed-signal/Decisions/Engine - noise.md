@@ -15,9 +15,10 @@
   independent of the number of sources.
 - **Evidence:** `tests/test_noise.py` against closed forms: divider sqrt(4kT R1||R2) (1e-6),
   RC integrated to sqrt(kT/C) (1 %), diode shot noise x rd (1 %), common-emitter 4kT RC +
-  2q Ic RC^2 and gain gm RC (1 %), common-source 4kT RD + (8/3) kT gm RD^2 (1 %). No ngspice
-  `.noise` comparison yet (not installed in the cloud session): to do on Sam's machine before
-  a design conclusion leans on a transistor-level noise figure.
+  2q Ic RC^2 and gain gm RC (1 %), common-source 4kT RD + (8/3) kT gm RD^2 (1 %); and against
+  ngspice 42 `.noise`, 100 Hz to 1 GHz with load capacitance (`test_noise_matches_ngspice`,
+  tolerance 0.5 %): output and input-referred density within 4e-6 (common emitter), 2e-7
+  (common source), 9e-4 (diode, whose simple model uses Vt = 25.852 mV).
 - **Not modelled:** flicker noise (cards refuse KF, AF), behavioural amplifier and
   S-parameter block noise, phase noise and jitter from circuits (gap 6 rest), ACLR.
 - **Who decided:** Claude, confirmed: no.
