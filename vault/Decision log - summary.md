@@ -21,7 +21,7 @@
 | M5-layout | 19 | [[M5-layout]]: rev C first (Sam), net graph, openEMS reference (Sam), traces as lumped cells and planes as reduced resistance, off by default; stage D coupling and vias with field-solved via capacitance; vias in pads join their pads, tracks join pads and vias they cross (crossed pads add excess C), connectivity checked against the netlist; crossed-pad reflection above 6 GHz a known gap (Sam) |
 | M6-rf | 24 | [[M6-rf]]: stage plan, network core, envelope (B1, B3 dynamics), comms (E1), data ranges, nonlinear blocks (C1), phase noise and loops (E2), board lines (D1) |
 | M7-app | 62 | [[M7-app]]: general app (Sam), systems of boards, stage A gate (A2b, Sam), shell, tests, verification, editing and UX, parts and results, layout views, components, RF board import, test benches, copper warnings, multi-board transient view, Test benches page, viewer browser test, runs over a pipe |
-| M8-mixed-signal | 7 | [[M8-mixed-signal]]: engine gaps for mixed-signal boards; digital lookahead, transaction buses, ADC/DAC types, protocol registry, noise analysis, timing checks, PDN impedance |
+| M8-mixed-signal | 8 | [[M8-mixed-signal]]: engine gaps for mixed-signal boards; digital lookahead, transaction buses, ADC/DAC types, protocol registry, noise analysis, timing checks, PDN impedance, lossy lines in transient |
 | all | 10 | [[Engineering rules]], [[Rules card]], [[Lessons learned]] |
 
 ## Standing rules from Sam recorded in the log

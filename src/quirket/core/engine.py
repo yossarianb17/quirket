@@ -45,7 +45,7 @@ class Watch:
 class Options:
     def __init__(self, method="trap", reltol=1e-3, abstol_v=1e-6, abstol_i=1e-9, max_step=None,
                  first_step=1e-12, max_newton=60, gmin=1e-12, lte_factor=1.0, settle_logic=False,
-                 digital_lookahead=True):
+                 digital_lookahead=True, line_fmax=None):
         if method not in ("trap", "gear2"):
             raise ValueError("method is 'trap' or 'gear2'")
         self.method, self.reltol, self.abstol_v, self.abstol_i = method, reltol, abstol_v, abstol_i
@@ -55,6 +55,8 @@ class Options:
         # (Engine.run, "digital lookahead"); False: every event time is a breakpoint.
         self.digital_lookahead = bool(digital_lookahead)
         self.settle_logic = bool(settle_logic)  # start from a DC point the logic agrees with
+        # lossy lines in a transient: fitted up to this frequency (quirket.core.lossyline)
+        self.line_fmax = line_fmax
 
 
 class Engine:
