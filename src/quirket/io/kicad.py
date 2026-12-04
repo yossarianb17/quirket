@@ -57,6 +57,7 @@ class Component:
     part: str = ""
     fields: dict = field(default_factory=dict)
     pins: dict = field(default_factory=dict)  # pin number -> net name
+    pin_names: dict = field(default_factory=dict)  # pin number -> pin name (KiCad's pinfunction)
 
 
 @dataclass
@@ -143,6 +144,9 @@ def read_netlist(path) -> Netlist:
                 nodes.append((ref, pin))
                 if ref in comps:
                     comps[ref].pins[pin] = name
+                    fn = _first(nd, "pinfunction")
+                    if fn:
+                        comps[ref].pin_names[pin] = fn
             nets[name] = nodes
     return Netlist(str(path), comps, nets, _first(design, "source", ""))
 
