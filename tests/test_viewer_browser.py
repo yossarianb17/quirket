@@ -237,6 +237,61 @@ def test_a_test_is_written_run_and_kept_in_the_app(page, tmp_path):
         srv.shutdown()
 
 
+BUS_TOML = RC_TOML.replace('[run]\nbench = "step"\n', '''[bench.bus]
+stop = 2e-3
+
+[bench.bus.drive]
+"C1.1" = { i2c = "38: 01 00; wait 1e-3; 50: 00 / 2", sda = "R1.1", rate = 100e3, delay = 50e-6 }
+OUT = { r = 50 }
+
+[run]
+bench = "bus"
+''')
+
+
+def test_an_i2c_drive_on_a_pin_name_is_shown_and_kept_by_the_form(page, tmp_path):
+    """The Test benches Form shows an I2C drive as I2C (not as DC), takes REF.PIN names as the
+    drive's net and its SDA, draws its transfers on the timeline, keeps a drive it has no
+    fields for whole, and saves an edit without losing either."""
+    import tomllib
+
+    from quirket import trust
+    from quirket.app.api import AppState
+    from quirket.viewer.server import serve
+
+    (tmp_path / "quirket.toml").write_text(BUS_TOML)
+    (tmp_path / "a.net").write_text(RC_NET)
+    srv, url = serve(None, open_browser=False, block=False, app=AppState(str(tmp_path)), page="lab.html")
+    try:
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(url + f"?key={trust.key()}")
+        page.locator('[data-s="Tests"]').click()
+        page.locator('[data-bt-pick="bus"]').click()
+        page.locator('[data-bt-f="0.i2c"]').wait_for()
+        assert page.locator('[data-bt-kind="0"]').input_value() == "i2c"
+        assert page.locator('[data-bt-f="0.sda"]').input_value() == "R1.1"
+        assert page.locator('[data-bt-kind="1"]').input_value() == "other"
+        assert "r = 50" in page.locator('[data-bt-other="1"]').inner_text()
+        page.locator('#bt-tl rect[data-bus="50 W 00 R 2"]').wait_for()
+        checks = page.locator("#bt-checks").inner_text()
+        assert "not a net" not in checks, checks
+
+        page.locator('[data-bt-f="0.delay"]').fill("20u")
+        page.locator("#bt-save").click()
+        page.locator("#bt-save[disabled]").wait_for()
+        drive = tomllib.loads((tmp_path / "quirket.toml").read_text())["bench"]["bus"]["drive"]
+        assert drive["C1.1"] == {"i2c": "38: 01 00; wait 1e-3; 50: 00 / 2", "sda": "R1.1",
+                                 "rate": 100e3, "delay": 20e-6}
+        assert drive["OUT"] == {"r": 50}
+
+        page.locator('[data-bt-f="0.sda"]').fill("NOPE")
+        page.locator("#bt-checks", has_text="NOPE is not a net").wait_for()
+        assert errors == []
+    finally:
+        srv.shutdown()
+
+
 def test_a_run_opens_with_its_rf_path_and_moving_signals_shown(page, tmp_path):
     from quirket import Circuit, trust
     from quirket.bench import Bench, apply_drives
