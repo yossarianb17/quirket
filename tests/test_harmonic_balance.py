@@ -163,3 +163,16 @@ def test_the_envelope_carrier_defaults_to_the_strongest_sine_drive():
              "LO": {"sine": 12.289e6, "dbm": 7}, "VCC": 13.8}
     assert strongest_sine(drive) == 12.289e6
     assert strongest_sine({"VCC": 13.8}) is None
+
+
+def test_an_envelope_refuses_drives_it_would_alias():
+    from quirket.bench import check_envelope_drives
+
+    ok = {"IF": {"sine": 12.288e6, "dbm": -30}, "LO": {"sine": 12.289e6, "dbm": 7}}
+    check_envelope_drives(ok, 12.289e6, 5, 20e-6, "b")  # 1 kHz off: 2.5 kHz resolvable
+    with pytest.raises(ValueError, match="from harmonic"):  # a 45 MHz tone on a 12 MHz carrier
+        check_envelope_drives({**ok, "RF": {"sine": 45.1e6, "dbm": -30}}, 12.289e6, 5, 20e-6, "b")
+    with pytest.raises(ValueError, match="harmonic 4"):
+        check_envelope_drives({"X": {"sine": 4 * 12.289e6, "dbm": 0}}, 12.289e6, 3, 20e-6, "b")
+    with pytest.raises(ValueError, match="clock"):
+        check_envelope_drives({"CLK": {"clock": 1e6}}, 12.289e6, 5, 20e-6, "b")

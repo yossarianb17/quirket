@@ -721,6 +721,11 @@ class Project:
                     raise ValueError(f"bench {self.bench.name!r}: an envelope needs f0, or a "
                                      f"sine drive to take it from")
                 env = {**env, "f0": f0}
+            from quirket.bench import check_envelope_drives
+
+            env = {**env, "step": env.get("step", stop / 2000.0)}
+            check_envelope_drives(self.bench.drive, env["f0"], env.get("harmonics", 7),
+                                  env["step"], f"bench {self.bench.name!r}")
             keep = ("reltol", "abstol_v", "abstol_i", "settle_logic")
             result = circuit.run_envelope(stop, **env, **{k: opts[k] for k in keep if k in opts})
         else:

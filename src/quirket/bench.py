@@ -99,6 +99,38 @@ def _envelope(name: str, env: dict) -> dict:
     return out
 
 
+def check_envelope_drives(drive: dict, f0: float, harmonics: int, step: float, where: str):
+    """Refuse drives an envelope run would alias: a ``sine`` tone more than 1 / (20 step) from
+    the nearest kept harmonic of ``f0`` (it rotates on the envelope at that offset, which the
+    slow step must resolve), or above harmonic ``harmonics``; a clock, bit stream, UART or I2C
+    faster than that (sampled at the slow steps)."""
+    limit = 1.0 / (20.0 * step)
+    for net, spec in drive.items():
+        if not isinstance(spec, dict):
+            continue
+        if "sine" in spec:
+            fs = spec["sine"] if isinstance(spec["sine"], list) else [spec["sine"]]
+            for f in map(float, fs):
+                k = round(f / f0)
+                off = abs(f - k * f0)
+                if k > harmonics:
+                    raise ValueError(f"{where}: drive {net} at {f:g} Hz is harmonic {k} of the "
+                                     f"envelope carrier {f0:g} Hz; only 0-{harmonics} are kept")
+                if off > limit:
+                    raise ValueError(
+                        f"{where}: drive {net} at {f:g} Hz is {off:g} Hz from harmonic {k} of "
+                        f"the envelope carrier {f0:g} Hz; a {step:g} s step resolves offsets up "
+                        f"to {limit:g} Hz. Put f0 on a tone that relates them, shorten step, "
+                        f"or run it as a transient")
+        for key in ("clock", "rate", "baud"):
+            if key in spec and float(spec[key]) > limit:
+                raise ValueError(f"{where}: drive {net} ({key} {float(spec[key]):g}) is faster "
+                                 f"than a {step:g} s envelope step resolves ({limit:g} Hz)")
+        if "i2c" in spec and float(spec.get("rate", 100e3)) > limit:
+            raise ValueError(f"{where}: drive {net} (I2C) is faster than a {step:g} s envelope "
+                             f"step resolves ({limit:g} Hz)")
+
+
 def strongest_sine(drive: dict) -> float | None:
     """The frequency of the strongest ``sine`` drive (its highest dBm at any time): the
     envelope's default carrier. A tone that drives a part hard (a mixer's LO) then stands still
