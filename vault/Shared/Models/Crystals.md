@@ -18,11 +18,17 @@
 - **CoupledResonatorFilter:** a two-pole monolithic filter given by its datasheet figures
   (f0, 3 dB width, insertion loss, termination R // C). The arm and coupling values are solved
   numerically for a maximally flat pair meeting width, centre and loss on those terminations.
-  Stopband follows from the two-pole shape, not from the datasheet's stopband figure, which the
+  A four-pole filter sold as a matched pair of two-pole units: give each unit the pair's
+  figures and `c_join`, the capacitor that joins them on the board; each unit is solved so the
+  pair, joined by it, meets the figures (maximally flat four-pole).
+  Stopband follows from the pole count, not from the datasheet's stopband figure, which the
   test checks as a bound. Spurious modes are not modelled.
 
 **Validation:** `tests/test_part_types.py`: crystal impedance equals the BVD formula (1e-5) and
 the lossless load resonance sits at the ordered f (0.05 Hz); the 45 MHz 15 kHz filter meets
 its width (1 %), centre (50 Hz) and loss (0.02 dB) and agrees with ngspice .ac (0.01 dB), and
-is 18.7 dB down at +25 kHz (datasheet 15 dB min). No measurement of a crystal yet: the way to
+is 18.7 dB down at +25 kHz (datasheet 15 dB min); a pair joined by 13 pF meets the pair's
+width, centre and loss and is over 35 dB down at +25 kHz. Open question (confirmed: no): what
+a data sheet's "R // C" termination means for the units' own port capacitance (unpublished);
+one outside board's match suggests about 4.5 pF of it, tuned out by the match. No measurement of a crystal yet: the way to
 pin `cm` is a G3UUR or two-load-capacitor measurement of one crystal.

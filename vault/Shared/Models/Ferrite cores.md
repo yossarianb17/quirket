@@ -9,7 +9,10 @@
   second-order terms with positive weights (NNLS), on a dense grid between the table's points.
   Each term is one passive section of a series chain (parallel L-R, or L-R-C), so the same
   winding works in DC, transient and AC with no frequency-domain trick. Resonant terms are only
-  offered where the table has data to pin them (up to 3x f_max).
+  offered where the table has data to pin them (up to 3x f_max). The fit is then pruned (the
+  weakest term dropped while the worst error stays within 20 %), so the network has about 18
+  sections and no extreme values: a transformer with leakage on the full fit (43 sections,
+  farad-sized capacitors) failed to start in time.
 - **Fit error (worst, relative):** 43 3.4 % from 10 kHz to 250 MHz; 67 5.7 % from 1 MHz to
   100 MHz. The circuit sees the fit, and `mu_fit()` returns exactly what it sees.
 - **Transformer:** windings on an ideal multi-winding transformer (exact turns ratio), the

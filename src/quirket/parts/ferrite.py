@@ -108,9 +108,26 @@ class Material:
         w = 1 / np.abs(mu)  # relative error
         a = np.vstack([np.real(basis) * w[:, None], np.imag(basis) * w[:, None]])
         b = np.concatenate([np.real(mu) * w, np.imag(mu) * w])
-        coef, _ = nnls(a, b, maxiter=5000)
-        terms = [(float(c), float(fx), z) for c, (fx, z) in zip(coef[1:], shapes, strict=True)
-                 if c > 1e-9 * max(coef)]
+        def solve(keep):
+            cols = [0, *(1 + k for k in keep)]
+            c, _ = nnls(a[:, cols], b, maxiter=5000)
+            full = np.zeros(basis.shape[1])
+            full[cols] = c
+            return full, float(np.max(np.abs(basis @ full - mu) / np.abs(mu)))
+
+        coef, err0 = solve(range(len(shapes)))
+        # prune: drop the weakest term while the worst error stays within 20 % (and 0.5 %) of
+        # the full fit's, so the network has few sections and no extreme element values
+        keep = [k for k in range(len(shapes)) if coef[1 + k] > 0]
+        limit = max(1.2 * err0, err0 + 0.005)
+        while len(keep) > 1:
+            size = [coef[1 + k] * np.max(np.abs(basis[:, 1 + k])) for k in keep]
+            trial = [k for k in keep if k != keep[int(np.argmin(size))]]
+            c2, e2 = solve(trial)
+            if e2 > limit:
+                break
+            coef, keep = c2, [k for k in trial if c2[1 + k] > 0]
+        terms = [(float(coef[1 + k]), float(shapes[k][0]), shapes[k][1]) for k in keep]
         err = float(np.max(np.abs(basis @ coef - mu) / np.abs(mu)))
         out = (float(coef[0]), terms, err)
         self._fits[key] = out

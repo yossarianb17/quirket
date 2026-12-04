@@ -33,6 +33,7 @@ Model note: vault/Shared/Models/Crystals.md.
 from __future__ import annotations
 
 import math
+import warnings
 
 from quirket.core.block import Analog, Block, Param
 
@@ -96,7 +97,12 @@ class Crystal(Block):
 
 class CoupledResonatorFilter(Block):
     """Two-pole monolithic crystal filter from its data sheet (see the module notes). Pins:
-    IN, OUT and GND (the case and common pins)."""
+    IN, OUT and GND (the case and common pins).
+
+    Four-pole filters are sold as matched pairs of two-pole units joined OUT to OUT with a
+    capacitor to ground, and their data sheet gives the pair's figures. With ``c_join`` (that
+    capacitor, as fitted on the board) each unit is solved so that the pair, joined by it,
+    meets ``bw``, ``il_db`` and ``f0``; the board carries the capacitor itself."""
     confidence = "fitted"
 
     category = "filter"
@@ -110,6 +116,7 @@ class CoupledResonatorFilter(Block):
     r_term = Param(650.0, "ohm", "termination resistance (data sheet)")
     c_term = Param(0.0, "F", "termination's parallel capacitance (data sheet)")
     c_port = Param(0.0, "F", "the filter's own port capacitance (0: the data sheet gives none)")
+    c_join = Param(0.0, "F", "for one unit of a pair: the joining capacitor (0: a single unit)")
 
     def s21(self, f, v=None):
         """|S21| between ``r_term`` // ``c_term`` terminations (ABCD, no circuit needed)."""
@@ -128,8 +135,13 @@ class CoupledResonatorFilter(Block):
 
         shunt = lambda y: [[one, zero], [y, one]]
         series = lambda z: [[one, z], [zero, one]]
-        m = shunt(ycp)
-        for blk in (series(zarm), shunt(1j * w * v["cc"]), series(zarm), shunt(ycp)):
+        unit = (series(zarm), shunt(1j * w * v["cc"]), series(zarm))
+        chain = [shunt(ycp), *unit, shunt(ycp)]
+        if self.c_join:  # the pair: unit, joining capacitor, the unit reversed (it is symmetric)
+            chain = [shunt(ycp), *unit, shunt(2 * ycp + 1j * w * float(self.c_join)), *unit,
+                     shunt(ycp)]
+        m = chain[0]
+        for blk in chain[1:]:
             m = mul(m, blk)
         yl = 1 / r + 1j * w * float(self.c_term)  # the termination on each side
         zs = 1 / yl
@@ -180,7 +192,9 @@ class CoupledResonatorFilter(Block):
             lo, hi, top, mid = edges(v)
             return [(hi - lo) / bw - 1, mid / top - 1, ((hi + lo) / 2 - f0) / bw]
 
-        x = fsolve(resid, [1.0, 1.0, 0.0], xtol=1e-6)
+        with warnings.catch_warnings():  # the shape alone: a start for the full solve below
+            warnings.simplefilter("ignore", RuntimeWarning)
+            x = fsolve(resid, [1.0, 1.0, 0.0], xtol=1e-6)
         v = make(x)
         if il < 1:
             def loss(rm):

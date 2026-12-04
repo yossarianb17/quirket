@@ -403,3 +403,55 @@ def test_part_models_state_a_known_confidence():
     for cls in (Crystal, CoupledResonatorFilter, MMBFJ310, BAT54, ADE1, LMC6482, LM380, DG449):
         assert cls.confidence in CONFIDENCE, cls.__name__
     assert MMBFJ310("Q1").trust() == "corners"
+
+
+class _Autotransformer(Block):
+    def build(self, b):
+        b.vsource("vcc", "GND", 8.0, name="V1")
+        b.resistor("vcc", "sup", 10, name="R1")
+        b.capacitor("sup", "GND", 1e-7, name="C1")
+        b.resistor("col", "GND", 200, name="R2")
+        b.capacitor("tap", "out", 1e-8, name="C2")
+        b.resistor("out", "GND", 50, name="R3")
+
+
+def test_transformer_on_a_material_with_leakage_runs_in_time():
+    # a bifilar autotransformer (collector, tap, supply): the fitted core network must stay
+    # well conditioned (no extreme sections) so the transient starts from its DC point
+    from quirket.parts.coils import Transformer
+    from quirket.parts.ferrite import material
+
+    _, terms, _ = material("43").fit(250e6)
+    assert len(terms) <= 24
+    c = Circuit("t")
+    c.add(_Autotransformer("A"))
+    c.add(Transformer("T1", P1="col", P2="tap", S1="tap", S2="sup", ratio=1.0, turns=5,
+                      al=350e-9, k=0.99, material="fair-rite 43"))
+    w = c.run(1e-6, max_step=1e-9).v("tap")
+    assert np.all(np.isfinite(w.y))
+    assert np.max(np.abs(w.y - 8 * 200 / 210)) < 1e-3  # the DC point, held
+
+
+def test_a_matched_pair_joined_by_its_capacitor_meets_the_pairs_data_sheet():
+    from quirket.parts.crystals import CoupledResonatorFilter
+
+    class Pair(Block):
+        def build(self, b):
+            for n in ("a", "o"):
+                b.resistor(n, "GND", 650, name=f"R{n}")
+                b.capacitor(n, "GND", 4.5e-12, name=f"C{n}")
+            b.capacitor("j", "GND", 13e-12, name="CJ")  # the board's joining capacitor
+
+    kw = {"f0": 45.1e6, "bw": 15e3, "il_db": 2.0, "r_term": 650, "c_term": 4.5e-12, "c_join": 13e-12}
+    c = Circuit("p")
+    c.add(Pair("A"))
+    c.add(CoupledResonatorFilter("Y1", IN="a", OUT="j", GND="GND", **kw))
+    c.add(CoupledResonatorFilter("Y2", IN="o", OUT="j", GND="GND", **kw))
+    f = 45.1e6 + np.linspace(-30e3, 30e3, 1201)
+    zs = 1 / (1 / 650 + 2j * np.pi * f * 4.5e-12)
+    g = 20 * np.log10(np.abs(2 * c.ac(f, {"a": 1.0}).v("o") / zs))
+    band = f[g >= g.max() - 3.0]
+    assert (band[-1] - band[0]) == pytest.approx(15e3, rel=0.01)
+    assert (band[-1] + band[0]) / 2 == pytest.approx(45.1e6, abs=50)
+    assert g[600] == pytest.approx(-2.0, abs=0.05)
+    assert np.interp(45.1e6 + 25e3, f, g) < -35  # four poles
