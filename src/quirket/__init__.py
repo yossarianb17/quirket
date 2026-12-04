@@ -11,11 +11,11 @@ import os
 for _var in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ.setdefault(_var, "1")
 
-from quirket.core.block import RF, Analog, Block, Digital, Param
+from quirket.core.block import RF, Analog, Block, Bus, Digital, Param
 from quirket.core.circuit import Circuit
 from quirket.core.waveform import DigitalTrace, Eye, Result, Waveform
 
 __version__ = "0.1.0.dev0"
 
-__all__ = ["RF", "Analog", "Block", "Circuit", "Digital", "DigitalTrace", "Eye", "Param", "Result",
+__all__ = ["RF", "Analog", "Block", "Bus", "Circuit", "Digital", "DigitalTrace", "Eye", "Param", "Result",
            "Waveform", "__version__"]

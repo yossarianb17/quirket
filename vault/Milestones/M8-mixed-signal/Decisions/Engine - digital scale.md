@@ -27,6 +27,25 @@
   "start tackling those big engine gaps".
 - **Supersedes:** none (refines [[Core - solver]]: breakpoints still land on driver commands)
 
+## 2026-12-04: Transaction-level buses: `Bus` pins carry whole transfers
+
+- **What:** A fourth pin domain, `Bus()` ("transaction"). Blocks on a bus net exchange
+  `Transaction`s (kind, data, meta, sender, t_start, t_end): `self.PORT.send(data, kind=...,
+  duration=dt, **meta)` delivers to every other port of the net `duration` later, through a
+  per-port FIFO (`await self.PORT.receive()`) or an `@Block.on(PORT)` handler `(txn, t)`.
+  `Result.transactions(net)` lists them; saved runs keep them (bytes as hex). A bus net may
+  not join digital, analog or RF pins: a transactor block (protocol adapter) sits between.
+- **Why:** Gap 1, second half. An Ethernet frame, a memory burst or an FPGA register access as
+  one event instead of thousands of pin edges; with the digital lookahead they cost the analog
+  side nothing. Pin level stays available where timing or SI matters, by swapping in a
+  transactor. Alternatives: plain Python method calls between blocks (no time, not in the
+  netlist or the saved run); SystemC-style sockets (heavier API than the pins blocks use).
+- **Evidence:** `src/quirket/core/digital.py`, `src/quirket/core/block.py`,
+  `tests/test_transactions.py` (delivery times exact, FIFO order, 1000 x 1 kB transfers add no
+  analog steps, SPI transactor bits on the analog net, saved and reloaded).
+- **Who decided:** Claude, confirmed: no.
+- **Supersedes:** none
+
 ## History
 | date | decision | replaced because | who |
 |---|---|---|---|

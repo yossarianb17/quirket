@@ -246,6 +246,11 @@ class Result:
     def d(self, net: str) -> DigitalTrace:
         return DigitalTrace(self.kernel.history.get(net, []), net)
 
+    def transactions(self, net: str) -> list:
+        """The transfers delivered on a ``Bus`` net, in delivery order
+        (:class:`quirket.core.digital.Transaction`)."""
+        return list(self.kernel.transactions.get(net, []))
+
     def block(self, name: str):
         return self.circuit.blocks[name]
 
