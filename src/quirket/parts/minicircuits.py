@@ -69,7 +69,7 @@ class ADE1(Block):
     transformers inside, so (model choices, stated): the diodes are a generic RF mixer
     Schottky, the HSMS-282x card (:data:`HSMS282X`); the baluns are ideal 1:1:1 transformers
     with magnetising inductance ``l_mag`` on each primary. Validation against the published
-    conversion loss (LO +7 dBm, 0.5-40 MHz): ``tests/test_lefty_parts.py``. Not modelled:
+    conversion loss (LO +7 dBm, 0.5-40 MHz): ``tests/test_part_types.py``. Not modelled:
     package and winding parasitics (so the upper band edge), transformer core loss.
     Because it is built from diodes, compression, LO drive dependence, isolation from ring
     imbalance (none: the ring is perfectly matched) and intermodulation come from the circuit.
