@@ -36,7 +36,7 @@ Plan and order: [[RF - stage plan]].
 ## Design today
 - Conventions, Touchstone coverage: [[RF - network core]]
 - Small-signal at the DC bias, port Norton drive, AC-only blocks: [[RF - AC and S-parameter analysis]]
-- RF pins and domain, envelope solve after the transient, switch and amp blocks, several carriers: [[RF - envelope]]; devices: [[RF - harmonic balance]]
+- RF pins and domain, envelope solve after the transient, switch and amp blocks, carriers: [[RF - envelope]]; devices: [[RF - harmonic balance]]
 - BER through a path, noise from NF, baseband rows: [[RF - comms]]
 - Compression, limiter, chain with interferers: [[RF - nonlinear]]
 - Phase noise mask, tracking loops, slips: [[RF - sync]]
