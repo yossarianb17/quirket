@@ -173,6 +173,17 @@ project files.
 - **Who decided:** Claude, confirmed: no
 - **Supersedes:** the open item "a bench sets parameters but not a part's block".
 
+## A late flip-flop input is unknown unless the user picks otherwise (2026-12-03)
+- **What:** the SN74AC74 takes `late` = "unknown" (default), "old" or "new" for a D that changes
+  inside the setup time. It kept the old D before.
+- **Why:** the datasheet does not say what Q does. Keeping the old D turned a 0.3 ns miss into a
+  clean divide-by-8, which read as a result. Unknown cannot be mistaken for one.
+- **Evidence:** a divide-by-4 fed back on itself at 114 MHz, 5 V: "old" divides by 8, "new" by 4,
+  "unknown" stays X; a lone flip-flop recovers at the next good edge (`tests/test_qsd_parts.py`).
+- **Not changed:** typical or worst-case numbers are test design; a bench sets them with
+  `[bench.NAME.params.REF]`.
+- **Who decided:** Sam approved the setting; the default is Claude's, confirmed: no
+
 ## Open (found, not fixed)
 - A trace on a layer whose ground is a same-layer pour (no plane below) is modelled as R only,
   no inductance; at 50 MHz and up a few cm of trace matters. Needs a model choice.
