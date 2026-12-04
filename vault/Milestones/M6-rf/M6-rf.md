@@ -37,6 +37,7 @@ Plan and order: [[RF - stage plan]].
 - Conventions, Touchstone coverage: [[RF - network core]]
 - Small-signal at the DC bias, port Norton drive, AC-only blocks: [[RF - AC and S-parameter analysis]]
 - RF pins and domain, envelope solve after the transient, switch and amp blocks, several carriers: [[RF - envelope]]
+- Harmonic balance and the device-level envelope (both ways, transistor circuits): [[RF - harmonic balance]]
 - BER through a path, noise from NF, baseband rows: [[RF - comms]]
 - Compression, limiter, chain with interferers: [[RF - nonlinear]]
 - Phase noise mask, tracking loops, slips: [[RF - sync]]
@@ -46,7 +47,8 @@ Plan and order: [[RF - stage plan]].
 - Found on the way: [[Newton must not converge while a junction is limited]]
 
 ## Open items
-- [ ] Bias tees (DC feed onto RF nets); RF power drawn back into the transient
+- [ ] Bias tees (DC feed onto RF nets); RF power drawn back into the transient (device-level
+  circuits: done by [[RF - harmonic balance]]; RF blocks still one way)
 - [ ] Time-domain S-parameters for signal integrity (B3 fits are per carrier)
 - [ ] Complex reference impedances (only if a part needs them)
 - [ ] D2: bends, steps, tees; dispersion and loss gates (thick substrate); coupled RF lines
