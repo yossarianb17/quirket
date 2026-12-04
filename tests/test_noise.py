@@ -101,3 +101,50 @@ def test_mosfet_channel_noise_on_its_load():
     gm = 2e-3 * (2.0 - 1.0)  # saturation: kp (vgs - vto)
     want = KT4 * rd + KT4 * 2 / 3 * gm * rd**2
     assert nr.total[0] == pytest.approx(want, rel=0.01)
+
+
+def _ngspice_noise(c, out, src, f1=1e2, f2=1e9):
+    import re
+
+    from quirket.io import ngspice
+
+    net = c.spice()
+    name = re.sub(r"[^A-Za-z0-9_]", "_", src)
+    net = re.sub(rf"^(V{name} .*)$", r"\1 AC 1", net, flags=re.MULTILINE)
+    net = net.replace(".end", f".noise v({out}) V{name} dec 10 {f1:g} {f2:g}\n.end")
+    return ngspice.run_noise(net)
+
+
+def _bench(kind):
+    c = Circuit(kind)
+    if kind == "ce":
+        c.add(VSource("VCC", p="vcc", n="GND", dc=10.0))
+        c.add(VSource("VB", p="b", n="GND", dc=0.70))
+        c.add(Resistor("RC", a="vcc", b="c", value=1e3))
+        c.add(Capacitor("CL", a="c", b="GND", value=10e-12))
+        c.add(CE("Q1", b_="b", c="c", e="GND"))
+        return c, "c", "VB"
+    if kind == "cs":
+        c.add(VSource("VDD", p="vdd", n="GND", dc=5.0))
+        c.add(VSource("VG", p="g", n="GND", dc=2.0))
+        c.add(Resistor("RD", a="vdd", b="d", value=2e3))
+        c.add(Capacitor("CL", a="d", b="GND", value=5e-12))
+        c.add(CS("M1", d="d", g="g", s="GND"))
+        return c, "d", "VG"
+    c.add(VSource("V1", p="in", n="GND", dc=1.0))
+    c.add(Resistor("R1", a="in", b="a", value=1e3))
+    c.add(D1("D", a="a", k="GND"))
+    c.add(Capacitor("C1", a="a", b="GND", value=1e-9))
+    return c, "a", "V1"
+
+
+@pytest.mark.reference
+@pytest.mark.parametrize("kind", ["ce", "cs", "diode"])
+def test_noise_matches_ngspice(kind):
+    """Output and input-referred noise density vs ngspice .noise, 100 Hz to 1 GHz: 0.5 %."""
+    c, out, src = _bench(kind)
+    f, ng = _ngspice_noise(c, out, src)
+    c2, _, _ = _bench(kind)
+    nr = c2.noise(f, out, input=src)
+    assert np.max(np.abs(nr.density() / ng["onoise_spectrum"] - 1)) < 5e-3
+    assert np.max(np.abs(nr.input_density() / ng["inoise_spectrum"] - 1)) < 5e-3
