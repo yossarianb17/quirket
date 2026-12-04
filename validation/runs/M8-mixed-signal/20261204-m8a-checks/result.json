@@ -1,0 +1,57 @@
+{
+ "commit": "56a216393f",
+ "checks": [
+  {
+   "check": "A1 RC node, divider bench 20 us, max |dV| (V)",
+   "worst": 0.016760011306809375,
+   "tol": 0.033,
+   "pass": "True"
+  },
+  {
+   "check": "A2 driver crossings (100 vs 100), max |dt| (s)",
+   "worst": 2.2552532800309525e-15,
+   "tol": 1e-11,
+   "pass": "True"
+  },
+  {
+   "check": "A5 divider bench 20 us: steps / wall time (info)",
+   "tol": null,
+   "pass": true,
+   "worst": 0.0,
+   "note": "lookahead 2696 steps 0.21 s; landing 40606 steps 2.09 s; 20100 digital events"
+  },
+  {
+   "check": "A3 1250 clocked reads of the RC node, max |dV| (V)",
+   "worst": 0.005850778813056401,
+   "tol": 0.033,
+   "pass": "True"
+  },
+  {
+   "check": "A5 sampling bench 5 us: steps / wall time (info)",
+   "tol": null,
+   "pass": true,
+   "worst": 0.0,
+   "note": "lookahead 671 steps 0.08 s; landing 10156 steps 0.49 s; 5025 digital events"
+  },
+  {
+   "check": "A4 watch chain: 5 logic edges vs landing engine, max |dt| (s)",
+   "worst": 8.940556051604084e-12,
+   "tol": 3e-11,
+   "pass": "True"
+  },
+  {
+   "check": "A4 first edge vs scipy reference 49.658 ns, |dt| (s)",
+   "worst": 9.39028451145393e-12,
+   "tol": 3e-11,
+   "pass": "True"
+  },
+  {
+   "check": "A5 watch bench 800 ns: steps / wall time (info)",
+   "tol": null,
+   "pass": true,
+   "worst": 0.0,
+   "note": "lookahead 259 steps 0.02 s; landing 6497 steps 0.44 s; 3215 digital events"
+  }
+ ],
+ "pass": true
+}
