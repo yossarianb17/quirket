@@ -35,6 +35,7 @@ one carrier per run; frequency-domain elements quasi-static in slow time.
 - Protocol registry: transactor, monitor, decoder, bench drive ([[Digital - protocols]]).
 - Small-signal noise analysis ([[Engine - noise]]), matches ngspice `.noise`.
 - Setup/hold and eye-mask checks ([[SI - timing checks]]).
+- PDN impedance vs target ([[PDN - impedance]]).
 
 ## Stages and gates (proposed, confirmed: no)
 | Stage | Scope | Gate (reference, tolerance) | Status |
@@ -45,3 +46,4 @@ one carrier per run; frequency-domain elements quasi-static in slow time.
 | D | Protocol registry, memory | round trips, UartRx, CRC check value | done |
 | E | Noise analysis | closed forms 1 %; ngspice `.noise` 0.5 % | done |
 | F | Setup/hold, eye masks | exact on traces; RGMII analog run | done (tests) |
+| H | PDN impedance | closed form 1e-6, ngspice AC 1e-4 | done |
