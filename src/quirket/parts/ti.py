@@ -4,6 +4,8 @@ AM26C31: TI SLLS103P (revised March 2024). AM26C32: TI SLLS104M (revised October
 SN74LVC2G17: TI SCES381O (revised November 2026). SN74LVC1G14: TI SCES218AA (revised October
 2025). SN74AC74: TI SCAS521H (revised June 2025). SN74CBT3253: TI SCDS123B (SN74CBT3253C,
 revised January 2007). SN74LVC1G00: TI SCES212AC. PCA9554A: TI SCPS127F (March 2021).
+LMC6482: TI SNOS674J (revised September 2024). LM380: TI SNAS546C (revised April 2013).
+Model note for the last two: vault/Shared/Models/Audio and op-amps.md.
 Model notes and fits: vault/Shared/Models/AM26C31.md, vault/Shared/Models/AM26C32.md.
 """
 
@@ -611,6 +613,7 @@ class PCA9554A(Block):
     out_gnd = "GND"
 
     t_pv = Param(350e-9, "s", "output data valid after ACK, max (SCPS127F, I2C timing)")
+    r_pullup = Param(100e3, "ohm", "input-pin pull-up, nominal (SCPS127F, detailed description)")
     r_oh = Param(50.0, "ohm", "(VCC - VOH) / IOH: 0.4 V at -8 mA, VCC 3 V (SCPS127F, electrical characteristics)")
     r_ol = Param(62.5, "ohm", "VOL / IOL: 0.5 V at 8 mA, VCC 3 V (SCPS127F, electrical characteristics)")
     v_ih = Param(0.7 * 3.3, "V", "SCL / SDA VIH 0.7 VCC at 3.3 V (SCPS127F, electrical characteristics)")
@@ -627,7 +630,7 @@ class PCA9554A(Block):
         for k in range(8):
             pin = self.pin(f"P{k}")
             if (self.regs[3] >> k) & 1:
-                pin.set("H", after=after)
+                pin.set("H", after=after, r=float(self.r_pullup))
             else:
                 pin.set((self.regs[1] >> k) & 1, after=after)
 
@@ -664,3 +667,63 @@ class PCA9554A(Block):
 
         self.bus = I2CTarget(self, self.SCL, self.SDA, self._addr(), on_write, on_read)
         self.bus.start()
+
+
+# Amplifiers -----------------------------------------------------------------------------------
+from quirket.parts.opamp import DualOpAmp
+
+
+class LMC6482(DualOpAmp):
+    """LMC6482 dual CMOS rail-to-rail op-amp, SOIC-8 / PDIP-8 (SNOS674J). Figures typical at
+    25 C, V+ = 15 V unless said: GBW 1.5 MHz; large-signal gain 666 V/mV (sourcing, RL 2 kohm)
+    and 75 V/mV sinking: the model takes one a0, the sinking figure (the lower, a model
+    choice); swing 0.3 V of either rail (V+ 15 V, RL 2 kohm: 14.7 V high, 0.16 V low; at 5 V,
+    RL 2 kohm: 4.9 / 0.1 V), so 0.1 V from each rail is used for light loads; supply 0.65 mA
+    per amplifier. Not modelled: slew rate (1.3 V/us typ, 15 V), 50 deg phase margin, the
+    output current limit (30 mA at 15 V), input offset (0.11 mV typ), input range beyond the
+    rails."""
+    confidence = "datasheet typ"
+
+    a0 = Param(75e3, "", "large-signal gain, sinking, RL 2 kohm, V+ 15 V, typ (SNOS674J 5.5)")
+    gbw = Param(1.5e6, "Hz", "gain bandwidth, V+ 15 V, typ (SNOS674J 5.6)")
+    swing_hi = Param(0.1, "V", "swing high, V+ 5 V, RL 2 kohm to V+/2: 4.9 V typ (SNOS674J 5.6)")
+    swing_lo = Param(0.1, "V", "swing low, V+ 5 V, RL 2 kohm to V+/2: 0.1 V typ (SNOS674J 5.6)")
+    i_q = Param(0.65e-3, "A", "supply current per amplifier, V+ 15 V, typ (SNOS674J 5.6)")
+
+
+class LM380(Block):
+    """LM380N audio power amplifier, 14-pin PDIP (SNAS546C: 1 bypass, 2 +IN, 6 -IN, 8 VOUT,
+    14 V+, 3 4 5 7 10 11 12 GND, 9 and 13 no connection).
+
+    Fixed voltage gain ``gain`` (50 V/V typ, 40-60) from the difference of the two inputs, each
+    of which has ``r_in`` (150 kohm typ) to ground; output biased at half the supply (VOUTQ
+    9.0 V at VS 18 V: 8-10 V); one pole at ``bw`` (100 kHz at 2 W into 8 ohm); output within
+    ``headroom`` of either rail (14 Vp-p into 8 ohm at 18 V: 2 V each side); quiescent current
+    7 mA typ. Not modelled: the bypass pin's internal divider (pin 1 is left open inside the
+    model: its value is not published), PSRR (38 dB), distortion, the 1.3 A current limit,
+    thermal limits."""
+    confidence = "datasheet typ"
+
+    category = "amplifier"
+    BYPASS = Analog(number="1")
+    INP = Analog(number="2")
+    GND = Analog(number="3")
+    INN = Analog(number="6")
+    OUT = Analog(number="8")
+    VPOS = Analog(number="14")
+
+    gain = Param(50.0, "", "voltage gain typ (SNAS546C Electrical Characteristics: 40/50/60)")
+    r_in = Param(150e3, "ohm", "input resistance typ (SNAS546C)")
+    bw = Param(100e3, "Hz", "bandwidth, POUT 2 W, RL 8 ohm, typ (SNAS546C)")
+    headroom = Param(2.0, "V", "output swing 14 Vp-p into 8 ohm at VS 18 V, typ (SNAS546C)")
+    i_q = Param(7e-3, "A", "quiescent supply current typ (SNAS546C)")
+
+    def build(self, b):
+        b.resistor(self.INP, self.GND, float(self.r_in))
+        b.resistor(self.INN, self.GND, float(self.r_in))
+        mid = b.node("half")
+        b.resistor(self.VPOS, mid, 1e6)
+        b.resistor(mid, self.GND, 1e6)
+        b.amplifier(self.INP, self.INN, mid, self.OUT, float(self.gain), f_pole=float(self.bw),
+                    hi=self.VPOS, lo=self.GND, swing_hi=float(self.headroom),
+                    swing_lo=float(self.headroom), i_q=float(self.i_q), name=f"{self.name}.A")

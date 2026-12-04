@@ -337,7 +337,8 @@ class System:
         return circuit, result
 
 
-SOLVER_KEYS = ("method", "reltol", "abstol_v", "abstol_i", "max_step", "first_step")
+SOLVER_KEYS = ("method", "reltol", "abstol_v", "abstol_i", "max_step", "first_step",
+               "settle_logic")
 
 
 def solver_options(rcfg: dict) -> dict:

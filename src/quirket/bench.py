@@ -28,6 +28,9 @@ before a frequency-domain test reads its state. Nothing here knows a board. Exam
     R29 = { skip = "not fitted on this build" }
     R30 = "default"                    # drop the project's entry: the usual rules map R30
 
+    [bench.band_L.run]                 # solver settings for this bench, over [run]'s
+    max_step = 20e-6                   # an oscillator needs steps well under its period
+
     [[bench.band_L.fixture]]           # fixtures and [stimulus] entries work as at top level
     ...
 
@@ -58,8 +61,95 @@ from quirket.digital.uart import prbs_bytes, uart_frame
 
 WAVE_KEYS = ("dc", "pwl", "clock", "bits", "uart", "rf", "sine", "load", "r", "i2c")
 RF_OFF = -200.0  # dBm, drawn for a generator that is off
+
+
+def _solver(name: str, run: dict) -> dict:
+    """A bench's own solver settings (``[bench.NAME.run]``: ``max_step``, ``reltol``...)."""
+    from quirket.system import SOLVER_KEYS
+
+    extra = set(run) - set(SOLVER_KEYS)
+    if extra:
+        raise ValueError(f"bench {name!r}: [run] takes {', '.join(SOLVER_KEYS)}; "
+                         f"not {', '.join(sorted(extra))}")
+    return dict(run)
+
+
+ENVELOPE_KEYS = ("f0", "harmonics", "step", "method")
+
+
+def _envelope(name: str, env: dict) -> dict:
+    """A bench run as a circuit envelope (``[bench.NAME.envelope]``: ``f0`` the carrier,
+    default the bench's strongest ``sine`` drive (see :func:`strongest_sine`), ``harmonics``
+    kept, ``step`` the slow step, ``method`` 'gear2' or 'be'). ``envelope = {}`` is not
+    enough to ask for one: give at least one key (``harmonics = 7``, say)."""
+    if not env:
+        return {}
+    extra = set(env) - set(ENVELOPE_KEYS)
+    if extra:
+        raise ValueError(f"bench {name!r}: [envelope] takes f0, harmonics, step, method; "
+                         f"not {', '.join(sorted(extra))}")
+    out = {"harmonics": int(env.get("harmonics", 7))}
+    if "f0" in env:
+        out["f0"] = float(env["f0"])
+    if "step" in env:
+        out["step"] = float(env["step"])
+    if env.get("method", "gear2") not in ("gear2", "be"):
+        raise ValueError(f"bench {name!r}: [envelope] method is 'gear2' or 'be'")
+    out["method"] = env.get("method", "gear2")
+    return out
+
+
+def check_envelope_drives(drive: dict, f0: float, harmonics: int, step: float, where: str):
+    """Refuse drives an envelope run would alias: a ``sine`` tone more than 1 / (20 step) from
+    the nearest kept harmonic of ``f0`` (it rotates on the envelope at that offset, which the
+    slow step must resolve), or above harmonic ``harmonics``; a clock, bit stream, UART or I2C
+    faster than that (sampled at the slow steps)."""
+    limit = 1.0 / (20.0 * step)
+    for net, spec in drive.items():
+        if not isinstance(spec, dict):
+            continue
+        if "sine" in spec:
+            fs = spec["sine"] if isinstance(spec["sine"], list) else [spec["sine"]]
+            for f in map(float, fs):
+                k = round(f / f0)
+                off = abs(f - k * f0)
+                if k > harmonics:
+                    raise ValueError(f"{where}: drive {net} at {f:g} Hz is harmonic {k} of the "
+                                     f"envelope carrier {f0:g} Hz; only 0-{harmonics} are kept")
+                if off > limit:
+                    raise ValueError(
+                        f"{where}: drive {net} at {f:g} Hz is {off:g} Hz from harmonic {k} of "
+                        f"the envelope carrier {f0:g} Hz; a {step:g} s step resolves offsets up "
+                        f"to {limit:g} Hz. Put f0 on a tone that relates them, shorten step, "
+                        f"or run it as a transient")
+        for key in ("clock", "rate", "baud"):
+            if key in spec and float(spec[key]) > limit:
+                raise ValueError(f"{where}: drive {net} ({key} {float(spec[key]):g}) is faster "
+                                 f"than a {step:g} s envelope step resolves ({limit:g} Hz)")
+        if "i2c" in spec and float(spec.get("rate", 100e3)) > limit:
+            raise ValueError(f"{where}: drive {net} (I2C) is faster than a {step:g} s envelope "
+                             f"step resolves ({limit:g} Hz)")
+
+
+def strongest_sine(drive: dict) -> float | None:
+    """The frequency of the strongest ``sine`` drive (its highest dBm at any time): the
+    envelope's default carrier. A tone that drives a part hard (a mixer's LO) then stands still
+    from step to step, and the weak ones rotate on the envelope (quirket.core.hb)."""
+    best, f_best = -math.inf, None
+    for spec in drive.values():
+        if not (isinstance(spec, dict) and "sine" in spec):
+            continue
+        d = spec.get("dbm", -math.inf)
+        level = max(float(p) for _t, p in d) if isinstance(d, list) else float(d)
+        f = spec["sine"]
+        f = float(f[0] if isinstance(f, list) else f)
+        if level > best:
+            best, f_best = level, f
+    return f_best
+
+
 BENCH_KEYS = {"drive", "params", "fixture", "stimulus", "settle", "stop", "doc", "test",
-              "blocks"}
+              "blocks", "run", "envelope"}
 
 
 @dataclass
@@ -74,6 +164,8 @@ class Bench:
     doc: str = ""
     tests: list = field(default_factory=list)  # [[bench.NAME.test]]: {type, setting = value}
     blocks: dict = field(default_factory=dict)  # [bench.NAME.blocks]: [blocks] entries replaced
+    run: dict = field(default_factory=dict)  # [bench.NAME.run]: solver settings over [run]'s
+    envelope: dict = field(default_factory=dict)  # [bench.NAME.envelope]: run as an envelope
 
     @classmethod
     def from_config(cls, name: str, cfg: dict) -> Bench:
@@ -92,7 +184,8 @@ class Bench:
                    list(cfg.get("fixture", [])), dict(cfg.get("stimulus", {})),
                    float(cfg.get("settle", 20e-6)), None if stop in (None, "auto") else float(stop),
                    str(cfg.get("doc", "")), [dict(t) for t in tests],
-                   dict(cfg.get("blocks", {})))
+                   dict(cfg.get("blocks", {})), _solver(name, cfg.get("run", {})),
+                   _envelope(name, cfg.get("envelope", {})))
 
     def last_event(self) -> float:
         """Time of the last scheduled change across the drives (clocks count as none)."""

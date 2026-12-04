@@ -44,12 +44,13 @@ class Watch:
 
 class Options:
     def __init__(self, method="trap", reltol=1e-3, abstol_v=1e-6, abstol_i=1e-9, max_step=None,
-                 first_step=1e-12, max_newton=60, gmin=1e-12, lte_factor=1.0):
+                 first_step=1e-12, max_newton=60, gmin=1e-12, lte_factor=1.0, settle_logic=False):
         if method not in ("trap", "gear2"):
             raise ValueError("method is 'trap' or 'gear2'")
         self.method, self.reltol, self.abstol_v, self.abstol_i = method, reltol, abstol_v, abstol_i
         self.max_step, self.first_step, self.max_newton = max_step, first_step, max_newton
         self.gmin, self.lte_factor = gmin, lte_factor
+        self.settle_logic = bool(settle_logic)  # start from a DC point the logic agrees with
 
 
 class Engine:
@@ -226,13 +227,67 @@ class Engine:
         self.opt.gmin = g
 
     # AC (small-signal, frequency domain) -----------------------------------------------------
+    SETTLE_GAP = 100e-9  # logic events closer than this to the last are part of settling
+    SETTLE_SPAN = 1e-6  # and settling takes no longer than this
+
+    def settled_dc(self):
+        """The DC operating point. With ``settle_logic`` (off by default: a run then starts
+        as the board powers up, the logic switching just after t = 0), the logic settled on it: the logic runs (its gate
+        delays) and the analog-to-digital watches read the DC point, round by round, until
+        nothing changes; then the clock is moved back to 0, so the run starts from a state the
+        logic agrees with (a rail switched by a gate is on at t = 0, not switching on just
+        after). Events more than SETTLE_GAP after the last, or past SETTLE_SPAN, are left to
+        the run. Driver stages take their levels at once while settling (not yet started)."""
+        kernel = self.kernel
+        kernel.run_until(0.0)
+        x = self.dc()
+        if not self.opt.settle_logic:
+            return x
+        t_end = 0.0
+        for _ in range(200):
+            fired = False
+            for w in self.watches:
+                v = w.value(x)
+                new = 1 if v > w.high else 0 if v < w.low else w.state
+                if new is None:
+                    new = w.init if w.init is not None else 0
+                if new != w.state:
+                    w.state = new
+                    kernel.now = t_end
+                    w.on_change(new, t_end)
+                    fired = True
+            nxt = kernel.next_time()
+            if nxt <= t_end + 1e-18:
+                kernel.run_until(t_end)
+            elif nxt <= min(t_end + self.SETTLE_GAP, self.SETTLE_SPAN):
+                t_end = nxt
+                kernel.run_until(t_end)
+            elif not fired:
+                break
+            x = self.dc_from(x)
+        for w in self.watches:  # the run sets them afresh from the DC point
+            w.state = None
+        kernel.rewind(t_end)
+        return x
+
+    def dc_from(self, x0):
+        for e in self.hist_el:
+            e.dc = True
+        try:
+            return self._newton(0.0, 0.0, None, x0, dc=True)
+        except ConvergenceError:
+            return self.dc()
+        finally:
+            for e in self.hist_el:
+                e.dc = False
+
     def operating_point(self):
         """Settle the digital side at t = 0 and solve the DC operating point."""
-        self.kernel.run_until(0.0)
+        x = self.settled_dc()
         for e in self.tv:
             if hasattr(e, "started"):
                 e.started = True
-        return self.dc()
+        return x
 
     def ac(self, freqs, rhs, extra: Acc | None = None, x_op=None):
         """Solve ``(G + G_nl(x_op) + j w C + stamp_ac(w) + extra) x = rhs`` at each frequency.
@@ -291,11 +346,10 @@ class Engine:
     def run(self, stop, record_idx, on_accept=None):
         opt = self.opt
         kernel = self.kernel
-        kernel.run_until(0.0)
+        x = self.settled_dc()
         for e in self.tv:
             if hasattr(e, "started"):
                 e.started = True
-        x = self.dc()
         self._x = x
         idx = self.index
 

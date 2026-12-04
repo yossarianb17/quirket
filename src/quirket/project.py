@@ -143,7 +143,27 @@ def arduino_mega(board, part: str, channels, project=None, params=None, name="ME
     board.add(ATmega2560(name, soft_pins=tuple(soft), channel_order=tuple(order), **kw, **p))
 
 
-FIXTURES = {"rs422_far_end": rs422_far_end, "arduino_mega": arduino_mega}
+def _node(project, net):
+    return project.port_node(net) if project is not None else net
+
+
+def potentiometer(board, top, wiper, bottom="GND", r=10e3, position=0.5, name="POT",
+                  project=None, **_):
+    """An off-board potentiometer on a connector (a volume or gain knob): track ``r`` from
+    ``bottom`` to ``top``, the wiper at ``position`` (0 bottom, 1 top). Nets or ``REF.PIN``."""
+    from quirket.blocks import Potentiometer
+
+    board.add(Potentiometer(name, a=_node(project, bottom), w=_node(project, wiper),
+                            b=_node(project, top), r=float(r), position=float(position)))
+
+
+def resistor(board, a, b="GND", r=50.0, name="RLOAD", project=None, **_):
+    """An off-board resistor between two nets or connector pins (a speaker, a load)."""
+    board.add(Resistor(name, _node(project, a), _node(project, b), float(r)))
+
+
+FIXTURES = {"rs422_far_end": rs422_far_end, "arduino_mega": arduino_mega,
+            "potentiometer": potentiometer, "resistor": resistor}
 
 
 def load_block_class(root: Path, spec: str):
@@ -366,6 +386,22 @@ class Project:
         b = self.config.get("board", {})
         return self.root / b[key] if key in b else None
 
+    def schematic(self) -> Path | None:
+        """The root ``.kicad_sch`` beside [board] kicad or pcb, if there is one."""
+        for key in ("kicad", "pcb"):
+            f = self.file(key)
+            if f is not None and f.with_suffix(".kicad_sch").exists():
+                return f.with_suffix(".kicad_sch")
+        return None
+
+    def schematic_notes(self) -> dict:
+        """Free text on the schematic and the part each note sits beside
+        (:func:`quirket.io.kicad.schematic_notes`); empty without a KiCad 6+ schematic."""
+        from quirket.io.kicad import schematic_notes
+
+        sch = self.schematic()
+        return schematic_notes(sch) if sch else {"parts": {}, "sheets": {}}
+
     def read_netlist(self):
         src = self.file("kicad") or self.file("netlist")
         if src is None and self.config.get("board", {}).get("netlist_from_pcb") and self.file("pcb"):
@@ -446,6 +482,9 @@ class Project:
 
             netlist = split_netlist(netlist, set(lay_nets) | set(lay_power))
         circuit, self.rows = build_circuit(netlist, rules, name=name)
+        self.notes = self.schematic_notes()
+        for row in self.rows:
+            row.notes = self.notes.get("parts", {}).get(row.ref, [])
         self.layout = None
         if lay_nets or lay_power:
             from quirket.layout.netlist import apply_layout
@@ -670,7 +709,27 @@ class Project:
         record = rcfg.get("record", "all")
         from quirket.system import solver_options
 
-        result = circuit.run(stop, record=record, **{**solver_options(rcfg), **kw})
+        bench_opts = self.bench.run if self.bench is not None else {}
+        opts = {**solver_options(rcfg), **bench_opts, **kw}
+        env = self.bench.envelope if self.bench is not None else {}
+        if env:  # a circuit envelope (harmonic balance on slow steps)
+            if "f0" not in env:
+                from quirket.bench import strongest_sine
+
+                f0 = strongest_sine(self.bench.drive)
+                if f0 is None:
+                    raise ValueError(f"bench {self.bench.name!r}: an envelope needs f0, or a "
+                                     f"sine drive to take it from")
+                env = {**env, "f0": f0}
+            from quirket.bench import check_envelope_drives
+
+            env = {**env, "step": env.get("step", stop / 2000.0)}
+            check_envelope_drives(self.bench.drive, env["f0"], env.get("harmonics", 7),
+                                  env["step"], f"bench {self.bench.name!r}")
+            keep = ("reltol", "abstol_v", "abstol_i", "settle_logic")
+            result = circuit.run_envelope(stop, **env, **{k: opts[k] for k in keep if k in opts})
+        else:
+            result = circuit.run(stop, record=record, **opts)
         if save_to is not None:
             from quirket.results import save
 

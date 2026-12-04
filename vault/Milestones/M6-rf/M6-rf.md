@@ -19,7 +19,7 @@ analysis, RF as a complex envelope on the shared timeline, comms figures of meri
 - 2026-12-01: "lets get option A going" (RF as a complex envelope on the shared timeline)
 - 2026-12-01: "id like my version of quirket to be pointed at the band selector board showing how it selectively filters the signal for all 4 bands"
 
-## Stages and gates (proposed, confirmed: no)
+## Stages (proposed, confirmed: no)
 | Stage | Scope | Gate (reference, tolerance) | Status |
 |---|---|---|---|
 | A | Network algebra, Touchstone, `Circuit.ac` / `sparams`, ideal / RLGC / microstrip lines | scikit-rf, ngspice .ac, closed forms, Pozar Ex. 3.7; tolerances in [[Run 20261201-m6a-checks]] | pass |
@@ -36,7 +36,7 @@ Plan and order: [[RF - stage plan]].
 ## Design today
 - Conventions, Touchstone coverage: [[RF - network core]]
 - Small-signal at the DC bias, port Norton drive, AC-only blocks: [[RF - AC and S-parameter analysis]]
-- RF pins and domain, envelope solve after the transient, switch and amp blocks, several carriers: [[RF - envelope]]
+- RF pins and domain, envelope solve after the transient, switch and amp blocks, carriers: [[RF - envelope]]; devices: [[RF - harmonic balance]]
 - BER through a path, noise from NF, baseband rows: [[RF - comms]]
 - Compression, limiter, chain with interferers: [[RF - nonlinear]]
 - Phase noise mask, tracking loops, slips: [[RF - sync]]

@@ -52,3 +52,10 @@ also appends a Decision log row with milestone "all" and subsystem "process".
 ## Code
 - Open a pull request for code changes; keep main green.
 - Run anything longer than a minute or two in the background and report progress.
+- Speed-ups are general: whatever computer runs Quirket uses its own cores and GPU, found at
+  run time (core count, an optional GPU array library with a CPU fallback), never settings
+  tuned to one machine. The number of cores is a user setting (an argument such as
+  `--cores N`); Quirket does not take every core by itself. (Sam, 2026-12-04: "make sure this
+  isn't specific to utility any computer should be able to leverage it's cores and GPU";
+  "3 should take an argument to work on a specified number of cores. It could be problematic
+  to simply take every single core.")

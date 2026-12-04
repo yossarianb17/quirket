@@ -1,0 +1,4 @@
+(kicad_sch (version 20211123) (generator eeschema)
+  (text "CF: 45.100083 MHz" (at 52 61 0))
+  (symbol (lib_id "custom:MCF") (at 50 60 0) (property "Reference" "Y1" (id 0) (at 50 58 0)))
+)

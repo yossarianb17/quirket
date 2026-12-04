@@ -8,10 +8,11 @@
                              RESULT is a .qres or a project (run first); the page can open others
                              (--html OUT writes it as one file to open or share instead)
     quirket app [FOLDER]     open the app: import boards, give parts blocks, link boards, run
-    quirket test SETUP [TEST] run one of the project's own tests (tests/file.py:function, or a
-                             function name), print what it reports; no TEST lists them
-                             (--set NAME=VALUE, --bench); saved in the project's runs/ for
-                             the app to show, or in -o OUT
+    quirket test SETUP [TEST ...] run the project's own tests (tests/file.py:function, or a
+                             function name), print what they report; no TEST lists them
+                             (--set NAME=VALUE, --bench, --sweep NAME=V1,V2); saved in the
+                             project's runs/ for the app to show, or in -o OUT; independent
+                             runs share --jobs N cores (default 1; 'auto' = all but two)
 
 Exit status: 0 on success, 1 when a check fails or a part is unmapped without a flag, 2 on bad
 input. Meant for CI jobs in board repositories as well as for people.
@@ -26,7 +27,8 @@ from pathlib import Path
 
 # Windows looks for programs in the current folder first; a project's folder must not supply them
 os.environ.setdefault("NoDefaultCurrentDirectoryInExePath", "1")
-os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+for _k in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):  # see quirket.parallel
+    os.environ.setdefault(_k, "1")
 
 
 def _board_files(arg: str):
@@ -63,6 +65,12 @@ def cmd_import(a) -> int:
         nl = read_netlist(src) if src.suffix == ".net" else read_project(src)
         _, rows = build_circuit(nl, default_rules())
     print(report_table(rows))
+    sheets = getattr(pr, "notes", {}).get("sheets", {}) if toml is not None and toml.exists() else {}
+    if sheets:
+        print("\nNotes on the schematic (text in no field: windings, bias points, measurements):")
+        for sheet, notes in sorted(sheets.items()):
+            for text, ref in notes:
+                print(f"  {sheet}: {text!r}" + (f" (beside {ref})" if ref else ""))
     mapped = sum(1 for r in rows if r.blocks)
     silent = [r.ref for r in rows if not r.blocks and not r.flag]
     print(f"\n{len(rows)} parts: {mapped} mapped, {len(rows) - mapped} flagged"
@@ -160,11 +168,51 @@ def _test_line(i: dict) -> str:
     return f"  {i.get('text', i.get('name', ''))}"
 
 
-def cmd_test(a) -> int:
-    """Run a project's test from the command line (CI, scripts): the same run the app makes."""
+def _test_job(job: dict) -> dict:
+    """One test run (a worker of :func:`cmd_test`): the run's folder, its results or error."""
     import time
 
     from quirket import testing
+
+    out, man = Path(job["out"]), job["man"]
+    t0 = time.time()
+    try:
+        res = testing.run(job["setup"], out, job["key"], job["params"])
+    except Exception as e:  # noqa: BLE001  (reported with the other runs)
+        err = f"{type(e).__name__}: {e}"
+        if man:
+            from quirket.app.store import write_json
+
+            write_json(out / "manifest.json", {**man, "status": "failed", "error": err,
+                                               "seconds": round(time.time() - t0, 2)})
+        return {**job, "error": err}
+    if man:
+        from quirket.app.store import write_json
+
+        write_json(out / "manifest.json", {**man, **res, "status": "done",
+                                           "seconds": round(time.time() - t0, 2)})
+    return {**job, "res": res}
+
+
+def _sweep(specs: list[str]) -> list[dict]:
+    """``NAME=V1,V2`` settings to every combination of their values."""
+    import itertools
+
+    names, values = [], []
+    for kv in specs:
+        k, _, v = kv.partition("=")
+        if not k or not v:
+            raise ValueError(f"--sweep {kv!r}: expected NAME=V1,V2,...")
+        names.append(k)
+        values.append(v.split(","))
+    return [dict(zip(names, combo, strict=True)) for combo in itertools.product(*values)]
+
+
+def cmd_test(a) -> int:
+    """Run a project's tests from the command line (CI, scripts): the same runs the app makes.
+    Several tests, or a test over a sweep of its settings, run as independent jobs on up to
+    ``--jobs`` cores (1 unless asked: see :mod:`quirket.parallel`)."""
+    from quirket import parallel, testing
     from quirket.project import load
 
     pr = load(a.setup)
@@ -173,40 +221,65 @@ def cmd_test(a) -> int:
         for key, d in found.items():
             print(f"{key}" + (f"  ({d['error']})" if d.get("error") else f"  {d.get('doc') or ''}".rstrip()))
         return 0
-    key = a.test if a.test in found else next((k for k in found if k.endswith(":" + a.test)), a.test)
-    params = dict(kv.split("=", 1) for kv in a.set)
+    base = dict(kv.split("=", 1) for kv in a.set)
     if a.bench is not None:
-        params["bench"] = a.bench
-    if a.out:
-        out, man = Path(a.out), None
-        out.mkdir(parents=True, exist_ok=True)
-    else:  # into the project's run library, so the app lists it beside its own runs
-        from quirket.app.runs import new_run
-        from quirket.app.store import write_json
-
+        base["bench"] = a.bench
+    combos = _sweep(a.sweep) or [{}]
+    jobs = []
+    for name in a.test:
+        key = name if name in found else next((k for k in found if k.endswith(":" + name)), name)
         spec = found.get(key)
         if spec is None or spec.get("error"):
             raise ValueError((spec or {}).get("error") or f"this project has no test {key!r}")
-        out, man = new_run(pr.path, key, spec["title"], params)
-    t0 = time.time() if man else 0.0
-    try:
-        res = testing.run(pr.path, out, key, params)
-    except Exception as e:
-        if man:
-            write_json(out / "manifest.json", {**man, "status": "failed", "error": f"{type(e).__name__}: {e}",
-                                               "seconds": round(time.time() - t0, 2)})
-        raise
-    if man:
-        write_json(out / "manifest.json", {**man, **res, "status": "done", "seconds": round(time.time() - t0, 2)})
-    summ = res["summary"]
-    print(f"{key}" + (f" (bench {summ['bench']})" if summ.get("bench") else "") + f": files in {out}")
-    for i in summ["results"]:
-        print(_test_line(i))
-    for w in summ.get("copper_warnings", []):
-        print(f"  warning: {w}")
-    if "pass" in summ:
-        print("PASS" if summ["pass"] else "FAIL")
-    return 0 if summ.get("pass", True) else 1
+        for combo in combos:
+            params = {**base, **combo}
+            if a.out:
+                sub = Path(a.out)
+                if len(a.test) > 1:
+                    sub = sub / key.rpartition(":")[2]
+                if combo:
+                    sub = sub / "_".join(f"{k}={v}" for k, v in combo.items())
+                sub.mkdir(parents=True, exist_ok=True)
+                # the same manifest as a library run, so the tables and curves are kept
+                out, man = sub, {"id": sub.name, "test": key, "title": spec["title"],
+                                 "params": params, "project": str(pr.path), "status": "running"}
+            else:  # into the project's run library, so the app lists it beside its own runs
+                from quirket.app.runs import new_run
+
+                out, man = new_run(pr.path, key, spec["title"], params)
+            jobs.append({"setup": str(pr.path), "key": key, "params": params, "combo": combo,
+                         "out": str(out), "man": man})
+
+    status = 0
+
+    def report(_k, r):
+        nonlocal status
+        label = r["key"] + "".join(f" {k}={v}" for k, v in r["combo"].items())
+        if "error" in r:
+            print(f"{label}: failed: {r['error']}")
+            status = max(status, 2)
+            return
+        summ = r["res"]["summary"]
+        print(f"{label}" + (f" (bench {summ['bench']})" if summ.get("bench") else "")
+              + f": files in {r['out']}")
+        for i in summ["results"]:
+            print(_test_line(i))
+        for w in summ.get("copper_warnings", []):
+            print(f"  warning: {w}")
+        if "pass" in summ:
+            print("PASS" if summ["pass"] else "FAIL")
+            if not summ["pass"]:
+                status = max(status, 1)
+
+    n = parallel.resolve_jobs(a.jobs)
+    if len(jobs) > 1:
+        print(f"{len(jobs)} runs on {min(n, len(jobs))} of {os.cpu_count()} cores")
+    done = parallel.run_all(_test_job, jobs, jobs=n, on_done=None if len(jobs) == 1 else report)
+    if len(jobs) == 1:  # one run: its error is the command's
+        if "error" in done[0]:
+            raise RuntimeError(done[0]["error"])
+        report(0, done[0])
+    return status
 
 
 def main(argv=None) -> int:
@@ -242,8 +315,14 @@ def main(argv=None) -> int:
     p.set_defaults(fn=cmd_app)
     p = sub.add_parser("test", help="run one of a project's own tests and print its results")
     p.add_argument("setup", help="project folder or quirket.toml")
-    p.add_argument("test", nargs="?", default="", help="tests/file.py:function or a function name; none lists them")
+    p.add_argument("test", nargs="*", default=[],
+                   help="tests/file.py:function or a function name (several run as separate jobs); none lists them")
     p.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="a setting of the test")
+    p.add_argument("--sweep", action="append", default=[], metavar="NAME=V1,V2",
+                   help="run the test once per value (several --sweep: every combination)")
+    p.add_argument("--jobs", default=None, metavar="N",
+                   help="cores for independent runs: a number, or 'auto' (all but two); "
+                        "default QUIRKET_JOBS, else 1")
     p.add_argument("--bench", help="the bench to run under (default: the project's)")
     p.add_argument("-o", "--out", help="folder for the run's files (default: a new run in the project's runs/)")
     p.set_defaults(fn=cmd_test)

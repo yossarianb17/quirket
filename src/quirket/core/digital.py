@@ -48,6 +48,25 @@ def resolve(levels) -> Any:
     return "Z"
 
 
+def resolve_weak(levels, rs) -> Any:
+    """Like :func:`resolve`, but weak levels that disagree are settled by their resistances
+    when every one has one (``rs``, same order as ``levels``; None where unknown): the pulls
+    form a divider between the two rails, read as 1 at 70 % of the rail or more and 0 at 30 %
+    or less (CMOS input levels), 'X' between. A 1 k pull-down against a 100 k pull-up reads 0."""
+    levels, rs = list(levels), list(rs)
+    lv = resolve(levels)
+    if lv != "X" or any(v in (0, 1, "X") for v in levels):
+        return lv
+    g = {"H": 0.0, "L": 0.0}
+    for v, r in zip(levels, rs, strict=True):
+        if v in g:
+            if not r or r <= 0:
+                return "X"
+            g[v] += 1.0 / r
+    frac = g["H"] / (g["H"] + g["L"])
+    return 1 if frac >= 0.7 else 0 if frac <= 0.3 else "X"
+
+
 class Kernel:
     """Time-ordered event queue shared with the analog engine."""
 
@@ -56,6 +75,7 @@ class Kernel:
         self._q: list = []
         self._seq = itertools.count()
         self._drivers: dict[str, dict] = defaultdict(dict)
+        self._weak_r: dict[str, dict] = defaultdict(dict)  # net -> driver -> pull resistance
         self._level: dict[str, Any] = {}
         self._listeners: dict[str, list[Callable]] = defaultdict(list)
         self._driver_listeners: dict[str, list[Callable]] = defaultdict(list)
@@ -77,7 +97,16 @@ class Kernel:
     def level_without(self, net: str, driver):
         """The level ``net`` would resolve to without ``driver``'s contribution (a bridge that
         both reads a net and feeds its analog level back onto it)."""
-        return resolve(lv for d, lv in self._drivers[net].items() if d is not driver)
+        return self._resolve(net, without=driver)
+
+    def _resolve(self, net, without=None):
+        items = [(d, lv) for d, lv in self._drivers[net].items() if d is not without]
+        rs = self._weak_r.get(net, {})
+        return resolve_weak((lv for _, lv in items), (rs.get(d) for d, _ in items))
+
+    def strong_without(self, net: str, driver) -> bool:
+        """Whether any driver of ``net`` but ``driver`` holds a strong level (0, 1, 'X')."""
+        return any(lv in (0, 1, "X") for d, lv in self._drivers[net].items() if d is not driver)
 
     def listen_drivers(self, net: str, fn: Callable):
         """Call ``fn(driver, level, t)`` on every driver change of ``net``, whether or not the
@@ -87,16 +116,21 @@ class Kernel:
     def listen(self, net: str, fn: Callable):
         self._listeners[net].append(fn)
 
-    def drive(self, net: str, driver, level, after: float = 0.0):
+    def drive(self, net: str, driver, level, after: float = 0.0, r: float | None = None):
+        """``r``: for a weak level, the pull's resistance (see :func:`resolve_weak`)."""
         if level not in (0, 1, "Z", "X", "L", "H"):
             level = 1 if level else 0
-        self.schedule(self.now + after, lambda: self._apply(net, driver, level))
+        self.schedule(self.now + after, lambda: self._apply(net, driver, level, r))
 
-    def _apply(self, net, driver, level):
+    def _apply(self, net, driver, level, r=None):
         self._drivers[net][driver] = level
+        if r is None:
+            self._weak_r[net].pop(driver, None)
+        else:
+            self._weak_r[net][driver] = float(r)
         for fn in list(self._driver_listeners.get(net, ())):
             fn(driver, level, self.now)
-        new = resolve(self._drivers[net].values())
+        new = self._resolve(net)
         old = self._level.get(net, "Z")
         if new == old and self.history[net]:
             return
@@ -132,6 +166,17 @@ class Kernel:
             self.n_events += 1
             fn()
         self.now = max(self.now, t)
+
+    def rewind(self, dt: float):
+        """Move the clock back by ``dt`` (after the logic settled before t = 0): queued events
+        and recorded history move with it, none earlier than 0."""
+        if dt <= 0:
+            return
+        self._q = [(max(0.0, t - dt), k, fn) for t, k, fn in self._q]
+        heapq.heapify(self._q)
+        for net, h in self.history.items():
+            self.history[net] = [(max(0.0, t - dt), v) for t, v in h]
+        self.now = max(0.0, self.now - dt)
 
     # processes ----------------------------------------------------------------------------------
     def start(self, coro):
