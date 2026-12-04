@@ -124,6 +124,9 @@ def lanes(drive: dict, stop: float, max_points: int = 4000) -> list[dict]:
             row.update(dense=True, lo=min(vs), hi=max(vs), t0=pts[1][0] if len(pts) > 1 else 0.0)
         else:
             row["pts"] = [[t, v] for t, v in pts]
+        if kind == "i2c":  # a bus: its transfers, not a voltage (the pull-ups set the levels)
+            row.pop("pts", None)
+            row["bus"] = [[a, b, lab] for a, b, lab in i2c_transfers(spec, net) if lab]
         if kind == "uart" and isinstance(spec, dict) and "uart" in spec:  # byte labels at each start bit
             try:
                 data = _hex(spec["uart"], net)
@@ -270,6 +273,13 @@ def _rf_points(spec, kind, where) -> list[tuple[float, float]]:
 def _i2c_span(spec, where) -> list[tuple[float, float]]:
     """An I2C drive as two points, idle (1) from 0 to the script's estimated end: the bus
     levels come from the board's pull-ups, so only the span is drawn."""
+    return [(0.0, 1.0), (i2c_transfers(spec, where)[-1][1], 1.0)]
+
+
+def i2c_transfers(spec, where="i2c") -> list[tuple[float, float, str]]:
+    """An I2C drive's transfers as ``(start, end, label)``, times estimated from the script,
+    ``rate`` and ``delay`` (the bus can stretch them); the last entry ends where the script
+    does (``("", ...)`` for a closing wait). Labels read ``38 W 01 00``, ``50 W 00 R 2``."""
     from quirket.digital.i2c import parse_script
 
     extra = set(spec) - {"i2c", "sda", "rate", "delay"}
@@ -285,18 +295,23 @@ def _i2c_span(spec, where) -> list[tuple[float, float]]:
     if rate <= 0:
         raise ValueError(f"{where}: rate must be > 0 Hz")
     t = _f(spec.get("delay", 10e-6), f"{where} delay")
+    out = []
     for st in steps:
         if st[0] == "wait":
             t += st[1]
             continue
         if st[0] == "w":
-            n = len(st[2]) + 1
+            n, lab = len(st[2]) + 1, f"{st[1]:02X} W {st[2].hex(' ').upper()}".rstrip()
         elif st[0] == "r":
-            n = st[2] + 1
+            n, lab = st[2] + 1, f"{st[1]:02X} R {st[2]}"
         else:
-            n = len(st[2]) + st[3] + 2
-        t += (9 * n + 3 + (1 if st[0] == "wr" else 0)) / rate
-    return [(0.0, 1.0), (t, 1.0)]
+            n, lab = len(st[2]) + st[3] + 2, f"{st[1]:02X} W {st[2].hex(' ').upper()} R {st[3]}"
+        dt = (9 * n + 3 + (1 if st[0] == "wr" else 0)) / rate
+        out.append((t, t + dt, lab))
+        t += dt
+    if not out or out[-1][1] < t:
+        out.append((t, t, ""))
+    return out
 
 
 def _hex(x, where) -> bytes:

@@ -102,3 +102,18 @@ def test_a_wrong_rf_drive_says_why(spec, why):
 
     with pytest.raises(ValueError, match=why):
         Bench.from_config("x", {"drive": {"A": spec}})
+
+
+def test_an_i2c_drive_is_drawn_as_its_transfers():
+    """The app's timeline gets an I2C drive's transfers (start, end, what each sends), timed
+    from the script, rate and delay, not a voltage: the board's pull-ups set the levels."""
+    from quirket.bench import lanes
+
+    (ln,) = lanes({"J1.5": {"i2c": "38: 01 00; wait 1e-3; 50: 00 / 2; 62 / 5", "sda": "J1.6",
+                            "rate": 100e3, "delay": 50e-6}}, 3e-3)
+    assert ln["kind"] == "i2c" and "pts" not in ln
+    assert [b[2] for b in ln["bus"]] == ["38 W 01 00", "50 W 00 R 2", "62 R 5"]
+    assert ln["bus"][0][:2] == pytest.approx([50e-6, 50e-6 + 30 / 100e3])  # 3 bytes, START, STOP
+    assert ln["bus"][1][0] == pytest.approx(ln["bus"][0][1] + 1e-3)
+    (bad,) = lanes({"J1.5": {"i2c": "38: 01"}}, 1e-3)
+    assert "needs sda" in bad["error"]

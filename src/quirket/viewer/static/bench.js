@@ -20,8 +20,13 @@ const KINDS = {
     make: () => ({uart: "48 69", baud: 115200, high: 3.3, delay: 5e-6})},
   rf: {label: "RF signal", fields: [["rf", "Carrier", "Hz"], ["dbm", "Power, dBm (or t, dBm; t, dBm)", ""], ["z0", "Source ohms", ""]],
     make: () => ({rf: 1e9, dbm: -30})},
-  load: {label: "RF load", fields: [["load", "Ohms", ""]], make: () => ({load: 50})}};
-const TEXT_FIELDS = new Set(["bits", "uart", "pwl", "dbm"]);
+  load: {label: "RF load", fields: [["load", "Ohms", ""]], make: () => ({load: 50})},
+  i2c: {label: "I2C", fields: [["i2c", "Script: 38: 01 00; 50 / 2; wait 1m", ""], ["sda", "SDA net", ""], ["rate", "Rate", "Hz"], ["delay", "Delay", "s"]],
+    make: () => ({i2c: "50: 00 00 / 2", sda: firstNet(1), rate: 100e3, delay: 10e-6})},
+  // a drive the Form has no fields for (from the TOML): shown, kept as it is, edited as TOML
+  other: {label: "Other", fields: [], make: null}};
+const TEXT_FIELDS = new Set(["bits", "uart", "pwl", "dbm", "i2c", "sda"]);
+const NET_FIELDS = new Set(["sda"]);
 const clone = x => JSON.parse(JSON.stringify(x ?? null));
 
 /* numbers as people type them: 10u, 10 µs, 1.5k, 2 MHz, 3.3 V, 1e-6 */
@@ -30,7 +35,8 @@ function parseSI(s){
   if (!m) return NaN;
   let [, n, p, unit] = m;
   if (!p && /^[pnumkMG]/.test(unit) && unit.length > 1 && !/^(bit|baud)/i.test(unit)){ p = unit[0]; }
-  return +n * ({p: 1e-12, n: 1e-9, u: 1e-6, "µ": 1e-6, m: 1e-3, "": 1, k: 1e3, M: 1e6, G: 1e9}[p] ?? 1);
+  // rounded to 12 digits: 20u is 2e-05 in the TOML, not 1.9999999999999998e-05
+  return +(+n * ({p: 1e-12, n: 1e-9, u: 1e-6, "µ": 1e-6, m: 1e-3, "": 1, k: 1e3, M: 1e6, G: 1e9}[p] ?? 1)).toPrecision(12);
 }
 const si = (v, unit) => typeof v === "number" ? (v === 0 ? "0 " : fmt(v)) + (unit || "") : String(v ?? "");
 const siT = v => fmt(v).replace(" ", "") || "0";
@@ -39,12 +45,13 @@ const ntxt = v => String(+Number(v).toPrecision(6));  // a number as a test sett
 /* ---------------------------------------------------------------- drives as rows */
 function kindOf(spec){
   if (typeof spec === "number") return "dc";
-  if (!spec || typeof spec !== "object") return "dc";
+  if (!spec || typeof spec !== "object") return "other";
   if (Array.isArray(spec.pwl) && spec.pwl.length === 3 && Object.keys(spec).length === 1){
     const [a, b, c] = spec.pwl;
     if (+a[0] === 0 && +a[1] === +b[1] && +c[0] > +b[0]) return "step";
   }
-  return ["dc", "pwl", "clock", "bits", "uart", "rf", "load"].find(k => k in spec) || "dc";
+  // a kind the Form has no fields for (sine, r, ...) is kept whole as "other", never read as DC
+  return ["dc", "pwl", "clock", "bits", "uart", "rf", "load", "i2c"].find(k => k in spec) || "other";
 }
 function rowOf(net, spec){
   const kind = kindOf(spec);
@@ -55,6 +62,7 @@ function rowOf(net, spec){
 function driveOf(row){
   const s = row.spec;
   if (row.kind === "step") return {pwl: [[0, s.from], [s.at, s.from], [s.at + (s.rise || 1e-9), s.to]]};
+  if (row.kind === "other") return clone(s);
   if (row.kind === "dc" && Object.keys(s).length === 1) return s.dc;
   return clone(s);
 }
@@ -204,11 +212,16 @@ function driveForm(d){
   const rs = rows(d);
   return `<table class="tbdrives"><tr><th>Net</th><th>Kind</th><th>Settings</th><th>Shape</th><th></th></tr>
     ${rs.map((r, i) => `<tr><td><input class="txt" data-bt-net="${i}" value="${esc(r.net)}" list="netlist" size="14" spellcheck="false"></td>
-      <td><select class="txt" data-bt-kind="${i}">${Object.entries(KINDS).map(([k, x]) => `<option value="${k}"${k === r.kind ? " selected" : ""}>${x.label}</option>`).join("")}</select></td>
-      <td><div class="tbfields">${KINDS[r.kind].fields.map(([f, l, u]) => `<label><span>${esc(l)}</span><input class="txt" data-bt-f="${i}.${f}" value="${esc(fieldText(r, f, u))}" size="${TEXT_FIELDS.has(f) ? 18 : 7}" spellcheck="false"></label>`).join("")}</div></td>
+      <td><select class="txt" data-bt-kind="${i}">${Object.entries(KINDS).filter(([k]) => k !== "other" || r.kind === "other").map(([k, x]) => `<option value="${k}"${k === r.kind ? " selected" : ""}>${x.label}</option>`).join("")}</select></td>
+      <td><div class="tbfields">${r.kind === "other" ? `<span class="note" data-bt-other="${i}">${esc(tomlish(r.spec))}: kept as written; edit it in TOML.</span>` : KINDS[r.kind].fields.map(([f, l, u]) => `<label><span>${esc(l)}</span><input class="txt" data-bt-f="${i}.${f}" value="${esc(fieldText(r, f, u))}" size="${TEXT_FIELDS.has(f) ? 18 : 7}"${NET_FIELDS.has(f) ? ' list="netlist"' : ""} spellcheck="false"></label>`).join("")}</div></td>
       <td><svg class="spark" data-spark="${i}" width="120" height="26"></svg></td>
       <td><button class="btn" data-bt-rm="${i}" title="Remove this drive">×</button></td></tr>`).join("")}</table>
     <div class="row"><button class="btn" id="bt-add">+ Add drive</button><span class="note">Nets in a system are board/NET. A drive on a net whose pins are all digital becomes a logic pattern; on any other net, an ideal voltage source.</span></div>`;
+}
+function tomlish(v){
+  if (Array.isArray(v)) return `[${v.map(tomlish).join(", ")}]`;
+  if (v && typeof v === "object") return `{ ${Object.entries(v).map(([k, x]) => `${k} = ${tomlish(x)}`).join(", ")} }`;
+  return typeof v === "string" ? JSON.stringify(v) : String(v);
 }
 function fieldText(r, f, unit){
   const s = r.spec;
@@ -237,6 +250,7 @@ function setField(r, f, txt){
     const fs = txt.split(",").map(parseSI); if (fs.some(isNaN)) return false;
     s.rf = fs; return true;
   }
+  if (f === "i2c" || f === "sda"){ if (!txt) return false; s[f] = txt; return true; }
   if (f === "bits" || f === "uart"){
     const m = txt.match(/^prbs\s*(\d+)$/i);
     if (m){ s.prbs = +m[1]; if (!(f in s)) s[f] = ""; }  // the kind's key stays: it names the kind
@@ -283,6 +297,13 @@ function drawTimeline(d = draft(), pv = BS.pv[BS.sel] || {}, readOnly = false){
       return;
     }
     if (ln.unit === "ohm"){ s += `<text x="${L + 4}" y="${y0 + 18}" class="ax">${esc(ln.pts[0][1])} ohm to ground</text>`; return; }
+    if (ln.bus){  // transfers on a bus: boxes with what each sends, no voltage (the pull-ups set it)
+      let lastX = -1e9;
+      for (const [a, b, lab] of ln.bus){ if (a > stop) continue; const X = x(a);
+        s += `<rect x="${X}" y="${y0 + 12}" width="${Math.max(2, x(Math.min(b, stop)) - X)}" height="${y1 - y0 - 14}" class="dense" data-bus="${esc(lab)}"/>`;
+        if (X - lastX >= 60){ lastX = X; s += `<text x="${X + 2}" y="${y0 + 8}" class="blab">${esc(lab)}</text>`; } }
+      return;
+    }
     const pts = ln.pts || [], vs = pts.map(p => p[1]), lo = ln.unit ? Math.min(...vs) - 10 : Math.min(0, ...vs), hi = Math.max(...vs, lo + 1e-12);
     const yv = v => y1 - (v - lo) / (hi - lo) * (y1 - y0 - 4);
     const xy = pts.filter(p => p[0] <= stop).map(p => `${x(p[0]).toFixed(1)},${yv(p[1]).toFixed(1)}`);
@@ -342,6 +363,7 @@ function drawSparks(){
     if (ln.error){ svg.innerHTML = `<text x="2" y="16" class="lerr">error</text>`; return; }
     if (ln.dense){ svg.innerHTML = `<rect x="${2 + ln.t0 / stop * 116}" y="4" width="${116 - ln.t0 / stop * 116}" height="18" class="dense"/>`; return; }
     if (ln.unit === "ohm"){ svg.innerHTML = ""; return; }
+    if (ln.bus){ svg.innerHTML = ln.bus.filter(([a]) => a <= stop).map(([a, b]) => `<rect x="${(2 + a / stop * 116).toFixed(1)}" y="6" width="${Math.max(1, (Math.min(b, stop) - a) / stop * 116).toFixed(1)}" height="14" class="dense"/>`).join(""); return; }
     const vs = ln.pts.map(p => p[1]), lo = ln.unit ? Math.min(...vs) - 10 : Math.min(0, ...vs), hi = Math.max(...vs, lo + 1e-12);
     const pts = ln.pts.filter(p => p[0] <= stop).map(p => `${(2 + p[0] / stop * 116).toFixed(1)},${(23 - (p[1] - lo) / (hi - lo) * 19).toFixed(1)}`);
     const last = ln.pts.filter(p => p[0] <= stop).pop(); if (last) pts.push(`118,${(23 - (last[1] - lo) / (hi - lo) * 19).toFixed(1)}`);
@@ -350,11 +372,24 @@ function drawSparks(){
 }
 
 /* ---------------------------------------------------------------- checks before running */
+/* every connected part pin as a drive can name it: REF.PIN (board/REF.PIN in a system) */
+function allPins(){
+  const s = new Set();
+  for (const b of M.boards){
+    const pre = M.kind === "system" ? b.name + "/" : "";
+    for (const p of b.parts) for (const [pin, n] of Object.entries(p.pins || {})) if (n && !n.startsWith("unconnected")) s.add(`${pre}${p.ref}.${pin}`);
+  }
+  return s;
+}
 function checks(){
   const d = draft(); if (!d) return [];
-  const pv = BS.pv[BS.sel] || {}, out = [], nets = new Set(allNets()), settle = +(d.b.settle ?? 20e-6);
+  const pv = BS.pv[BS.sel] || {}, out = [], nets = new Set([...allNets(), ...allPins()]), settle = +(d.b.settle ?? 20e-6);
   if (pv.error) out.push(["bad", pv.error]);
-  for (const r of rows(d)) if (r.net.trim() && !nets.has(r.net.trim())) out.push(["warn", `${r.net.trim()} is not a net of this project${M.kind === "system" ? " (in a system, nets are board/NET)" : ""}.`]);
+  const unknown = n => out.push(["warn", `${n} is not a net or a part's pin (REF.PIN) of this project${M.kind === "system" ? " (in a system, nets are board/NET)" : ""}.`]);
+  for (const r of rows(d)){
+    if (r.net.trim() && !nets.has(r.net.trim())) unknown(r.net.trim());
+    for (const f of NET_FIELDS) if (r.spec && typeof r.spec[f] === "string" && r.spec[f].trim() && !nets.has(r.spec[f].trim())) unknown(r.spec[f].trim());
+  }
   if (rows(d).some(r => !r.net.trim())) out.push(["warn", "A drive has no net; it is left out until it has one."]);
   for (const m of marksOf(d)){
     if (m.t < settle) out.push(["warn", `Mark at ${siT(m.t)}s is before the settle time (${siT(settle)}s): the board may still be starting up.`]);
