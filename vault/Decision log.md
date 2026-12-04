@@ -154,3 +154,7 @@ One row per decision, appended, never rewritten. Detail lives in the milestone's
 | 2026-12-03 | M7-app | parts | SN74AC74, SN74CBT3253, AD8226, AP2120, GALI-39 blocks; generic Transformer; pin maps | [[App - outside board trial]] | Claude, confirmed: no |
 | 2026-12-03 | M7-app | import | Logic inputs on analog nets read through LogicInput; SPICE names made collision-free | [[App - outside board trial]] | Claude, confirmed: no |
 | 2026-12-03 | M7-app | parts | SN74AC74 `late` setting: a D inside the setup time gives unknown (default), old or new | [[App - outside board trial]] | Sam approved the setting; default Claude, confirmed: no |
+| 2026-12-04 | M7-app | engine | BJT (Gummel-Poon) and MOSFET (level 1) elements with nonlinear charge; first step after a breakpoint checked by step doubling | [[App - outside board trial]] | Claude, confirmed: no |
+| 2026-12-04 | M7-app | import | Logic outputs into analog loads (LogicOutput, open drain); DNI/DNP values not fitted; P/N/U suffixes | [[App - outside board trial]] | Claude, confirmed: no |
+| 2026-12-04 | M7-app | bench | i2c bench drive (scripted controller); Board.sparams/dc linearise the run at a time | [[App - outside board trial]] | Claude, confirmed: no |
+| 2026-12-04 | M7-app | parts | MMBT3904/3906, 2SC3357, BSS138, Si2369DS, PCA9554A, MCP4725, 24CW640, SN74LVC1G00, AS169-73, NCP1117, MC78M08, ME6211; ferrite Transformer | [[App - outside board trial]] | Claude, confirmed: no |

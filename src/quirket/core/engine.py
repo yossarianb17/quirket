@@ -144,27 +144,31 @@ class Engine:
             A = self._matrix(a0, t, Acc(), dc)
             self.stats["newton"] += 1
             return self._solve(A, b)
-        for it in range(self.opt.max_newton):
-            Gn = Acc()
-            f = np.zeros(self.n)
-            for e in self.nl:
-                e.stamp_nl(x, Gn, f)
-            if use_q:
-                q, cq = self.charges(x)
-                Cx = sp.csr_matrix((cq.v, (cq.r, cq.c)), shape=(self.n, self.n)) if cq.v else None
-                f = f + a0 * (q - (Cx @ x if Cx is not None else 0.0))
-                Gn.r += cq.r
-                Gn.c += cq.c
-                Gn.v += [a0 * v for v in cq.v]
-            A = self._matrix(a0, t, Gn, dc)
-            x_new = self._solve(A, b - f)
-            self.stats["newton"] += 1
-            dx = np.abs(x_new - x)
-            tol = self.opt.reltol * np.maximum(np.abs(x_new), np.abs(x)) + self.opt.abstol_v
-            x = x_new
-            if it > 0 and np.all(dx <= tol) and not any(getattr(e, "limited", False)
-                                                        for e in self.nl):
-                return x
+        # an iterate may wander far (internal transistor nodes, 1e40 V and more) before the
+        # junction limits bring it back: overflow there is not an error, non-convergence is
+        with np.errstate(over="ignore", invalid="ignore"):
+            for it in range(self.opt.max_newton):
+                Gn = Acc()
+                f = np.zeros(self.n)
+                for e in self.nl:
+                    e.stamp_nl(x, Gn, f)
+                if use_q:
+                    q, cq = self.charges(x)
+                    Cx = (sp.csr_matrix((cq.v, (cq.r, cq.c)), shape=(self.n, self.n))
+                          if cq.v else None)
+                    f = f + a0 * (q - (Cx @ x if Cx is not None else 0.0))
+                    Gn.r += cq.r
+                    Gn.c += cq.c
+                    Gn.v += [a0 * v for v in cq.v]
+                A = self._matrix(a0, t, Gn, dc)
+                x_new = self._solve(A, b - f)
+                self.stats["newton"] += 1
+                dx = np.abs(x_new - x)
+                tol = self.opt.reltol * np.maximum(np.abs(x_new), np.abs(x)) + self.opt.abstol_v
+                x = x_new
+                if it > 0 and np.all(dx <= tol) and not any(getattr(e, "limited", False)
+                                                            for e in self.nl):
+                    return x
         raise ConvergenceError(f"Newton did not converge at t={t:.6g}")
 
     # DC operating point ------------------------------------------------------------------------
@@ -185,6 +189,31 @@ class Engine:
             x = self._newton(0.0, 0.0, None, x, dc=True)
         for e in self.hist_el:
             e.dc = False
+        return x
+
+    def linearise_at(self, t: float, x0=None):
+        """The DC point with every time-varying element (switch, driver stage) and source in
+        the state it has at time ``t`` of a run, solved from ``x0`` (the run's solution at t);
+        AC analysis then uses those states (``t_ac``). Capacitors are open and inductors short,
+        as at any operating point, so a rail still discharging at t is taken as settled."""
+        for e in self.el:
+            e.t_ac = float(t)
+        for e in self.hist_el:
+            e.dc = True
+        x0 = np.zeros(self.n) if x0 is None else np.asarray(x0, dtype=float)
+        try:
+            try:
+                x = self._newton(t, 0.0, None, x0, dc=False)
+            except ConvergenceError:
+                g_save, x = self.opt.gmin, x0
+                for g in (1e-2, 1e-4, 1e-6, 1e-8, 1e-10):
+                    self._set_gmin(g)
+                    x = self._newton(t, 0.0, None, x, dc=False)
+                self._set_gmin(g_save)
+                x = self._newton(t, 0.0, None, x, dc=False)
+        finally:
+            for e in self.hist_el:
+                e.dc = False
         return x
 
     def _set_gmin(self, g):

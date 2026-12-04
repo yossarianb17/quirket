@@ -32,6 +32,13 @@ class DriverHandle:
         t0 = (kernel.now if kernel else 0.0) + after
         self.stage.command(lv, t0)
 
+    def to(self, fraction: float, after: float = 0.0):
+        """Ramp the output to a fraction of the way from the low rail to the high rail (a DAC
+        output: VOUT = lo + fraction (hi - lo) behind r_up = r_dn), ``after`` seconds from now."""
+        kernel = self.block._kernel
+        t0 = (kernel.now if kernel else 0.0) + after
+        self.stage.command(min(1.0, max(0.0, float(fraction))), t0)
+
     def enable(self, on: bool, after: float = 0.0):
         """Turn the output on, or to high impedance (both legs off), ``after`` seconds from now."""
         kernel = self.block._kernel
@@ -399,7 +406,8 @@ class Circuit:
 
         return ac(self, freqs, inject, gmin=gmin)
 
-    def sparams(self, freqs, ports, z0=50.0, gmin=1e-12, unknown_tol_db=None):
+    def sparams(self, freqs, ports, z0=50.0, gmin=1e-12, unknown_tol_db=None, at=None,
+                result=None):
         """S-parameters seen at ``ports`` (nets or ``(p, n)`` pairs) with reference ``z0``.
 
         Returns :class:`quirket.rf.Network`. Each port is terminated in its reference impedance.
@@ -408,10 +416,16 @@ class Circuit:
         made with :meth:`Network.extended`), re-solve with that block replaced there by a
         matched absorber, an open, a short and (two-ports) a thru; ``Network.unknown`` is True
         for every entry and frequency that any of them moves by more than this many dB.
+
+        ``at`` (with the run's ``result``): linearise the last run at that time instead of at
+        a fresh t = 0 operating point, every switch, driver and source in its state then
+        (:meth:`Engine.linearise_at`). Needs a run whose engine holds every element (no RF
+        partition).
         """
         from quirket.rf.analysis import sparams
 
-        return sparams(self, freqs, ports, z0=z0, gmin=gmin, unknown_tol_db=unknown_tol_db)
+        return sparams(self, freqs, ports, z0=z0, gmin=gmin, unknown_tol_db=unknown_tol_db,
+                       at=at, result=result)
 
     # run -----------------------------------------------------------------------------------------
     def run(self, stop: float, record=None, method="trap", reltol=1e-3, abstol_v=1e-6,

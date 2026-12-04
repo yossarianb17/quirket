@@ -76,11 +76,31 @@ def ac(circuit, freqs, inject, gmin=1e-12) -> ACResult:
     return ACResult(freqs, x[:, :, 0], index, x_op)
 
 
-def sparams(circuit, freqs, ports, z0=50.0, gmin=1e-12, unknown_tol_db=None) -> Network:
+def _engine_at(circuit, at, result):
+    """The last run's engine, linearised at time ``at`` from the run's solution there."""
+    engine = getattr(circuit, "engine", None)
+    if engine is None or result is None:
+        raise ValueError("at = ... needs a run of this circuit and its result")
+    if getattr(circuit, "_rf_elements", None):
+        raise ValueError("at = ... needs a run without RF nets (their elements are solved apart)")
+    index = engine.index
+    x0 = np.zeros(engine.n)
+    for net, i in index.items():
+        if net in result._col:
+            w = result.v(net)
+            x0[i] = float(np.interp(at, w.t, w.y))
+    return engine, index, engine.linearise_at(float(at), x0)
+
+
+def sparams(circuit, freqs, ports, z0=50.0, gmin=1e-12, unknown_tol_db=None, at=None,
+            result=None) -> Network:
     from quirket.rf.envelope import _sparams
 
     freqs = np.atleast_1d(np.asarray(freqs, dtype=float))
-    engine, index, x_op = _engine(circuit, gmin)
+    if at is not None:
+        engine, index, x_op = _engine_at(circuit, at, result)
+    else:
+        engine, index, x_op = _engine(circuit, gmin)
     pairs = [_pair(p) for p in ports]
     for p, q in pairs:
         _ix(index, p), _ix(index, q)

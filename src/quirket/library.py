@@ -3,7 +3,8 @@
 A board imports with no board-specific Python: each schematic component is mapped, in order, by
 
 1. a ``Quirket`` field on the symbol: a library entry name (``AM26C32``), or ``skip: <reason>``
-   to flag it on purpose; extra fields named ``Quirket.<param>`` set block parameters;
+   to flag it on purpose; extra fields named ``Quirket.<param>`` set block parameters; then
+   parts not fitted (KiCad's DNP flag, or a value such as ``DNI`` or ``100n DNP``) are flagged;
 2. KiCad's own simulation fields (``Sim.Device``, ``Sim.Type``, ``Sim.Params``, ``Sim.Pins``)
    for passives and DC sources;
 3. the part library, matched on the symbol value or library part name (``AM26C31*``);
@@ -151,6 +152,67 @@ register(Part("GALI-39", ["GALI-39*"],
               lambda ref, pins, **kw: bind_by_number(GALI39, ref, pins, **kw),
               "Mini-Circuits GALI-39 gain block, SOT-89; linear, DC bias (GALI-39-D+ REV. OR)",
               aliases=["minicircuits.GALI-39"]))
+
+
+def _bind(module, cls_name):
+    def make(ref, pins, **kw):
+        import importlib
+
+        cls = getattr(importlib.import_module(f"quirket.parts.{module}"), cls_name)
+        return bind_by_number(cls, ref, pins, **kw)
+    return make
+
+
+for _name, _pats, _mod, _cls, _desc in (
+    ("MMBT3904", ["MMBT3904*"], "discretes", "MMBT3904",
+     "NPN general purpose, SOT-23 pin numbers (a TO-92 2N3904 differs); Fairchild Process 23 card"),
+    ("MMBT3906", ["MMBT3906*"], "discretes", "MMBT3906",
+     "PNP general purpose, SOT-23; Fairchild Gummel-Poon card"),
+    ("2SC3357", ["2SC3357*", "NE85634*"], "discretes", "NE85634",
+     "NPN RF transistor, SOT-89; CEL NE856 series Gummel-Poon card"),
+    ("BSS138", ["BSS138*"], "discretes", "BSS138",
+     "N-MOSFET 50 V logic level, SOT-23; level-1 fit to onsemi BSS138L/D Rev. 2"),
+    ("Si2369DS", ["SI2369*"], "discretes", "SI2369DS",
+     "P-MOSFET 30 V, SOT-23; level-1 fit to Vishay 62865 Rev. A"),
+    ("SN74LVC1G00", ["SN74LVC1G00*", "74LVC1G00*"], "ti", "SN74LVC1G00",
+     "TI single 2-input NAND, 5-pin (SCES212AC)"),
+    ("PCA9554A", ["PCA9554A*"], "ti", "PCA9554A",
+     "TI 8-bit I2C I/O expander, TSSOP-16 (SCPS127F)"),
+    ("MCP4725", ["MCP4725*"], "microchip", "MCP4725",
+     "Microchip 12-bit I2C DAC, SOT-23-6 (DS22039D)"),
+    ("24CW640", ["24CW640*"], "microchip", "EEPROM24CW",
+     "Microchip 64-Kbit I2C EEPROM, SOT-23-5 (DS20005772C)"),
+    ("AS169-73", ["AS169-73*"], "skyworks", "AS169_73",
+     "SPDT GaAs switch, SOT-23-6; switches from insertion loss and isolation (11/99A)"),
+):
+    register(Part(_name, _pats, _bind(_mod, _cls), _desc, aliases=[f"{_mod}.{_name}"]))
+
+
+def _regulator(module, maker, vout):
+    def make(ref, pins, **kw):
+        import importlib
+
+        return getattr(importlib.import_module(f"quirket.parts.{module}"), maker)(vout)(
+            ref, pins, **kw)
+    return make
+
+
+# only the versions whose figures the model carries (other voltages: other columns)
+for _v, _code in ((5.0, "5.0"),):
+    register(Part(f"NCP1117-{_code}", [f"NCP1117*{_code}*"],
+                  _regulator("onsemi", "ncp1117_fixed", _v),
+                  f"onsemi NCP1117 {_v} V LDO, SOT-223 pin numbers (NCP1117/D Rev. 30)",
+                  aliases=[f"onsemi.NCP1117-{_code}"]))
+for _v in (8,):
+    register(Part(f"MC78M{_v:02d}", [f"MC78M{_v:02d}*"], _regulator("onsemi", "mc78m_fixed", float(_v)),
+                  f"onsemi MC78M{_v:02d} {_v} V regulator, DPAK pin numbers (MC78M00/D Rev. 7)",
+                  aliases=[f"onsemi.MC78M{_v:02d}"]))
+for _v, _code in ((3.3, "33"),):
+    register(Part(f"ME6211A{_code}", [f"ME6211A{_code}M3*"], _regulator("microne", "me6211_fixed", _v),
+                  f"Microne ME6211 {_v} V LDO, SOT23-3 A-version pin numbers (V20)",
+                  aliases=[f"microne.ME6211A{_code}"]))
+
+
 # hand-wound coils: no part number to match; picked with [blocks] L1 = { part = "AirCoil", ... }
 register(Part("AirCoil", [], lambda ref, pins, **kw: [AirCoil(ref, pins.get("1"), pins.get("2"), **kw)],
               "single-layer air-cored coil from its winding (turns, former, wire, pitch)",
@@ -236,6 +298,8 @@ def is_zero_ohm(comp: Component) -> bool:
         return False
 
 
+NOT_FITTED = re.compile(r"(?i)(?<![A-Z0-9])(DNI|DNP|DNF|NF|NO[ _-]?FIT|NOT[ _-]?FITTED|NO[ _-]?POP)"
+                        r"(?![A-Z0-9])")
 JUMPER_R = 1e-3  # ohm: a 0 ohm link whose nets stay apart (typical jumper resistance is mohm)
 
 
@@ -277,6 +341,11 @@ def default_rules(params: dict | None = None) -> list[Rule]:
         if part is None:
             return f"Quirket field names {q!r}, which is not in the part library"
         return part.make(comp.ref, pins, **_user_params(comp, params))
+
+    # 1b. not fitted: KiCad's DNP flag, or a value that says so ("DNI", "100n DNP")
+    def not_fitted(comp):
+        return (_field(comp, "DNP").strip().lower() in ("1", "yes", "true")
+                or NOT_FITTED.search(comp.value or "") is not None)
 
     # 2. excluded in KiCad
     def excluded(comp):
@@ -352,6 +421,7 @@ def default_rules(params: dict | None = None) -> list[Rule]:
 
     return [
         Rule("Quirket field", lambda c: bool(_field(c, "Quirket").strip()), quirket_field),
+        Rule("not fitted", not_fitted, lambda c, p: f"not fitted ({c.value or 'DNP'})"),
         Rule("excluded in KiCad", excluded, lambda c, p: "excluded from simulation in KiCad"),
         Rule("KiCad Sim fields", lambda c: bool(_field(c, "Sim.Device")), sim_fields),
         Rule("part library", library_match, library_make),
@@ -534,7 +604,9 @@ def bridge_analog_inputs(circuit):
     A schematic may strap a logic input (a preset, an enable) to a net that is a supply only
     after a filter or a jumper, so not a rail :func:`tie_rail_inputs` knows. Where a net has
     analog pins, digital inputs and no digital output, each such net gets one ``LogicInput``
-    that watches its voltage, and the inputs move to its digital net ``<net>~in``. Returns the
+    that watches its voltage, and the inputs move to its digital net ``<net>~in``. Where the
+    input blocks give thresholds (``v_ih`` / ``v_il``), the highest ``v_ih`` and lowest ``v_il``
+    apply, so a level is read only once every input on the net would read it; else TTL levels. Returns the
     pins moved, as ``block.pin``. Call after :func:`tie_rail_inputs` and every block is added.
     """
     from quirket.blocks import LogicInput, Tie
@@ -555,7 +627,15 @@ def bridge_analog_inputs(circuit):
         if not analog or not inputs or outputs or any(isinstance(b, Tie) for b, _, _ in on):
             continue
         dnet = f"{net}~in"
-        circuit.add(LogicInput(f"IN_{net}", a=net, y=dnet))
+        th = {}
+        for k, pick in (("v_ih", max), ("v_il", min)):
+            vals = [getattr(v, "value", v) for v in (getattr(blk, k, None) for blk, _, _ in inputs)]
+            vals = [float(v) for v in vals if isinstance(v, (int, float))]
+            if vals:
+                th[k] = pick(vals)
+        if th.get("v_ih", 2.0) <= th.get("v_il", 0.8):
+            th = {}
+        circuit.add(LogicInput(f"IN_{net}", a=net, y=dnet, **th))
         for blk, pname, _ in inputs:
             blk._nets[pname] = dnet
             moved.append(f"{blk.name}.{pname}")

@@ -149,17 +149,18 @@ def read_netlist(path) -> Netlist:
 
 # ---------------------------------------------------------------------------------------------
 _MULT = {"p": 1e-12, "n": 1e-9, "u": 1e-6, "µ": 1e-6, "m": 1e-3, "k": 1e3, "K": 1e3, "M": 1e6,
-         "G": 1e9, "R": 1.0, "r": 1.0}
+         "G": 1e9, "R": 1.0, "r": 1.0,
+         "P": 1e-12, "N": 1e-9, "U": 1e-6}  # upper-case p/n/u as schematics write them (150P)
 
 
 def parse_value(text: str) -> float:
-    """KiCad value text to a float: '120', '1k', '4k7', '100n', '10uF', '0R1', '16MHz'."""
+    """KiCad value text to a float: '120', '1k', '4k7', '100n', '10uF', '0R1', '16MHz', '150P'."""
     t = text.strip().replace(" ", "")
     t = re.sub(r"(?i)(ohm|Ω|F|H|Hz)$", "", t)
-    m = re.fullmatch(r"(\d*)([pnuµmkKMGRr])(\d*)", t)
+    m = re.fullmatch(r"(\d*)([pnuµmkKMGRrPNU])(\d*)", t)
     if m and (m.group(1) or m.group(3)):
         return float(f"{m.group(1) or 0}.{m.group(3) or 0}") * _MULT[m.group(2)]
-    m = re.fullmatch(r"([0-9.]+(?:[eE][-+]?\d+)?)([pnuµmkKMG]?)", t)
+    m = re.fullmatch(r"([0-9.]+(?:[eE][-+]?\d+)?)([pnuµmkKMGPNU]?)", t)
     if not m:
         raise ValueError(f"cannot read value {text!r}")
     return float(m.group(1)) * (_MULT[m.group(2)] if m.group(2) else 1.0)

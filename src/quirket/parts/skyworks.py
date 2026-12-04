@@ -1,4 +1,5 @@
-"""Skyworks (formerly Silicon Labs) Si5351A I2C-programmable clock generator, 10-MSOP.
+"""Skyworks (formerly Silicon Labs) Si5351A I2C-programmable clock generator, 10-MSOP, and the
+AS169-73 SPDT switch (end of this module).
 
 Sources: Si5351-B datasheet Rev. 1.3 (3/20) and AN619 "Manually generating an Si5351 register
 map" Rev. 0.8 (3/20). Model note: vault/Shared/Models/Si5351A.md.
@@ -170,7 +171,7 @@ class Si5351A(Block):
     XA = Analog(number="2")
     XB = Analog(number="3")
     SCL = Digital(number="4")
-    SDA = Digital(number="5")
+    SDA = Digital(open_drain=True, number="5")
     CLK2 = RF(number="6")
     VDDO = Analog(number="7")
     GND = Analog(number="8")
@@ -300,4 +301,100 @@ class Si5351A(Block):
             if end - t < min_dwell:
                 continue
             out += [(t, s["output"], p) for s in st for p in s["problems"]]
+        return out
+
+
+def spdt_fit(il_db: float, iso_db: float, z0: float = 50.0) -> tuple[float, float]:
+    """Series on and off resistances of an SPDT whose datasheet insertion loss and isolation
+    are measured with every port in ``z0``: the off path loads the common port too, so the two
+    are solved together (on the on path, |S21| = 2 v_on / 1 V source)."""
+    t_on, t_off = 10 ** (-il_db / 20), 10 ** (-iso_db / 20)
+    r_on, r_off = z0 * (1 / t_on - 1), z0 * (1 / t_off - 1)
+    for _ in range(100):
+        g = 1 / (r_on + z0) + 1 / (r_off + z0)
+        v1 = (1 / z0) / (1 / z0 + g)  # common-port voltage, 1 V source behind z0
+        r_on = z0 * (2 * v1 / t_on - 1)
+        r_off = z0 * (2 * v1 / t_off - 1)
+    return r_on, r_off
+
+
+AS169_R_ON, AS169_R_OFF = spdt_fit(0.3, 25.0)
+
+
+class AS169_73(Block):
+    """AS169-73 PHEMT GaAs SPDT switch, 300 kHz-2.5 GHz, SOT-23-6 (Skyworks 200105 Rev. E,
+    June 2006; Alpha Industries 11/99A).
+
+    Truth table (both sheets): V1 high and V2 low connect J1-J3; V2 high and V1 low connect
+    J1-J2. Pins: 1 J3, 2 GND, 3 J2, 4 V1, 5 J1 (common), 6 V2, from a third-party table (the
+    sheets' pin drawing could not be read: confirmed: no); with the truth table they make V1
+    select pin 1, as the fourth trial board's wiring expects. Both high or both low is not given in
+    the data sheet: both paths are left open, and a spell longer than ``t_ramp`` is listed by
+    :meth:`problems`.
+
+    Each path is a switch: ``r_on`` and ``r_off`` give the insertion loss (0.3 dB typ DC-1 GHz)
+    and isolation (25 dB typ) with all ports in 50 ohm (:func:`spdt_fit`: about 0.7 ohm and
+    1.6 kohm), flat with frequency as the sheet states them; 10 ns rise / fall. The RF ports sit at DC 0 V and need
+    blocking capacitors (the board's). Controls are logic inputs (high 3-5 V, low 0-0.2 V);
+    their 20-200 uA control current is not modelled.
+    """
+
+    category = "switch"
+
+    J3 = Analog(number="1")
+    GND = Analog(number="2")
+    J2 = Analog(number="3")
+    V1 = Digital(number="4")
+    J1 = Analog(number="5")
+    V2 = Digital(number="6")
+
+    r_on = Param(AS169_R_ON, "ohm", "series on resistance: 0.3 dB insertion loss typ, DC-1 GHz, "
+                 "all ports 50 ohm (200105E; spdt_fit)")
+    r_off = Param(AS169_R_OFF, "ohm", "series off resistance: 25 dB isolation typ, DC-1 GHz "
+                  "(11/99A; spdt_fit)")
+    t_ramp = Param(10e-9, "s", "rise / fall time 10 ns (11/99A)")
+    v_ih = Param(3.0, "V", "control high, 3-5 V (11/99A)")
+    v_il = Param(0.2, "V", "control low, 0-0.2 V (11/99A)")
+
+    def build(self, b):
+        self.sw2 = b.switch(self.J1, self.J2, self.r_on, self.r_off, self.t_ramp, init=0)
+        self.sw3 = b.switch(self.J1, self.J3, self.r_on, self.r_off, self.t_ramp, init=0)
+        self._problems: list[tuple[float, str, str]] = []
+        self._bad = None
+
+    def _update(self, level=None, t=None):
+        v1, v2 = self.V1.value, self.V2.value
+        h1, h2 = v1 in (1, "H"), v2 in (1, "H")
+        l1, l2 = v1 in (0, "L"), v2 in (0, "L")
+        self.sw3.set(int(h1 and l2))
+        self.sw2.set(int(h2 and l1))
+        t = self._kernel.now if t is None else t
+        bad = not ((h1 and l2) or (h2 and l1))
+        if bad and self._bad is None:
+            self._bad = (t, f"V1 {v1}, V2 {v2}")
+        elif not bad and self._bad is not None:
+            self._close(t)
+
+    def _close(self, t):
+        t0, what = self._bad
+        self._bad = None
+        if t - t0 > self.t_ramp:  # shorter: a gate's skew between the two controls
+            self._problems.append((t0, "", (f"{what} for {(t - t0) * 1e9:.0f} ns: no path "
+                                   "given by the data sheet (both open)")))
+
+    def handlers(self):
+        yield from super().handlers()
+        yield "V1", self._update
+        yield "V2", self._update
+
+    async def process(self):
+        self._update()
+
+    def problems(self):
+        """Times the controls gave no path for longer than ``t_ramp`` (an open state at the
+        end of the run is listed as lasting to the last event)."""
+        out = list(self._problems)
+        if self._bad is not None and self._kernel is not None:
+            t0, what = self._bad
+            out.append((t0, "", f"{what} from here on: no path given by the data sheet"))
         return out

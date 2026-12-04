@@ -175,7 +175,7 @@ class BJT(Element):
                 vtfac = 1.0 / (1.44 * p["vtf"]) if p["vtf"] else 0.0
                 argtf = p["xtf"]
                 if vtfac:
-                    argtf *= math.exp(vbc * vtfac)
+                    argtf *= math.exp(min(vbc * vtfac, 200.0))
                 arg2 = argtf
                 if p["itf"] != 0.0:
                     temp = cbe / (cbe + p["itf"])
@@ -277,6 +277,53 @@ MOS_DEFAULTS = {
 }
 
 
+def fetlim(vnew: float, vold: float, vto: float) -> float:
+    """SPICE DEVfetlim: limit a MOSFET gate voltage step by the region it starts in."""
+    vtsthi = abs(2.0 * (vold - vto)) + 2.0
+    vtstlo = vtsthi / 2.0 + 2.0
+    vtox = vto + 3.5
+    delv = vnew - vold
+    if vold >= vto:
+        if vold >= vtox:
+            if delv <= 0.0:
+                if vnew >= vtox:
+                    if -delv > vtstlo:
+                        vnew = vold - vtstlo
+                else:
+                    vnew = max(vnew, vto + 2.0)
+            elif delv >= vtsthi:
+                vnew = vold + vtsthi
+        elif delv <= 0.0:
+            vnew = max(vnew, vto - 0.5)
+        else:
+            vnew = min(vnew, vto + 4.0)
+    elif delv <= 0.0:
+        if -delv > vtsthi:
+            vnew = vold - vtsthi
+    else:
+        vtemp = vto + 0.5
+        if vnew <= vtemp:
+            if delv > vtstlo:
+                vnew = vold + vtstlo
+        else:
+            vnew = vtemp
+    return vnew
+
+
+def limvds(vnew: float, vold: float) -> float:
+    """SPICE DEVlimvds: limit a MOSFET drain-source voltage step."""
+    if vold >= 3.5:
+        if vnew > vold:
+            vnew = min(vnew, 3.0 * vold + 2.0)
+        elif vnew < 3.5:
+            vnew = max(vnew, 2.0)
+    elif vnew > vold:
+        vnew = min(vnew, 4.0)
+    else:
+        vnew = max(vnew, -0.5)
+    return vnew
+
+
 class MOSFET(Element):
     """MOSFET, SPICE level 1 (Shichman-Hodges, ngspice ``mos1``) with W = L = 1 so KP is the
     device's transconductance factor (A/V^2), bulk tied to source (a discrete part): square-law
@@ -298,6 +345,7 @@ class MOSFET(Element):
         self.nvt = VT
         self.vcrit = self.nvt * math.log(self.nvt / (math.sqrt(2) * self.p["is"]))
         self.vbd = 0.0
+        self.vgs = self.vds = 0.0
         self.limited = False
 
     def stamp_static(self, G, C):
@@ -310,6 +358,20 @@ class MOSFET(Element):
             C.conductance(gi, si, p["cgso"])
         if p["cgdo"]:
             C.conductance(gi, di, p["cgdo"])
+
+    def _limit(self, vgs, vds):
+        """SPICE's step limits on the channel voltages between Newton iterations (DEVfetlim on
+        the gate voltage of the side acting as source, DEVlimvds on vds), so an iterate far off
+        cannot overflow the square law or wander off; Newton converges only unlimited."""
+        vto = self.p["vto"] * self.pol
+        if self.vds >= 0.0:
+            vgs = fetlim(vgs, self.vgs, vto)
+            vds = limvds(vds, self.vds)
+        else:
+            vgd = fetlim(vgs - vds, self.vgs - self.vds, vto)
+            vds = -limvds(-vds, -self.vds)
+            vgs = vgd + vds
+        return vgs, vds
 
     def _ids(self, vgs, vds):
         """Drain current (into drain) for vds >= 0 and its derivatives (gm, gds)."""
@@ -333,7 +395,12 @@ class MOSFET(Element):
         s_ = self.pol
         di, gi, si = self.ix[3:]
         vd, vg, vs = _v(x, di), _v(x, gi), _v(x, si)
-        vgs, vds = s_ * (vg - vs), s_ * (vd - vs)
+        vgs_raw, vds_raw = s_ * (vg - vs), s_ * (vd - vs)
+        vgs, vds = self._limit(vgs_raw, vds_raw)
+        ch_limited = (abs(vgs - vgs_raw) > 1e-9 + 1e-6 * abs(vgs_raw)
+                      or abs(vds - vds_raw) > 1e-9 + 1e-6 * abs(vds_raw))
+        self.vgs, self.vds = vgs, vds
+        vg, vd = vs + s_ * vgs, vs + s_ * vds  # the linearisation point, from the limited values
         # channel: symmetric device, swap drain and source when vds < 0
         if vds >= 0.0:
             ids, gm, gds = self._ids(vgs, vds)
@@ -352,7 +419,7 @@ class MOSFET(Element):
         # body diode: bulk (= source) to drain for N; anode at source for N, at drain for P
         vbd_raw = s_ * (vs - vd)
         vbd = pnjlim(vbd_raw, self.vbd, self.nvt, self.vcrit)
-        self.limited = abs(vbd - vbd_raw) > 1e-9 + 1e-6 * abs(vbd_raw)
+        self.limited = ch_limited or abs(vbd - vbd_raw) > 1e-9 + 1e-6 * abs(vbd_raw)
         self.vbd = vbd
         i, g = _junction(vbd, self.p["is"], self.nvt)
         # current s*i from source to drain through the diode: into si = s*i, into di = -s*i

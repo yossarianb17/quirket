@@ -21,6 +21,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from quirket.core.block import Block, Digital, Param
+
 
 class I2CError(RuntimeError):
     pass
@@ -180,16 +182,19 @@ class I2CTarget:
 
     ``on_write(byte, index, t)`` gets each byte written after the address (``index`` counts
     from 0 in the transfer) and returns whether to ACK; ``on_read(index, t)`` returns the next
-    byte to send; ``on_stop(t)`` runs at STOP. Edges are taken from the resolved net levels, so
+    byte to send; ``on_stop(t)`` runs at STOP; ``on_address(read, t)`` returns whether to ACK
+    the address (a part busy with an internal write cycle NACKs it). Edges are taken from the resolved net levels, so
     any controller (a block, a bench pattern) works.
     """
 
-    def __init__(self, owner, scl, sda, address: int, on_write=None, on_read=None, on_stop=None):
+    def __init__(self, owner, scl, sda, address: int, on_write=None, on_read=None, on_stop=None,
+                 on_address=None):
         self.owner, self.scl, self.sda = owner, scl, sda
         self.address = int(address)
         self.on_write = on_write or (lambda byte, index, t: True)
         self.on_read = on_read or (lambda index, t: 0xFF)
         self.on_stop = on_stop or (lambda t: None)
+        self.on_address = on_address or (lambda read, t: True)
         self.log: list[Transfer] = []
         self._state = "idle"  # idle | addr | write | read | wait
         self._bit = 0
@@ -257,6 +262,10 @@ class I2CTarget:
                     self._state = "idle"
                     return
                 read = bool(byte & 1)
+                if not self.on_address(read, t):
+                    self.log.append(Transfer(t, self.address, read, acked=[False]))
+                    self._state = "idle"
+                    return
                 self.log.append(Transfer(t, self.address, read, acked=[True]))
                 self._index = 0
                 self._next = "read" if read else "write"
@@ -282,3 +291,77 @@ class I2CTarget:
             del prev
         elif self._state == "read" and 0 < self._bit < 8:
             self._drive(not (self._out >> (7 - self._bit)) & 1)
+
+
+# a scripted controller for test benches ------------------------------------------------------
+def parse_script(script) -> list[tuple]:
+    """Steps of an I2C bench script: ``"38: 03 7F; 50: 00 10 / 4; wait 5e-3; 62 / 5"``.
+
+    Each step (``;``-separated text, or a list of them) is ``ADDR: BYTES`` (write the hex
+    bytes to the 7-bit hex address), ``ADDR: BYTES / N`` (write, repeated START, read N
+    bytes), ``ADDR / N`` (read N bytes) or ``wait SECONDS``. Returns ``("w", addr, bytes)``,
+    ``("wr", addr, bytes, n)``, ``("r", addr, n)`` and ``("wait", s)`` tuples."""
+    items = script if isinstance(script, list) else str(script).split(";")
+    out = []
+    for raw in items:
+        s = str(raw).strip()
+        if not s:
+            continue
+        if s.lower().startswith("wait"):
+            out.append(("wait", float(s[4:])))
+            continue
+        head, _, rest = s.partition(":") if ":" in s else (s.split("/")[0], "", "/" +
+                                                            s.partition("/")[2])
+        try:
+            addr = int(head.strip(), 16)
+            data, _, n = rest.partition("/")
+            data = bytes.fromhex(data.strip())
+            n = int(n) if n.strip() else None
+        except ValueError:
+            raise ValueError(f"I2C step {s!r}: give ADDR: BYTES, ADDR: BYTES / N, ADDR / N or "
+                             "wait SECONDS (hex address and bytes)") from None
+        if not 0 <= addr < 0x80:
+            raise ValueError(f"I2C step {s!r}: a 7-bit address is 00-7F")
+        if n is None:
+            out.append(("w", addr, data))
+        elif data:
+            out.append(("wr", addr, data, n))
+        else:
+            out.append(("r", addr, n))
+    return out
+
+
+class I2CScript(Block):
+    """A bench's I2C controller: runs a script of transfers (:func:`parse_script`) on the SCL
+    and SDA nets from ``delay``, at ``rate``, with open-drain pins (the board's pull-ups make
+    the high level). Every transfer is in ``.log``; an error (no pull-up) is in ``.error``."""
+
+    category = "connector"
+
+    SCL = Digital(open_drain=True)
+    SDA = Digital(open_drain=True)
+    script = Param("", "", "the transfers, e.g. \"38: 03 7F; 50: 00 10 / 4\"")
+    rate = Param(100e3, "Hz", "SCL rate")
+    start_at = Param(10e-6, "s", "time of the first START")
+
+    async def process(self):
+        self.log: list[Transfer] = []
+        self.error = ""
+        steps = parse_script(self.script)
+        self.SCL.set("Z")
+        self.SDA.set("Z")
+        bus = I2CController(self, self.SCL, self.SDA, rate=float(self.rate))
+        self.log = bus.log
+        await self.delay(float(self.start_at))
+        try:
+            for st in steps:
+                if st[0] == "wait":
+                    await self.delay(st[1])
+                elif st[0] == "w":
+                    await bus.write(st[1], st[2])
+                elif st[0] == "wr":
+                    await bus.write_read(st[1], st[2], st[3])
+                else:
+                    await bus.read(st[1], st[2])
+        except I2CError as e:
+            self.error = str(e)

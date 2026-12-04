@@ -1,4 +1,9 @@
-"""Microchip (Atmel) ATmega2560 model: supply pins, four hardware USARTs, GPIO soft UARTs.
+"""Microchip models: ATmega2560 and ATmega328P (behavioral MCUs), MCP4725 DAC and 24CW640
+EEPROM (I2C).
+
+MCP4725: Microchip DS22039D. 24CW640: Microchip DS20005772C (May 2023).
+
+ATmega2560: supply pins, four hardware USARTs, GPIO soft UARTs.
 
 Datasheet: Atmel ATmega640/1280/1281/2560/2561, see vault/Shared/Models/ATmega2560.md for the
 revision and every number used here. The model is behavioral at its pins: the CPU is not
@@ -13,10 +18,12 @@ three centre samples.
 from __future__ import annotations
 
 import math
+from typing import ClassVar
 
 import numpy as np
 
 from quirket.core.block import Analog, Block, Digital, Param
+from quirket.digital.i2c import I2CTarget
 
 # TQFP-100 pin numbers (see the model note for the source table)
 PINS_TQFP100 = {
@@ -325,3 +332,167 @@ class ATmega328P(Block):
         self.twi = I2CController(self, self.PC5, self.PC4, self.twi_rate)
         if self.firmware is not None:
             await self.firmware(self)
+
+
+# I2C peripherals -----------------------------------------------------------------------------
+class MCP4725(Block):
+    """MCP4725 12-bit DAC with EEPROM, I2C, SOT-23-6 (DS22039D: 1 VOUT, 2 VSS, 3 VDD, 4 SDA,
+    5 SCL, 6 A0).
+
+    Address 1100 A2 A1 A0 with A2 A1 set at the factory (``address`` is the 7-bit address with
+    A0 low; A0 high adds 1). Commands (DS22039D, write commands): fast write (two bytes, C2 C1 = 00:
+    PD1 PD0 D11-D8, then D7-D0, repeatable), write DAC register (C2 C1 C0 = 010) and write DAC
+    register and EEPROM (011), three bytes each: command with PD1 PD0, D11-D4, D3-D0 in the
+    high nibble. A read returns status (RDY, POR, PD1 PD0), the DAC register (two bytes) and
+    the EEPROM (two bytes). The output follows each write after the last data byte's ACK.
+
+    VOUT = VDD x code / 4096 behind ``r_out`` (1 ohm typ), slewing at ``slew``; power-down
+    modes 01 / 10 / 11 turn the amplifier off and load VOUT with 1k / 100k / 500k to VSS. At
+    power-up the DAC register loads the EEPROM (``eeprom``, factory 0x800 mid-scale, PD 00).
+    Not modelled: the EEPROM write time (RDY stays 1), general-call reset and wake-up, the
+    output's finite swing near the rails, offset and gain errors, supply current.
+    """
+
+    category = "ic"
+
+    VOUT = Analog(number="1")
+    VSS = Analog(number="2")
+    VDD = Analog(number="3")
+    SDA = Digital(open_drain=True, number="4")
+    SCL = Digital(number="5")
+    A0 = Digital(number="6")
+    out_gnd = "VSS"
+
+    address = Param(0x62, "", "7-bit address with A0 low: 0x60 + A2 A1 option (DS22039D; "
+                    "MCP4725A1 = 0x62)")
+    eeprom = Param(0x800, "", "DAC code stored in EEPROM, loaded at power-up (factory 0x800)")
+    eeprom_pd = Param(0, "", "power-down bits stored in EEPROM (factory 00)")
+    r_out = Param(1.0, "ohm", "output resistance, typ (DS22039D, DC characteristics)")
+    slew = Param(0.55e6, "V/s", "output slew rate, typ (DS22039D, AC characteristics)")
+    vdd = Param(5.0, "V", "supply the slew time is figured for (full scale over VDD / slew)")
+    v_ih = Param(3.5, "V", "SCL / SDA high threshold 0.7 VDD at VDD 5 V (DS22039D)")
+    v_il = Param(1.5, "V", "SCL / SDA low threshold 0.3 VDD at VDD 5 V (DS22039D)")
+
+    PD_LOADS: ClassVar[dict] = {1: 1e3, 2: 100e3, 3: 500e3}  # DS22039D, power-down bits
+
+    def build(self, b):
+        self.code, self.pd = int(self.eeprom) & 0xFFF, int(self.eeprom_pd) & 3
+        self.out = b.driver(self.VOUT, rail_hi=self.VDD, rail_lo=self.VSS, r_up=self.r_out,
+                            r_dn=self.r_out, t_rise=max(1e-12, self.vdd / self.slew),
+                            init=self.code / 4096.0, enable=self.pd == 0)
+        self.loads = {m: b.switch(self.VOUT, self.VSS, r, init=int(self.pd == m))
+                      for m, r in self.PD_LOADS.items()}
+        self.history: list[tuple[float, int, int]] = [(0.0, self.code, self.pd)]
+
+    def _apply(self, code, pd, t):
+        code, pd = int(code) & 0xFFF, int(pd) & 3
+        if pd != self.pd:
+            self.out.enable(pd == 0)
+            for m, sw in self.loads.items():
+                sw.set(int(pd == m))
+        if code != self.code:
+            self.out.to(code / 4096.0)
+        self.code, self.pd = code, pd
+        self.history.append((t, code, pd))
+
+    async def process(self):
+        self._cmd: list[int] = []
+
+        def on_write(byte, index, t):
+            if index == 0:
+                self._cmd = []
+            self._cmd.append(byte)
+            c = self._cmd
+            if c[0] >> 6 == 0:  # fast mode: pairs of bytes
+                if len(c) % 2 == 0:
+                    hi, lo = c[-2], c[-1]
+                    self._apply(((hi & 0x0F) << 8) | lo, (hi >> 4) & 3, t)
+            elif len(c) == 3 and c[0] >> 5 in (2, 3):
+                self._apply((c[1] << 4) | (c[2] >> 4), (c[0] >> 1) & 3, t)
+                if c[0] >> 5 == 3:
+                    self.eeprom, self.eeprom_pd = self.code, self.pd
+            return True
+
+        def on_read(index, t):
+            ee = int(self.eeprom) & 0xFFF
+            data = [0x80 | 0x40 | (self.pd << 1), self.code >> 4, (self.code & 0xF) << 4,
+                    (int(self.eeprom_pd) << 5) | (ee >> 8), ee & 0xFF]
+            return data[index] if index < len(data) else 0xFF
+
+        a0 = 1 if self.A0.connected and self.A0.value == 1 else 0
+        self.bus = I2CTarget(self, self.SCL, self.SDA, int(self.address) + a0, on_write, on_read)
+        self.bus.start()
+
+    def vout(self, vdd: float | None = None) -> float:
+        """The ideal output for the present code (no load)."""
+        return (self.vdd if vdd is None else vdd) * self.code / 4096.0 if self.pd == 0 else 0.0
+
+
+class EEPROM24CW(Block):
+    """24CW640 64-Kbit I2C serial EEPROM (DS20005772C), SOT-23-5 pins: 1 SCL, 2 VSS, 3 SDA,
+    4 VCC, 5 NC.
+
+    Address 1010 plus the three HAR bits, preset 000 on the 24CWxxx0 (0x50). Two address bytes
+    (13 bits used), then data written into 32-byte pages (the address wraps within the page);
+    the write cycle starts at STOP and lasts ``t_wc`` (5 ms max), during which the part NACKs its
+    address (ACK polling). Reads continue from the address counter, which rolls over the
+    array. Contents start erased (0xFF) unless ``contents`` gives bytes from address 0. The
+    configuration register (HAR changes, software write protection) is not modelled.
+    """
+
+    category = "ic"
+
+    SCL = Digital(number="1")
+    VSS = Analog(number="2")
+    SDA = Digital(open_drain=True, number="3")
+    VCC = Analog(number="4")
+    out_gnd = "VSS"
+
+    address = Param(0x50, "", "7-bit address: 1010 + HAR preset 000 (24CWxxx0)")
+    size = Param(8192, "B", "array size: 64 Kbit (24CW640)")
+    page = Param(32, "B", "page size (DS20005772C)")
+    t_wc = Param(5e-3, "s", "write cycle time, max (DS20005772C)")
+    contents = Param(b"", "", "initial contents from address 0 (the rest erased, 0xFF)")
+    v_ih = Param(0.7 * 3.3, "V", "SCL / SDA high threshold 0.7 VCC at 3.3 V")
+    v_il = Param(0.3 * 3.3, "V", "SCL / SDA low threshold 0.3 VCC at 3.3 V")
+
+    async def process(self):
+        n = int(self.size)
+        self.mem = bytearray(b"\xff" * n)
+        init = bytes(self.contents or b"")
+        self.mem[: len(init)] = init[:n]
+        self.ptr, self.busy_until = 0, -1.0
+        self._pending: list[tuple[int, int]] = []
+        self._addr: list[int] = []
+
+        def on_address(read, t):
+            return t >= self.busy_until
+
+        def on_write(byte, index, t):
+            if index < 2:
+                self._addr.append(byte)
+                if index == 1:
+                    self.ptr = ((self._addr[0] << 8) | self._addr[1]) % n
+                    self._addr = []
+                return True
+            pg = int(self.page)
+            base = self.ptr - self.ptr % pg
+            self._pending.append((self.ptr, byte))
+            self.ptr = base + (self.ptr + 1 - base) % pg
+            return True
+
+        def on_read(index, t):
+            v = self.mem[self.ptr]
+            self.ptr = (self.ptr + 1) % n
+            return v
+
+        def on_stop(t):
+            if self._pending:
+                for a, v in self._pending:
+                    self.mem[a] = v
+                self._pending = []
+                self.busy_until = t + float(self.t_wc)
+
+        self.bus = I2CTarget(self, self.SCL, self.SDA, int(self.address), on_write, on_read,
+                             on_stop, on_address)
+        self.bus.start()

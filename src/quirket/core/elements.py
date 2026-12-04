@@ -155,9 +155,10 @@ class Element:
         """Frequency-dependent small-signal stamps at angular frequency ``w`` (AC analysis).
 
         Static ``G`` and ``j w C`` are added by the engine; this adds what neither holds. The
-        default is the time-varying stamp at t = 0 (driver stages at their initial state).
+        default is the time-varying stamp at t = 0 (driver stages at their initial state), or
+        at ``t_ac`` when the analysis linearises a run at a time of it.
         """
-        self.stamp_tv(0.0, Y)
+        self.stamp_tv(getattr(self, "t_ac", 0.0), Y)
 
     def breakpoints(self):
         return []

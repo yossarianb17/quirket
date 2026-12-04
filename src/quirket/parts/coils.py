@@ -129,7 +129,9 @@ class Transformer(Block):
     """A wound transformer: primary P1 (dot) to P2, secondary S1 (dot) to S2, with an optional
     centre tap CT splitting the secondary into two equal halves. ``ratio`` is secondary to
     primary turns (impedance ratio ``ratio``^2); the primary's magnetising inductance is
-    ``l_pri`` and every winding pair couples by ``k``. A generic part: its pins carry no
+    ``l_pri`` and every winding pair couples by ``k``; ``r_core`` (core loss) sits across the
+    primary. On a ferrite core, ``turns``, ``al``, ``mu_i`` and the material's complex
+    permeability ``mu`` at ``f_core`` give both (:meth:`magnetising`). A generic part: its pins carry no
     numbers, so a project wires them by name (``pins = { P1 = "3", ... }`` in [blocks])."""
 
     category = "transformer"
@@ -143,9 +145,35 @@ class Transformer(Block):
     ratio = Param(2.0, "", "secondary to primary turns (1:4 impedance is 2)")
     l_pri = Param(10e-6, "H", "primary (magnetising) inductance")
     k = Param(0.99, "", "coupling between windings")
+    r_core = Param(0.0, "ohm", "core loss as a resistance across the primary (0: none)")
+    turns = Param(0.0, "", "primary turns on a ferrite core; with al and mu, l_pri and r_core "
+                  "come from the core's complex permeability at f_core (0: use l_pri, r_core)")
+    al = Param(0.0, "H", "core AL (inductance per turn squared, at low frequency)")
+    mu_i = Param(0.0, "", "core material's initial permeability (the AL's)")
+    mu = Param((0.0, 0.0), "", "core material's (mu', mu'') at f_core")
+    f_core = Param(0.0, "Hz", "frequency mu is given at")
+
+    def magnetising(self) -> tuple[float, float]:
+        """(l_pri, r_core): from l_pri / r_core, or for a ferrite core from AL x turns^2 scaled
+        by the complex permeability at f_core, as the parallel L and R that give the winding's
+        series impedance j w L0 (mu' - j mu'') there (one frequency's fit)."""
+        n = float(self.turns)
+        if not n:
+            return float(self.l_pri), float(self.r_core)
+        mr, mi = (float(x) for x in self.mu)
+        w = 2 * math.pi * float(self.f_core)
+        if not (self.al and self.mu_i and w and (mr or mi)):
+            raise ValueError(f"{self.name}: turns needs al, mu_i, mu = (mu', mu'') and f_core")
+        l0 = float(self.al) / float(self.mu_i) * n * n  # the winding with mu = 1
+        rs, xs = w * l0 * mi, w * l0 * mr
+        z2 = rs * rs + xs * xs
+        return (z2 / xs / w if xs else math.inf), (z2 / rs if rs else 0.0)
 
     def build(self, b):
-        lp, n, k = float(self.l_pri), float(self.ratio), float(self.k)
+        lp, rc = self.magnetising()
+        n, k = float(self.ratio), float(self.k)
+        if rc:
+            b.resistor(self.P1, self.P2, rc)
         if self.CT.connected:
             pairs = [(self.P1, self.P2), (self.S1, self.CT), (self.CT, self.S2)]
             ls = [lp, lp * (n / 2) ** 2, lp * (n / 2) ** 2]
