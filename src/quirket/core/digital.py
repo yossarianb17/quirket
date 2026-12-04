@@ -136,6 +136,7 @@ class Kernel:
         self._txn_listened: set = set()  # ports with a handler keep no inbox
         self.transactions: dict[str, list[Transaction]] = defaultdict(list)
         self.probe: Callable | None = None  # net -> volts, set by the analog engine as it runs
+        self.rewind_hooks: list[Callable] = []  # fn(dt): blocks' own time records move too
 
     def voltage(self, net: str):
         """The analog voltage of ``net`` at the last accepted time point; None before the
@@ -288,6 +289,8 @@ class Kernel:
         for lst in self.transactions.values():
             for x in lst:
                 x.t_start, x.t_end = max(0.0, x.t_start - dt), max(0.0, x.t_end - dt)
+        for fn in self.rewind_hooks:
+            fn(dt)
         self.now = max(0.0, self.now - dt)
 
     # processes ----------------------------------------------------------------------------------

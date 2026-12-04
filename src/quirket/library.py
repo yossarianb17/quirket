@@ -566,6 +566,14 @@ def tie_rail_inputs(circuit, rails=("+5V", "+3V3", "VCC", "GND")):
     return moved
 
 
+def pin_io(blk, pname) -> dict:
+    """Per-pin analog figures a block gives for one pin (``Block.pin_io(pname)``: any of
+    ``r_oh``, ``r_ol``, ``t_out``, ``v_ih``, ``v_il``, ``out_rail``, ``out_gnd``), over its
+    block-wide ones. An FPGA's pins each have their bank's I/O standard and supply."""
+    fn = getattr(blk, "pin_io", None)
+    return dict(fn(pname) or {}) if callable(fn) else {}
+
+
 def bridge_analog_outputs(circuit, rails=()):
     """Drive analog loads from logic outputs through a :class:`~quirket.blocks.LogicOutput`.
 
@@ -612,8 +620,9 @@ def bridge_analog_outputs(circuit, rails=()):
         for blk, pname, pin in outputs:
             od = bool(getattr(pin, "open_drain", False))
             pins_b = blk.pins()
-            lo = blk._nets.get(attr(blk, "out_gnd", "GND")) or "GND"
-            hi = blk._nets.get(attr(blk, "out_rail", "VCC"))
+            own = pin_io(blk, pname)
+            lo = blk._nets.get(own.get("out_gnd") or attr(blk, "out_gnd", "GND")) or "GND"
+            hi = blk._nets.get(own.get("out_rail") or attr(blk, "out_rail", "VCC"))
             if hi is None and not od:
                 raise ValueError(
                     f"{blk.name}.{pname}: a logic output on analog net {net!r} needs its "
@@ -622,6 +631,8 @@ def bridge_analog_outputs(circuit, rails=()):
             dnet = f"{net}~{blk.name}.{pname}"
             kw = {k: attr(blk, k, None) for k in ("r_oh", "r_ol", "t_out", "v_ih", "v_il")}
             kw = {k: float(v) for k, v in kw.items() if v is not None}
+            kw.update({k: float(own[k]) for k in ("r_oh", "r_ol", "t_out", "v_ih", "v_il")
+                       if own.get(k) is not None})
             circuit.add(LogicOutput(f"OUT_{blk.name}_{pname}", y=dnet, a=net, hi=hi or lo,
                                     lo=lo, open_drain=od, **kw))
             blk._nets[pname] = dnet
@@ -660,7 +671,8 @@ def bridge_analog_inputs(circuit):
         dnet = f"{net}~in"
         th = {}
         for k, pick in (("v_ih", max), ("v_il", min)):
-            vals = [getattr(v, "value", v) for v in (getattr(blk, k, None) for blk, _, _ in inputs)]
+            vals = [getattr(v, "value", v) for v in (pin_io(blk, pn).get(k, getattr(blk, k, None))
+                                                    for blk, pn, _ in inputs)]
             vals = [float(v) for v in vals if isinstance(v, (int, float))]
             if vals:
                 th[k] = pick(vals)

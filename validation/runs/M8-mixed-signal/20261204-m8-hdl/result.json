@@ -1,0 +1,70 @@
+{
+ "commit": "98f64866f4",
+ "pass": true,
+ "checks": [
+  {
+   "check": "H1 counter Q0",
+   "pass": true,
+   "worst": 4.235164736271502e-22,
+   "tol": 1e-12,
+   "note": "4.24e-10 ps, 32 edges"
+  },
+  {
+   "check": "H1 counter Q1",
+   "pass": true,
+   "worst": 4.235164736271502e-22,
+   "tol": 1e-12,
+   "note": "4.24e-10 ps, 16 edges"
+  },
+  {
+   "check": "H1 counter Q2",
+   "pass": true,
+   "worst": 4.235164736271502e-22,
+   "tol": 1e-12,
+   "note": "4.24e-10 ps, 8 edges"
+  },
+  {
+   "check": "H1 counter Q3",
+   "pass": true,
+   "worst": 4.235164736271502e-22,
+   "tol": 1e-12,
+   "note": "4.24e-10 ps, 4 edges"
+  },
+  {
+   "check": "H1 counter WRAP",
+   "pass": true,
+   "worst": 4.235164736271502e-22,
+   "tol": 1e-12,
+   "note": "4.24e-10 ps, 4 edges"
+  },
+  {
+   "check": "H2 UART TXD",
+   "pass": true,
+   "worst": 7.928228386300251e-19,
+   "tol": 1e-12,
+   "note": "7.93e-07 ps, 25 edges"
+  },
+  {
+   "check": "H2 UART bytes",
+   "pass": true,
+   "worst": 0.0,
+   "tol": 0,
+   "note": "stream 48692100ff monitor 48692100ff"
+  },
+  {
+   "check": "H3 Q0 at t0 + RC",
+   "pass": true,
+   "worst": 5.343357678863187e-05,
+   "tol": 0.03,
+   "note": "0.005% (2.0859 V vs 2.0860 V)"
+  },
+  {
+   "check": "H4 cost",
+   "pass": true,
+   "worst": 0.0,
+   "tol": null,
+   "note": "cold build 4.6 s, cached 45 ms, 17.8 us per design clock cycle (Verilator 5.020 2024-01-01 rev (Debian 5.020-1))"
+  }
+ ],
+ "icarus": "Icarus Verilog version 12.0 (stable) ()"
+}

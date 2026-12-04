@@ -227,6 +227,11 @@ def project_block_rules(root: Path, table: dict, params: dict, jumpers=()) -> li
     - ``U5 = { touchstone = "u5.s2p", ports = { "1" = "3", "2" = "6" } }``: an S-parameter
       block, port k on the part pin given (referenced to GND). Without ``ports``, the pin-out
       the file's header states ("PORT-1= PIN 4"), else port k on pin k;
+    - ``U5 = { hdl = { top = "rx_top", sources = ["rtl/*.sv"] }, io = {...}, pins = {...} }``:
+      an FPGA or CPLD run from its HDL (:mod:`quirket.hdl`; the ``hdl`` table takes
+      :class:`~quirket.hdl.HDLModel`'s settings, ``sim`` default ``"verilator"``), ports on
+      the pins whose KiCad names match them unless ``pins`` (port or bit = board pin number)
+      says otherwise;
     - ``U5 = "skip"`` or ``{ skip = "reason" }``: left out of the simulation on purpose;
     - ``L1 = { covered_by = "U2" }``: L1 is already inside U2's model (an S-parameter file
       measured on an eval board with its bias choke, match and DC block, say). A covered part
@@ -281,7 +286,22 @@ def project_block_rules(root: Path, table: dict, params: dict, jumpers=()) -> li
             raise ValueError(f"pin {bad[0]} of {comp.ref} is not on a net")
         return [SParams(comp.ref, net, **{f"port{k}": pins[p] for k, p in ports.items()})]
 
+    def hdl_part(comp, pins):
+        from quirket import trust
+        from quirket.hdl import hdl
+
+        ent = ents[comp.ref]
+        spec = dict(ent["hdl"])
+        if "top" not in spec or "sources" not in spec:
+            raise ValueError(f"{comp.ref}: hdl needs top and sources")
+        model = hdl(root=root, pins=ent.get("pins"), io=ent.get("io"), **spec)
+        for f in model.source_files():
+            trust.require_file(f, root)
+        extra = {**ent.get("params", {}), **params.get(comp.ref, {})}
+        return model.bind(comp.ref, pins, pin_names=comp.pin_names, **extra)
+
     return [Rule("skipped in the project", has("skip"), lambda c, p: str(ents[c.ref]["skip"])),
+            Rule("HDL model", has("hdl"), hdl_part),
             Rule("covered by another model", has("covered_by"), covered),
             Rule("part library", has("part"), part),
             Rule("S-parameters", has("touchstone"), sparams),
