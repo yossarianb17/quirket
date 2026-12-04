@@ -240,7 +240,9 @@ def cmd_test(a) -> int:
                 if combo:
                     sub = sub / "_".join(f"{k}={v}" for k, v in combo.items())
                 sub.mkdir(parents=True, exist_ok=True)
-                out, man = sub, None
+                # the same manifest as a library run, so the tables and curves are kept
+                out, man = sub, {"id": sub.name, "test": key, "title": spec["title"],
+                                 "params": params, "project": str(pr.path), "status": "running"}
             else:  # into the project's run library, so the app lists it beside its own runs
                 from quirket.app.runs import new_run
 

@@ -216,6 +216,10 @@ def test_a_sweep_runs_as_separate_jobs_on_the_cores_asked_for(proj, tmp_path, ca
     text = capsys.readouterr().out
     assert "2 runs on" in text and text.count("\nPASS\n") == 1 and text.count("\nFAIL\n") == 1
     assert (out / "limit=-4" / "result.qres").exists() and (out / "limit=-3" / "result.qres").exists()
+    import json
+
+    man = json.loads((out / "limit=-3" / "manifest.json").read_text())
+    assert man["status"] == "done" and man["summary"]["pass"] is False  # results kept with -o
 
 
 def test_jobs_default_to_one_core_and_auto_leaves_two(monkeypatch):
