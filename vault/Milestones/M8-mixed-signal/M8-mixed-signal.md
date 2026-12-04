@@ -37,6 +37,7 @@ one carrier per run; frequency-domain elements quasi-static in slow time.
 - Setup/hold and eye-mask checks ([[SI - timing checks]]).
 - FPGA/CPLD parts run their HDL through Verilator, ports as pins, streams on Bus pins
   ([[Digital - HDL co-simulation]]).
+- Lossy lines in the transient ([[SI - lossy lines]]).
 
 ## Stages and gates (proposed, confirmed: no)
 | Stage | Scope | Gate (reference, tolerance) | Status |
@@ -48,3 +49,4 @@ one carrier per run; frequency-domain elements quasi-static in slow time.
 | E | Noise analysis | closed forms 1 %; ngspice `.noise` 0.5 % | done |
 | F | Setup/hold, eye masks | exact on traces; RGMII analog run | done (tests) |
 | G | HDL co-simulation (Verilator) | Icarus Verilog, 1 ps, [[Run 20261204-m8-hdl]] | done |
+| J | Lossy lines in transient | exact two-port 1 %; ngspice 0.5 mV | done (tests) |

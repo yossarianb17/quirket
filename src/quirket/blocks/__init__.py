@@ -1,5 +1,6 @@
 """Ready-made generic blocks: passives, sources, diode."""
 
+from quirket.blocks.lines import TransmissionLine
 from quirket.blocks.passive import (
     Capacitor,
     Diode,
@@ -16,4 +17,4 @@ from quirket.blocks.passive import (
     VSource,
 )
 
-__all__ = ["Capacitor", "Diode", "ISource", "Inductor", "LogicInput", "LogicOutput", "Potentiometer", "Pull", "Resistor", "SineSource", "Tie", "VPulse", "VSource"]
+__all__ = ["Capacitor", "Diode", "ISource", "Inductor", "LogicInput", "LogicOutput", "Potentiometer", "Pull", "Resistor", "SineSource", "Tie", "TransmissionLine", "VPulse", "VSource"]
