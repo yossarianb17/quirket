@@ -491,3 +491,45 @@ def test_an_op_amp_whose_supply_falls_below_its_swing_sits_midway():
     w = c.run(5e-6, max_step=50e-9).v("o")
     assert np.interp(0.9e-6, w.t, w.y) == pytest.approx(1.0, abs=1e-3)  # a follower, powered
     assert w.y[-1] == pytest.approx(0.025, abs=1e-3)  # unpowered: midway between the rails
+
+
+def test_a_strong_pull_down_beats_a_weak_internal_pull_up():
+    from quirket.core.digital import resolve_weak
+
+    assert resolve_weak(["H", "L"], [100e3, 1e3]) == 0
+    assert resolve_weak(["H", "L"], [1e3, 100e3]) == 1
+    assert resolve_weak(["H", "L"], [10e3, 10e3]) == "X"
+    assert resolve_weak(["H", "L"], [None, 1e3]) == "X"
+    assert resolve_weak(["H", "L", 1], [100e3, 1e3, None]) == 1
+
+
+def test_an_expander_input_pin_with_a_1k_pull_down_reads_low():
+    from quirket.blocks import Pull
+    from quirket.core.circuit import Circuit
+    from quirket.parts.ti import PCA9554A
+
+    c = Circuit("pd")
+    u = PCA9554A("U1", P1="EN", VCC="+3V3", GND="GND")
+    c.add(u)
+    c.add(Pull("R1", y="EN", rail="GND", level="L", r=1e3))
+    from quirket.blocks import VSource
+    c.add(VSource("V1", p="+3V3", n="GND", dc=3.3))
+    c.run(1e-6)
+    assert u.P1.value == 0
+
+
+def test_an_expander_input_pin_on_an_analog_net_leaves_its_pull_down_in_charge():
+    from quirket.blocks import Resistor, VSource
+    from quirket.core.circuit import Circuit
+    from quirket.library import bridge_analog_outputs
+    from quirket.parts.ti import PCA9554A
+
+    c = Circuit("pd_analog")
+    c.add(PCA9554A("U1", P7="PTT", VCC="+3V3", GND="GND"))
+    c.add(Resistor("R1", a="PTT", b="GND", r=1e3))
+    c.add(Resistor("R2", a="PTT", b="BASE", r=10e3))  # an analog load: a transistor base
+    c.add(Resistor("R3", a="BASE", b="GND", r=10e3))
+    c.add(VSource("V1", p="+3V3", n="GND", dc=3.3))
+    bridge_analog_outputs(c)
+    r = c.run(1e-6)
+    assert abs(r.v("PTT").y[-1]) < 0.05

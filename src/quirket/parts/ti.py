@@ -613,6 +613,7 @@ class PCA9554A(Block):
     out_gnd = "GND"
 
     t_pv = Param(350e-9, "s", "output data valid after ACK, max (SCPS127F, I2C timing)")
+    r_pullup = Param(100e3, "ohm", "input-pin pull-up, nominal (SCPS127F, detailed description)")
     r_oh = Param(50.0, "ohm", "(VCC - VOH) / IOH: 0.4 V at -8 mA, VCC 3 V (SCPS127F, electrical characteristics)")
     r_ol = Param(62.5, "ohm", "VOL / IOL: 0.5 V at 8 mA, VCC 3 V (SCPS127F, electrical characteristics)")
     v_ih = Param(0.7 * 3.3, "V", "SCL / SDA VIH 0.7 VCC at 3.3 V (SCPS127F, electrical characteristics)")
@@ -629,7 +630,7 @@ class PCA9554A(Block):
         for k in range(8):
             pin = self.pin(f"P{k}")
             if (self.regs[3] >> k) & 1:
-                pin.set("H", after=after)
+                pin.set("H", after=after, r=float(self.r_pullup))
             else:
                 pin.set((self.regs[1] >> k) & 1, after=after)
 

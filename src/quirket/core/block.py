@@ -107,14 +107,16 @@ class BoundPin:
         return f"<pin {self.block.name}.{self.name}>"
 
     # digital side -------------------------------------------------------------------------
-    def set(self, level, after: float = 0.0):
-        """Drive a digital output pin to ``level`` (0, 1, 'Z', 'X') ``after`` seconds from now."""
+    def set(self, level, after: float = 0.0, r: float | None = None):
+        """Drive a digital output pin to ``level`` (0, 1, 'Z', 'X', or weak 'H' / 'L') ``after``
+        seconds from now. ``r``: a weak level's pull resistance, so that disagreeing pulls
+        settle as a divider would."""
         kernel = self.block._kernel
         if kernel is None:
             raise RuntimeError("set() is only valid while the circuit runs")
         if not self.connected:
             return
-        kernel.drive(self.net, (self.block.name, self.name), level, after)
+        kernel.drive(self.net, (self.block.name, self.name), level, after, r=r)
 
     @property
     def value(self):

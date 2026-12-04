@@ -235,7 +235,8 @@ class ISource(Block):
 class Pull(Block):
     """A pull resistor on a digital net, as a weak level: 'H' (pull-up) or 'L' (pull-down).
 
-    Any strong driver on the net wins, as with a real pull resistor. The resistor's supply
+    Any strong driver on the net wins, as with a real pull resistor; against another weak pull
+    the two settle as a divider (``quirket.core.digital.resolve_weak``). The resistor's supply
     current while a driver holds the net against it is not modelled (at most rail / r).
     """
 
@@ -244,10 +245,11 @@ class Pull(Block):
     y = Digital(out=True, number="2")
     rail = Analog(number="1")
     level = Param("H", "", "'H' for a pull-up, 'L' for a pull-down")
-    r = Param(10e3, "ohm", "resistance (kept for the record; no analog current)")
+    r = Param(10e3, "ohm", "resistance: settles a disagreement with another pull as a divider "
+              "(no analog current)")
 
     async def process(self):
-        self.y.set(self.level)
+        self.y.set(self.level, r=float(self.r))
 
 
 class LogicInput(Block):
@@ -315,15 +317,23 @@ class LogicOutput(Block):
         else:
             self.drv.enable(False)
 
-    def _driven(self, driver, level, t):
+    def _level(self):
+        # only a strong level is driven onto the analog net: a part's weak internal pull
+        # (an expander pin set as an input) is high impedance there, as the analog parts on
+        # the net (a pull-down resistor, say) outweigh it
         me = (self.name, "y")
-        if driver != me:
-            self._apply(self._kernel.level_without(self.y.net, me))
+        if not self._kernel.strong_without(self.y.net, me):
+            return "Z"
+        return self._kernel.level_without(self.y.net, me)
+
+    def _driven(self, driver, level, t):
+        if driver != (self.name, "y"):
+            self._apply(self._level())
 
     async def process(self):
         if self.y.connected:
             self._kernel.listen_drivers(self.y.net, self._driven)
-            self._apply(self._kernel.level_without(self.y.net, (self.name, "y")))
+            self._apply(self._level())
 
 
 class Tie(Block):
