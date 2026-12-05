@@ -264,7 +264,7 @@ def cmd_test(a) -> int:
               + f": files in {r['out']}")
         for i in summ["results"]:
             print(_test_line(i))
-        for w in summ.get("copper_warnings", []):
+        for w in [*summ.get("copper_warnings", []), *summ.get("data_warnings", [])]:
             print(f"  warning: {w}")
         if "pass" in summ:
             print("PASS" if summ["pass"] else "FAIL")

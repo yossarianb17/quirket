@@ -48,6 +48,9 @@ parameters for the run; every app test picks one.
 
     [rf]                                     # optional (M6 stage D)
     board_lines = true                       # RF-only [layout] nets as distributed lines
+    outside = "hold"                         # S-parameter data asked for outside its range:
+                                             # "hold" its edge values and flag (default) or "error";
+                                             # per part: [blocks] FL1 = { ..., outside = "error" }
 
 ``load(path)`` returns a :class:`Project`; ``Project.build()`` the circuit, ``Project.run()`` the
 result (and saves it with ``quirket.results.save`` when given a path).
@@ -564,6 +567,11 @@ class Project:
             if row.ref in self.pulls:
                 row.rule = "pull (digital)"
         self.stop_auto = start_end + 20e-6
+        from quirket.rf import outside as rf_outside
+
+        rf_outside.apply(circuit, (cfg.get("rf") or {}).get("outside", rf_outside.PROJECT_DEFAULT),
+                         {ref: _entry(e)["outside"] for ref, e in table.items()
+                          if "outside" in _entry(e)})
         circuit.data = self.data
         return circuit
 

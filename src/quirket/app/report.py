@@ -110,6 +110,15 @@ def _copper(m: dict) -> str:
             + "".join(f"<li>{esc(x)}</li>" for x in w) + "</ul>")
 
 
+def _data(m: dict) -> str:
+    """Warnings about S-parameter data a result used outside its range (edge values held)."""
+    w = (m.get("summary") or {}).get("data_warnings") or []
+    if not w:
+        return ""
+    return ("<p class='bad'>S-parameter data was used outside its range:</p><ul>"
+            + "".join(f"<li>{esc(x)}</li>" for x in w) + "</ul>")
+
+
 def _cell(v) -> str:
     if v is None:
         return "–"
@@ -281,7 +290,7 @@ def make_report(m: dict) -> str:
     made = dt.datetime.now().astimezone().isoformat(timespec="seconds")
     return (f"<!doctype html><html lang='en'><head><meta charset='utf-8'><title>{esc(m.get('title'))} · "
             f"{esc(m.get('id'))}</title><style>{CSS}</style></head><body>"
-            f"<h1>{esc(m.get('title'))}</h1>{meta}<h2>Parameters</h2>{ptab}<h2>Result</h2>{_copper(m)}{_summary(m)}"
+            f"<h1>{esc(m.get('title'))}</h1>{meta}<h2>Parameters</h2>{ptab}<h2>Result</h2>{_copper(m)}{_data(m)}{_summary(m)}"
             f"<footer>Made by Quirket from runs/{esc(m.get('id'))}/manifest.json on {esc(made)}. "
             f"Files: {esc(', '.join(m.get('files') or []))}.</footer></body></html>")
 

@@ -247,6 +247,10 @@ class System:
                     for k, v in (i.get("pins") or {}).items()}
             apply_drives(sysc, bench, self.stop, copper, pins=pins)
         sysc.hierarchy = hier
+        from quirket.rf import outside as rf_outside
+
+        rf_outside.apply(sysc, (self.config.get("rf") or {}).get("outside",
+                                                                rf_outside.PROJECT_DEFAULT))
         return sysc
 
     def _link(self, i, ln, port_nets, uf, sysc) -> dict:
