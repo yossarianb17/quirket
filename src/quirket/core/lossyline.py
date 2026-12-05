@@ -127,10 +127,11 @@ def cells_for(fit_: Fit, length: float, f_max: float = F_MAX) -> int:
 
 
 def elements(name, p1, n1, p2, n2, model, length, f_max: float = F_MAX, n: int | None = None,
-             fit_: Fit | None = None):
+             fit_: Fit | None = None, propagate: bool = False):
     """The transient network of a lossy line between ports (p1, n1) and (p2, n2): a list of
     elements whose internal nodes are named ``{name}~...``. Shunt branches return to ``n1``
-    (the reference conductor's loss is not modelled)."""
+    (the reference conductor's loss is not modelled). ``propagate``: the delay lines land a
+    step where an edge arrives (:attr:`quirket.core.elements.TLine.propagate`)."""
     from quirket.core import elements as E
 
     ft = fit_ or fit(model, f_max)
@@ -179,6 +180,9 @@ def elements(name, p1, n1, p2, n2, model, length, f_max: float = F_MAX, n: int |
         last = i == n - 1
         tl = E.TLine(f"{name}~T{i}", x, n1, a, n2 if last else n1, ft.z0, td)
         tl.quadratic = True
+        if propagate:  # land steps where edges arrive at the far port (whole-line delay)
+            tl.propagate = (ft.delay * length if i == 0 else None,
+                            ft.delay * length if last else None)
         els.append(tl)
         y = p2 if last else node()
         series(a, y, 1.0)

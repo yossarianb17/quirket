@@ -1042,6 +1042,42 @@ class TLine(Element):
         self.h_e1 = [e1, e1]
         self.h_e2 = [e2, e2]
 
+    # Breakpoint propagation (off by default): a corner in the wave entering one port (a
+    # source's edge) lands a step where it arrives, so the arriving edge is resolved however
+    # long the line's own step limit is. ``propagate``: False, True (arrival ``td`` later at
+    # the other port), or (delay for a wave entering port 1, delay for one entering port 2),
+    # None for a direction not followed (a chain of cells follows its whole length).
+    propagate = False
+    CORNER_TOL = 1e-5  # V: slope change times step that counts as a corner
+
+    def _corner(self):
+        ts = self.h_t
+        if len(ts) < 3:
+            return
+        t0, t1, t2 = ts[-3], ts[-2], ts[-1]
+        if t1 - t0 <= 0 or t2 - t1 <= 0:
+            return
+        d1, d2 = (self.td, self.td) if self.propagate is True else self.propagate
+        # h_e2 holds the wave entering at port 1, h_e1 the one entering at port 2
+        for arr, d in ((self.h_e2, d1), (self.h_e1, d2)):
+            if d is None:
+                continue
+            s0 = (arr[-2] - arr[-3]) / (t1 - t0)
+            s1 = (arr[-1] - arr[-2]) / (t2 - t1)
+            if abs(s1 - s0) * min(t1 - t0, t2 - t1) > self.CORNER_TOL:
+                bps = self.__dict__.setdefault("_bps", [])
+                bisect.insort(bps, t1 + d)
+
+    def next_breakpoint(self, t: float) -> float:
+        bps = self.__dict__.get("_bps")
+        if not bps:
+            return math.inf
+        k = bisect.bisect_right(bps, t)
+        if k > 64:
+            del bps[:k]
+            k = 0
+        return bps[k] if k < len(bps) else math.inf
+
     def accept(self, t, x):
         v1, i1, v2, i2 = self._ports(x)
         if t <= self.h_t[-1]:
@@ -1049,6 +1085,8 @@ class TLine(Element):
         self.h_t.append(t)
         self.h_e1.append(v2 + self.z0 * i2)
         self.h_e2.append(v1 + self.z0 * i1)
+        if self.propagate:
+            self._corner()
         if len(self.h_t) > 4096:
             cut = bisect.bisect_left(self.h_t, t - 2 * self.td) - 2
             if cut > 0:
