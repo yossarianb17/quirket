@@ -10,7 +10,8 @@
     quirket app [FOLDER]     open the app: import boards, give parts blocks, link boards, run
     quirket test SETUP [TEST ...] run the project's own tests (tests/file.py:function, or a
                              function name), print what they report; no TEST lists them
-                             (--set NAME=VALUE, --bench, --sweep NAME=V1,V2); saved in the
+                             (--set NAME=VALUE, --bench, --sweep NAME=V1,V2; a NAME of
+                             supply.SUPPLY sets a [[supply]]'s volts); saved in the
                              project's runs/ for the app to show, or in -o OUT; independent
                              runs share --jobs N cores (default 1; 'auto' = all but two)
     quirket trust [FOLDER]   let the app and the MCP server run FOLDER's own Python (no FOLDER:
@@ -342,7 +343,7 @@ def main(argv=None) -> int:
     p.add_argument("setup", help="project folder or quirket.toml")
     p.add_argument("test", nargs="*", default=[],
                    help="tests/file.py:function or a function name (several run as separate jobs); none lists them")
-    p.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="a setting of the test")
+    p.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="a setting of the test (supply.NAME=V: a [[supply]]'s volts)")
     p.add_argument("--sweep", action="append", default=[], metavar="NAME=V1,V2",
                    help="run the test once per value (several --sweep: every combination)")
     p.add_argument("--jobs", default=None, metavar="N",

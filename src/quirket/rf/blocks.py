@@ -224,6 +224,11 @@ class SPnT(Block):
     change the S matrix moves linearly from the old state to the new one over ``t_switch``
     (datasheet 10-90 % RF switching time); a change that arrives mid-transition starts from
     the old target.
+
+    Supply: with ``vdd_min`` set and the ``vdd`` pin on a net, the switch is unpowered (every
+    throw off, the state an X control gives) while that net is below ``vdd_min``, and takes the
+    state its controls ask for when the supply comes back (over ``t_switch``, as any change).
+    Decision: vault/Milestones/M8-mixed-signal/Decisions/Parts - supply behaviour.md.
     """
 
     category = "switch"
@@ -233,6 +238,7 @@ class SPnT(Block):
     iso_db = Param(30.0, "dB", "isolation to and between off throws")
     rl_db = Param(20.0, "dB", "return loss of the on path")
     absorptive = Param(True, "", "off throws terminated (else reflective)")
+    vdd_min = Param(None, "V", "lowest supply on vdd it switches at (None: not modelled)")
 
     def __init__(self, name, throws=4, controls=2, table=None, states=None, **kw):
         if type(self) is SPnT:
@@ -241,6 +247,7 @@ class SPnT(Block):
                 attrs[f"rf{k}"] = RF(number=str(k + 1))
             for k in range(1, controls + 1):
                 attrs[f"c{k}"] = Digital(number=str(throws + 1 + k))
+            attrs["vdd"] = Analog(number=str(throws + controls + 2))
             self.__class__ = type(f"SP{throws}T", (SPnT,), attrs)
         self.throws, self.controls = throws, controls
         if table is None:
@@ -284,12 +291,33 @@ class SPnT(Block):
             return 0
         return self.table.get(tuple(levels), 0)
 
+    def _supply_edges(self, probe) -> list[tuple[float, bool]]:
+        """[(t, powered from t on)] of the supply against ``vdd_min``; [] when not modelled."""
+        if self.vdd_min is None or "vdd" not in self.pins() or not self.pin("vdd").connected:
+            return []
+        w = probe.wave(self.pin("vdd").net)
+        if w is None:
+            return []
+        lo = float(self.vdd_min)
+        up = np.asarray(w.y) >= lo
+        edges = [(float(w.t[0]), bool(up[0]))]
+        for i in np.flatnonzero(up[1:] != up[:-1]):
+            t0, t1, v0, v1 = w.t[i], w.t[i + 1], w.y[i], w.y[i + 1]
+            edges.append((float(t0 + (t1 - t0) * (lo - v0) / (v1 - v0)), bool(up[i + 1])))
+        return edges
+
     def _timeline(self, probe):
         nets = [self.pin(f"c{k}").net for k in range(1, self.controls + 1)]
-        times = sorted({t for n in nets for t, _ in probe.events(n)})
+        power = self._supply_edges(probe)
+        p_t = [t for t, _ in power]
+        times = sorted({t for n in nets for t, _ in probe.events(n)} | set(p_t))
         tl, prev = [], None
         for t in times:
-            on = self._throw([probe.d(n, t) for n in nets])
+            k = bisect.bisect_right(p_t, t) - 1
+            if power and not power[max(k, 0)][1]:
+                on = 0  # unpowered: every throw off
+            else:
+                on = self._throw([probe.d(n, t) for n in nets])
             if on != prev:
                 tl.append((t, prev if prev is not None else on, on))
                 prev = on
@@ -331,7 +359,12 @@ class RFAmp(Block):
     """Amplifier from S-parameters whose gain follows its supply.
 
     ``RFAmp("U2", "lna.s2p", inp="A", out="B", vdd="VDD_LNA")``. Transient side: the supply
-    draws ``idd`` at ``v_on`` (a resistor from vdd to gnd, transient only). ``vdd`` may be the
+    draws ``idd`` at ``v_idd`` (the data sheet's operating VDD; ``v_on`` when not given), a
+    resistor from vdd to gnd (transient only) unless ``didd_dv`` gives the sheet's slope: then
+    the current is ``idd + didd_dv (V - v_idd)`` down to ``v_off`` (or to where that line
+    reaches 0 A, if higher) and falls linearly to 0 A at 0 V below it. ``tc_idd`` (A/degC)
+    moves ``idd`` with ``temp`` from ``t_ref``. The gain thresholds ``v_on``/``v_off`` are
+    separate from the draw (:meth:`supply_curve`). ``vdd`` may be the
     output net itself, for a part biased through its output (a bias choke from a held rail). RF side: S11, S12, S22 from the data;
     S21 moves linearly (complex) from ``s21_off_db`` (with the on phase) at ``v_off`` and below
     to the data at ``v_on`` and above. Linear (no compression) until stage C.
@@ -343,7 +376,12 @@ class RFAmp(Block):
     out = RF(number="2")
     vdd = Analog(number="3")
     gnd = Analog(number="4")
-    idd = Param(50e-3, "A", "supply current at v_on")
+    idd = Param(50e-3, "A", "supply current at v_idd")
+    v_idd = Param(None, "V", "supply voltage idd is given at (None: v_on)")
+    didd_dv = Param(None, "A/V", "slope of the supply current at v_idd (None: a resistor)")
+    tc_idd = Param(0.0, "A/degC", "temperature coefficient of idd")
+    temp = Param(25.0, "degC", "ambient temperature")
+    t_ref = Param(25.0, "degC", "temperature idd is given at")
     v_on = Param(4.5, "V", "supply voltage for full gain")
     v_off = Param(2.0, "V", "supply voltage below which the amplifier is off")
     s21_off_db = Param(-40.0, "dB", "|S21| with the supply off")
@@ -357,7 +395,11 @@ class RFAmp(Block):
     def build(self, b):
         # the supply draw, transient side only: vdd may be the RF output itself (a part biased
         # through its output choke), where the S-parameters already hold the bias network
-        b.resistor(self.vdd, self.gnd, self.v_on / self.idd).dc_only = True
+        v, i = self.supply_curve()
+        if len(v) == 2:  # through the origin: a resistor
+            b.resistor(self.vdd, self.gnd, v[1] / i[1]).dc_only = True
+        else:
+            b.iv_load(self.vdd, self.gnd, v, i).dc_only = True
         self._k = self.__dict__.get("rf_initial", 1.0)  # a settled run's supply level, if set
         off = 10 ** (self.s21_off_db / 20.0)
 
@@ -377,6 +419,30 @@ class RFAmp(Block):
 
         self._el = b._add(E.StateSParam(self.name, [self.inp.net, "GND", self.out.net, "GND"],
                                         self.network, s_func))
+
+    def supply_curve(self) -> tuple[list[float], list[float]]:
+        """The supply draw as ``(volts, amps)`` rows, linear between them and past the last
+        (:class:`~quirket.core.elements.IVLoad`). Two rows (0 V, 0 A and the operating point):
+        a resistor."""
+        v_idd = float(self.v_on if self.v_idd is None else self.v_idd)
+        idd = float(self.idd) + float(self.tc_idd) * (float(self.temp) - float(self.t_ref))
+        if v_idd <= 0 or idd <= 0:
+            raise ValueError(f"{self.name}: idd ({idd:g} A at {self.temp:g} degC) and v_idd "
+                             f"({v_idd:g} V) must be > 0")
+        if self.didd_dv is None:
+            return [0.0, v_idd], [0.0, idd]
+        s = float(self.didd_dv)
+        knee = max(float(self.v_off), 0.0)
+        if s > 0:
+            knee = max(knee, v_idd - idd / s)  # where the slope line reaches 0 A
+        if knee >= v_idd:
+            raise ValueError(f"{self.name}: the supply slope didd_dv ({s:g} A/V) reaches 0 A "
+                             f"at or above v_idd ({v_idd:g} V); give v_off below v_idd")
+        if knee <= 0:
+            raise ValueError(f"{self.name}: with didd_dv, v_off (where the draw stops "
+                             "following the slope) must be > 0")
+        i_knee = idd + s * (knee - v_idd)
+        return [0.0, knee, v_idd], [0.0, i_knee, idd]
 
     def rf_anchors(self, k):
         """S21 is linear in the supply level k: a weighted sum of off (0) and on (1)."""

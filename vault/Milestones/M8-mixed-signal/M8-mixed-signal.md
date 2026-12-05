@@ -26,23 +26,24 @@ front end. The board is a target shape, not a board in the repo; every feature i
 5. PDN / power integrity.
 6. Circuit noise, phase noise and jitter, ACLR and masks.
 7. Generic ADC/DAC part types.
-Envelope notes from the Lefty work: LU is ~70 % of envelope time (single-thread SuperLU);
-one carrier per run; frequency-domain elements quasi-static in slow time.
+Envelope (Lefty): LU ~70 % of its time; one carrier per run; quasi-static in slow time.
 
 ## Design today
-- Logic events that change nothing analog do not stop the analog step ([[Engine - digital scale]]).
-- `Bus` pins carry whole transfers between blocks; transactors bridge to pins.
+- Logic-only events skip the analog step ([[Engine - digital scale]]); `Bus` pins carry
+  whole transfers, transactors bridge to pins.
 - Generic ADC/DAC, LDO, TVS, ESD types ([[Parts - converters]]).
 - Protocol registry: transactor, monitor, decoder, bench drive ([[Digital - protocols]]).
-- Small-signal noise analysis ([[Engine - noise]]), matches ngspice `.noise`.
+- Noise analysis ([[Engine - noise]]), matches ngspice `.noise`.
 - Setup/hold and eye-mask checks ([[SI - timing checks]]).
 - FPGA/CPLD parts run their HDL through Verilator, ports as pins, streams on Bus pins
   ([[Digital - HDL co-simulation]]).
 - PDN impedance vs target ([[PDN - impedance]]).
 - Lossy lines in the transient ([[SI - lossy lines]]).
-- IBIS buffer import ([[SI - IBIS buffers]]), matches ngspice on its B-source form.
+- IBIS buffer import ([[SI - IBIS buffers]]), matches ngspice.
 - [[Noise - phase noise and jitter]], [[Noise - ACLR and masks]], [[SI - coupled lines]],
   [[PDN - plane cavity]].
+- Parts need their supply, benches set supplies, RFAmp draw at its VDD
+  ([[Parts - supply behaviour]]).
 
 ## Stages and gates (proposed, confirmed: no)
 | Stage | Scope | Gate (reference, tolerance) | Status |
@@ -61,3 +62,4 @@ one carrier per run; frequency-domain elements quasi-static in slow time.
 | L | ACLR, masks | closed form 0.02 dB; ngspice 0.2 dB | done (tests) |
 | M | Coupled lines | exact MTL 1-10 mV; ngspice CPL | done (tests) |
 | N | Plane cavity | modes 0.5 %; ngspice AC 1e-4 | done (tests) |
+| O | Supply behaviour | by hand 1 ps / 1e-6; IVLoad ngspice 1 mV | done (tests) |
