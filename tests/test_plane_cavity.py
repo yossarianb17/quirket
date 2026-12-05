@@ -200,3 +200,34 @@ def test_layout_options_read_plane_ac():
     assert o.plane_ac and o.plane_ref == "GNDA" and o.plane_ac_cell == 0.5
     with pytest.raises(ValueError, match="unknown keys"):
         LayoutOptions.from_config({"power": ["+3V3"], "plane_acc": True})
+
+
+def test_project_layout_with_plane_ac_builds_and_runs(tmp_path):
+    """The [layout] path: a project with plane_ac puts a PlaneNetwork on its power net, runs
+    its transient as before (the DC network) and solves an AC impedance at the rail."""
+    from pathlib import Path
+
+    from quirket.project import load
+
+    mini = Path(__file__).parent / "fixtures" / "kicad_mini"
+    (tmp_path / "quirket.toml").write_text(f"""
+[board]
+netlist = "{(mini / 'mini.net').as_posix()}"
+pcb = "{(mini / 'mini.kicad_pcb').as_posix()}"
+[[supply]]
+name = "V5"
+net = "+5V"
+volts = 5.0
+[layout]
+nets = ["SIG"]
+power = ["+5V"]
+plane_ac = true
+""")
+    p = load(tmp_path / "quirket.toml")
+    c = p.build()
+    assert isinstance(c.blocks["plane:+5V"], PlaneNetwork)
+    assert "+5V" in p.layout.cavities
+    r = c.run(20e-9, record="all")
+    assert r.v("SIG@R2.1").y[-1] == pytest.approx(5.0 * 2 / 3, rel=1e-3)
+    z = impedance(p.build(), "SIG", [1e6, 1e8])
+    assert np.all(np.isfinite(z.mag))
