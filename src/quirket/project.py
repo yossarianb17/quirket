@@ -231,7 +231,12 @@ def project_block_rules(root: Path, table: dict, params: dict, jumpers=()) -> li
       package;
     - ``U5 = { touchstone = "u5.s2p", ports = { "1" = "3", "2" = "6" } }``: an S-parameter
       block, port k on the part pin given (referenced to GND). Without ``ports``, the pin-out
-      the file's header states ("PORT-1= PIN 4"), else port k on pin k;
+      the file's header states ("PORT-1= PIN 4"), else port k on pin k. A two-port
+      amplifier takes ``bias = { pin = "8", idd = 0.06, v_on = 4.5, v_off = 2.0 }``: its gain
+      follows the DC on that pin (which may be its RF output, fed through a bias choke) and it
+      draws ``idd`` there (:class:`~quirket.rf.RFAmp`); ``net = "+5V"`` instead of ``pin``
+      when the data already holds the bias network (an eval board's choke) and the board's
+      rail feeds it;
     - ``U5 = { hdl = { top = "rx_top", sources = ["rtl/*.sv"] }, io = {...}, pins = {...} }``:
       an FPGA or CPLD run from its HDL (:mod:`quirket.hdl`; the ``hdl`` table takes
       :class:`~quirket.hdl.HDLModel`'s settings, ``sim`` default ``"verilator"``), ports on
@@ -295,6 +300,21 @@ def project_block_rules(root: Path, table: dict, params: dict, jumpers=()) -> li
         bad = [p for p in ports.values() if p not in pins or not pins[p]]
         if bad:
             raise ValueError(f"pin {bad[0]} of {comp.ref} is not on a net")
+        if "bias" in ent:  # an amplifier whose gain follows the DC on its supply pin
+            from quirket.rf import RFAmp
+
+            bias = {k: v for k, v in dict(ent["bias"]).items()}
+            pin, on_net = str(bias.pop("pin", "")), bias.pop("net", None)
+            if n != 2:
+                raise ValueError(f"{comp.ref}: bias = {{...}} is for a two-port amplifier")
+            if on_net is not None:  # the bias network is inside the data: the board's rail
+                vdd = str(on_net)
+            elif pins.get(pin):
+                vdd = pins[pin]
+            else:
+                raise ValueError(f"{comp.ref}: bias needs pin = (a pin on a net) or net = ...")
+            return [RFAmp(comp.ref, net, inp=pins[ports["1"]], out=pins[ports["2"]],
+                          vdd=vdd, **bias)]
         return [SParams(comp.ref, net, **{f"port{k}": pins[p] for k, p in ports.items()})]
 
     def hdl_part(comp, pins):

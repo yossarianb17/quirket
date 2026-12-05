@@ -106,12 +106,15 @@ def test_lossy_line_block_matches_model_and_dc_resistance():
 
 
 def test_element_spanning_rf_and_analog_nets_is_refused():
+    """A DC feed through a passive from a held net is a bias feed (tests/test_bias_feed.py);
+    a nonlinear part between an RF net and a net no supply holds is still refused."""
     c = Circuit("x")
     c.add(VSource("V", "VCC", "GND", dc=1.0))
-    c.add(Resistor("RF", "VCC", "A", 50.0))  # DC feed straight onto an RF net: no bias tee yet
+    c.add(Resistor("RS", "VCC", "N", 1e3))
+    c.add(Diode("D1", "N", "A"))
     c.add(MicrostripLine("M1", p1="A", n1="GND", p2="B", n2="GND"))
     c.add(Resistor("R", "B", "GND", 50.0))
-    with pytest.raises(ValueError, match="sits on RF"):
+    with pytest.raises(ValueError, match="joins RF nets"):
         c.run(1e-9)
 
 

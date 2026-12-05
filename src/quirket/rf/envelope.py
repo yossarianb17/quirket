@@ -64,6 +64,17 @@ def source_amp(src, t: float, fc: float) -> complex:
     return complex(src.amp(t))
 
 
+def settle_limits(elements, x_op, tries: int = 200):
+    """Let junction-limited elements (diodes) reach ``x_op`` before they are linearised there:
+    their voltage step limiting otherwise linearises them part of the way."""
+    f = np.zeros(x_op.size)
+    for e in elements:
+        for _ in range(tries):
+            e.stamp_nl(x_op, Acc(), f)
+            if not getattr(e, "limited", False):
+                break
+
+
 def _stateful(circuit):
     return [b for b in circuit.blocks.values() if hasattr(b, "rf_update")]
 
@@ -83,6 +94,11 @@ class Envelope:
         self.fc = self.carriers[0] if self.carriers else None
         self.blocks = _stateful(circuit)
         self._x_op = np.zeros(self.engine.n)
+        # nonlinear elements on the RF side (a diode on a biased RF net): linearised at the
+        # transient's operating point at each sample, which joins the state key (to 1 mV)
+        self._nl = [e for e in self.engine.el if e.nonlinear or e.has_charge]
+        self._op_nodes = sorted({n for e in self._nl for n in e.nodes
+                                 if n not in E.GROUND and n in self.index})
         self._cache: dict = {}
         self._solve(n_points)
 
@@ -100,9 +116,20 @@ class Envelope:
         return arr[keep]
 
     def set_state(self, t: float):
-        """Set every stateful block from the transient at time ``t``; returns the state key."""
+        """Set every stateful block from the transient at time ``t``, and the operating point
+        the RF side's nonlinear elements are linearised at; returns the state key."""
         probe = Probe(self.res, t)
-        return tuple(b.rf_update(t, probe) for b in self.blocks)
+        key = tuple(b.rf_update(t, probe) for b in self.blocks)
+        if self._op_nodes:
+            op = tuple(round(probe.v(n), 3) if n in self.res._col else 0.0
+                       for n in self._op_nodes)
+            if op != getattr(self, "_op", None):
+                self._op = op
+                for n, v in zip(self._op_nodes, op, strict=True):
+                    self._x_op[self.index[n]] = v
+                settle_limits(self._nl, self._x_op)
+            key = (*key, op)
+        return key
 
     def _unit_solution(self, key):
         """Per carrier, the node response to a unit drive at each source (zero for a source

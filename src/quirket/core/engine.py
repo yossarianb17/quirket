@@ -328,18 +328,31 @@ class Engine:
         gn = Acc()
         f_dummy = np.zeros(self.n)
         for e in self.nl:
-            e.stamp_nl(x_op, gn, f_dummy)
+            if not e.dc_only:
+                e.stamp_nl(x_op, gn, f_dummy)
         base = self.G0 + sp.csr_matrix((gn.v, (gn.r, gn.c)), shape=(self.n, self.n))
         _, cq = self.charges(x_op)  # small-signal capacitances of nonlinear charges
         Cq = sp.csr_matrix((cq.v, (cq.r, cq.c)), shape=(self.n, self.n)) if cq.v else None
         if extra is not None and extra.v:
             base = base + sp.csr_matrix((extra.v, (extra.r, extra.c)), shape=(self.n, self.n))
-        base = base.astype(complex)
         C = self.C0 if Cq is None else self.C0 + Cq
+        # an element marked dc_only (an RF block's own supply draw) sets the operating point
+        # but is no part of the small-signal response: take its static stamps back out
+        dc_g, dc_c = Acc(), Acc()
+        for e in self.el:
+            if e.dc_only:
+                e.stamp_static(dc_g, dc_c)
+        if dc_g.v:
+            base = base - sp.csr_matrix((dc_g.v, (dc_g.r, dc_g.c)), shape=(self.n, self.n))
+        if dc_c.v:
+            C = C - sp.csr_matrix((dc_c.v, (dc_c.r, dc_c.c)), shape=(self.n, self.n))
+        base = base.astype(complex)
 
         def matrix(w):
             y = Acc()
             for e in self.el:
+                if e.dc_only:
+                    continue
                 e.stamp_ac(w, y)
             a = base + 1j * w * C
             if y.v:

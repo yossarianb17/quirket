@@ -118,6 +118,9 @@ class Element:
     has_history = False
     has_charge = False  # nonlinear charge storage: implements stamp_q
     ac_only = False  # frequency-domain element: AC / S-parameter analysis only, no transient
+    # transient (DC) side only, even on an RF net: an RF block's own supply draw, which is not
+    # part of its RF behaviour (its S-parameters already hold it)
+    dc_only = False
     # Set by the transient engine: an element whose behaviour a digital event changes at run
     # time (a driver stage's command) calls ``self.notify(t_start)`` so the engine lands there.
     notify = None

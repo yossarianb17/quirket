@@ -65,7 +65,8 @@
   - *Domain.* A new pin kind `RF`. RF nets are the nets of RF pins plus every net joined to
     them through R, L, C or lines. An element on RF nets only goes to the RF side; one off
     them goes to the transient; an element across both, or a source, driver or junction on
-    an RF net, is an error (bias tees later). Digital pins on an RF net are an error.
+    an RF net, is an error (bias tees later; superseded 2026-12-05 by [[RF - bias feeds]]). Digital
+    pins on an RF net are an error.
   - *Solve.* `Circuit.run` runs the transient without the RF side. Then, at `rf_points`
     uniform times plus every RF state change (switch edges and transition points, supply
     ramps, source PWL corners), each block with `rf_update(t, probe)` reads its controls from

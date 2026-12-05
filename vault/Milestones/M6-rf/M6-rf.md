@@ -36,7 +36,7 @@ Plan and order: [[RF - stage plan]].
 ## Design today
 - Conventions, Touchstone coverage: [[RF - network core]]
 - Small-signal at the bias; data past its range held and flagged: [[RF - AC and S-parameter analysis]]
-- RF pins and domain, envelope solve after the transient, switch and amp blocks, carriers: [[RF - envelope]]; devices: [[RF - harmonic balance]]
+- RF pins and domain, envelope, switches, amps, carriers: [[RF - envelope]]; DC on RF nets: [[RF - bias feeds]]; devices: [[RF - harmonic balance]]
 - BER through a path, noise from NF, baseband rows: [[RF - comms]]
 - Compression, limiter, chain with interferers: [[RF - nonlinear]]
 - Phase noise mask, tracking loops, slips: [[RF - sync]]
@@ -46,7 +46,7 @@ Plan and order: [[RF - stage plan]].
 - Found on the way: [[Newton must not converge while a junction is limited]]
 
 ## Open items
-- [ ] Bias tees (DC feed onto RF nets); RF power drawn back into the transient
+- [ ] RF power drawn back into the transient
 - [ ] Time-domain S-parameters for signal integrity (B3 fits are per carrier)
 - [ ] Complex reference impedances (only if a part needs them)
 - [ ] D2: bends, steps, tees; dispersion and loss gates (thick substrate); coupled RF lines
