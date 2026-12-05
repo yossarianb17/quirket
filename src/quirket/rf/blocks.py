@@ -224,6 +224,11 @@ class SPnT(Block):
     change the S matrix moves linearly from the old state to the new one over ``t_switch``
     (datasheet 10-90 % RF switching time); a change that arrives mid-transition starts from
     the old target.
+
+    Supply: with ``vdd_min`` set and the ``vdd`` pin on a net, the switch is unpowered (every
+    throw off, the state an X control gives) while that net is below ``vdd_min``, and takes the
+    state its controls ask for when the supply comes back (over ``t_switch``, as any change).
+    Decision: vault/Milestones/M8-mixed-signal/Decisions/Parts - supply behaviour.md.
     """
 
     category = "switch"
@@ -233,6 +238,7 @@ class SPnT(Block):
     iso_db = Param(30.0, "dB", "isolation to and between off throws")
     rl_db = Param(20.0, "dB", "return loss of the on path")
     absorptive = Param(True, "", "off throws terminated (else reflective)")
+    vdd_min = Param(None, "V", "lowest supply on vdd it switches at (None: not modelled)")
 
     def __init__(self, name, throws=4, controls=2, table=None, states=None, **kw):
         if type(self) is SPnT:
@@ -241,6 +247,7 @@ class SPnT(Block):
                 attrs[f"rf{k}"] = RF(number=str(k + 1))
             for k in range(1, controls + 1):
                 attrs[f"c{k}"] = Digital(number=str(throws + 1 + k))
+            attrs["vdd"] = Analog(number=str(throws + controls + 2))
             self.__class__ = type(f"SP{throws}T", (SPnT,), attrs)
         self.throws, self.controls = throws, controls
         if table is None:
@@ -284,12 +291,33 @@ class SPnT(Block):
             return 0
         return self.table.get(tuple(levels), 0)
 
+    def _supply_edges(self, probe) -> list[tuple[float, bool]]:
+        """[(t, powered from t on)] of the supply against ``vdd_min``; [] when not modelled."""
+        if self.vdd_min is None or "vdd" not in self.pins() or not self.pin("vdd").connected:
+            return []
+        w = probe.wave(self.pin("vdd").net)
+        if w is None:
+            return []
+        lo = float(self.vdd_min)
+        up = np.asarray(w.y) >= lo
+        edges = [(float(w.t[0]), bool(up[0]))]
+        for i in np.flatnonzero(up[1:] != up[:-1]):
+            t0, t1, v0, v1 = w.t[i], w.t[i + 1], w.y[i], w.y[i + 1]
+            edges.append((float(t0 + (t1 - t0) * (lo - v0) / (v1 - v0)), bool(up[i + 1])))
+        return edges
+
     def _timeline(self, probe):
         nets = [self.pin(f"c{k}").net for k in range(1, self.controls + 1)]
-        times = sorted({t for n in nets for t, _ in probe.events(n)})
+        power = self._supply_edges(probe)
+        p_t = [t for t, _ in power]
+        times = sorted({t for n in nets for t, _ in probe.events(n)} | set(p_t))
         tl, prev = [], None
         for t in times:
-            on = self._throw([probe.d(n, t) for n in nets])
+            k = bisect.bisect_right(p_t, t) - 1
+            if power and not power[max(k, 0)][1]:
+                on = 0  # unpowered: every throw off
+            else:
+                on = self._throw([probe.d(n, t) for n in nets])
             if on != prev:
                 tl.append((t, prev if prev is not None else on, on))
                 prev = on

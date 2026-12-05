@@ -399,7 +399,9 @@ class Circuit:
                 f"{digital_nets[net]}. Put a bridge block between them (a driver such as AM26C31, "
                 f"or a receiver such as AM26C32 or a Schmitt-trigger part).")
         for blk in self.blocks.values():
-            blk.build(Builder(self, blk))
+            b = Builder(self, blk)
+            blk.build(b)
+            blk.setup_power(b)
         self.analog_nets = analog_nets
         self.digital_nets = digital_nets
         self.rf_nets = rf_nets
@@ -560,8 +562,12 @@ class Circuit:
         def ix(n):
             return -1 if n in E.GROUND else index[n]
 
+        # a watch marked optional (a part's supply watch) on a net no analog element touches
+        # has no voltage to read: it is left out, and the part keeps its default state
         watches = [Watch(ix(p), ix(n), hi, lo, fn, init, name)
-                   for p, n, hi, lo, fn, init, name in self._watches]
+                   for p, n, hi, lo, fn, init, name in self._watches
+                   if not getattr(fn, "optional", False)
+                   or all(x in E.GROUND or x in index for x in (p, n))]
         engine = Engine(elements, node_names, kernel, watches, opts)
         for blk in self.blocks.values():
             pins = blk.pins()

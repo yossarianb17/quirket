@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import ClassVar
 
-from quirket.core.block import Analog, Block, Digital, Param
+from quirket.core.block import Analog, Block, Digital, Param, Powered
 from quirket.digital.i2c import I2CTarget
 
 
@@ -164,13 +164,14 @@ def am26c32_channels(ref: str, pin_net: dict[str, str], **params):
 
 
 # Schmitt-trigger logic ---------------------------------------------------------------------
-class _Schmitt(Block):
+class _Schmitt(Powered, Block):
     """Schmitt-trigger gates: each input in ``GATES`` (input pin -> (output pin, inverting))
     switches its output when it crosses VT+ going up or VT- going down, after ``t_pd``.
 
     An input on an analog net watches the voltage. An input on a net that only logic drives
     is a logic input instead (``logic_inputs``; :func:`quirket.library.adapt_logic_inputs`
-    picks it), since a logic edge crosses both thresholds at once. Supply current and output
+    picks it), since a logic edge crosses both thresholds at once. Below ``vcc_min`` on VCC the
+    outputs are unknown (:class:`~quirket.core.block.Powered`). Supply current and output
     drive strength are not modelled; outputs are logic levels.
     """
 
@@ -226,6 +227,8 @@ class SN74LVC2G17(_Schmitt):
     vt_hi = Param(1.65, "V", "VT+ at VCC 3 V, middle of 1.3-2.0 V (SCES381O 5.5)")
     vt_lo = Param(1.05, "V", "VT- at VCC 3 V, middle of 0.8-1.3 V (SCES381O 5.5)")
     t_pd = Param(3.8e-9, "s", "tpd at 3.3 V, middle of 2.2-5.4 ns (SCES381O 5.6)")
+    vcc_min = Param(1.65, "V", "VCC min, operating 1.65-5.5 V (SCES381O, recommended "
+                    "operating conditions)")
 
 
 class SN74LVC1G14(_Schmitt):
@@ -243,6 +246,8 @@ class SN74LVC1G14(_Schmitt):
     vt_hi = Param(1.685, "V", "VT+ at VCC 3 V, middle of 1.5-1.87 V (SCES218AA 5.5)")
     vt_lo = Param(0.99, "V", "VT- at VCC 3 V, middle of 0.84-1.14 V (SCES218AA 5.5)")
     t_pd = Param(3.05e-9, "s", "tpd at 3.3 V, middle of 1.5-4.6 ns (SCES218AA 5.6)")
+    vcc_min = Param(1.65, "V", "VCC min, operating 1.65-5.5 V (SCES218AA, recommended "
+                    "operating conditions)")
 
 
 # Supply-dependent timing -------------------------------------------------------------------
@@ -532,9 +537,10 @@ class SN74CBT3253(Block):
 
 
 # Combinational logic and I2C I/O ---------------------------------------------------------------
-class _Logic(Block):
+class _Logic(Powered, Block):
     """Combinational gates: each output in ``FUNCS`` (output pin -> (inputs, function of their
-    levels)) follows its inputs after ``t_pd``; an unknown or floating input gives 'X'. Inputs
+    levels)) follows its inputs after ``t_pd``; an unknown or floating input gives 'X', and so
+    does a supply below ``vcc_min`` (:class:`~quirket.core.block.Powered`). Inputs
     on analog nets are read through ``quirket.library.bridge_analog_inputs`` at the part's
     ``v_ih`` / ``v_il``; outputs into analog loads drive through ``r_oh`` / ``r_ol``."""
 
@@ -576,6 +582,8 @@ class SN74LVC1G00(_Logic):
     r_ol = Param(25.0, "ohm", "VOL / IOL: 0.4 V at 16 mA, VCC 3 V (SCES212AC, electrical characteristics)")
     v_ih = Param(2.0, "V", "VIH, VCC 2.7-3.6 V (SCES212AC, recommended operating conditions)")
     v_il = Param(0.8, "V", "VIL, VCC 2.7-3.6 V (SCES212AC, recommended operating conditions)")
+    vcc_min = Param(1.65, "V", "VCC min, operating 1.65-5.5 V (SCES212AC, recommended "
+                    "operating conditions)")
 
 
 class PCA9554A(Block):
