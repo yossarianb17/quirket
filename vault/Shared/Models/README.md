@@ -25,4 +25,5 @@ page or figure), the block class that implements it, and validation status.
 - [[Ferrite cores]]: Fair-Rite 43 and 67 permeability curves on wound parts (M7)
 - [[Audio and op-amps]]: op-amp macro, LMC6482, LM380, DG449 (M7)
 - [[ADE-1]]: diode-ring mixer, fitted to its conversion loss (M7)
+- [[Generic power entry and protection]]: LDO, TVS and ESD part types with typ / low / high corners (2026-12-05)
 - [[Characterization flow]]: how to choose a model, record its confidence and characterize a board (M7)

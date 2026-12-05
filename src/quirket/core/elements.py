@@ -462,15 +462,66 @@ class Regulator(Element):
     nonlinear = True
     n_branch = 1
 
-    def __init__(self, name, vin, out, gnd, vnom, v_drop, r_out=0.0, i_q=0.0):
-        super().__init__(name, [vin, out, gnd])
+    def __init__(self, name, vin, out, gnd, vnom, v_drop, r_out=0.0, i_q=0.0, en=None,
+                 v_on=None, v_off=None, i_limit=None):
+        super().__init__(name, [vin, out, gnd] + ([en] if en is not None else []))
         self.vnom, self.v_drop = float(vnom), float(v_drop)
         self.r_out, self.i_q = float(r_out), float(i_q)
         self.region = "regulating"
+        # enable input (optional): on above v_on, off below v_off (hysteresis), the state kept
+        # from the last accepted time step; off is a high-impedance output and no i_q
+        self.has_en = en is not None
+        self.v_on = float(v_on) if v_on is not None else None
+        self.v_off = float(v_off) if v_off is not None else self.v_on
+        self.enabled = False
+        self.has_history = self.has_en
+        # current limit (optional): the output current is held at i_limit, the voltage drops
+        self.i_limit = float(i_limit) if i_limit else None
+
+    def _en(self, x) -> bool:
+        v = _v(x, self.ix[3]) - _v(x, self.ix[2])
+        return v > (self.v_off if self.enabled else self.v_on)
+
+    def _limited(self, x) -> bool:
+        """Over the limit: the output asks for more than ``i_limit``, or, while limited, the
+        output still sits below the voltage it would regulate to at the limit."""
+        i_n, o, g = self.ix[:3]
+        if x[self.br[0]] > self.i_limit * (1 + 1e-9):
+            return True
+        if self.region != "limited":
+            return False
+        head = _v(x, i_n) - _v(x, g) - self.v_drop
+        v_set = min(self.vnom, max(head, 0.0)) - self.r_out * self.i_limit
+        return _v(x, o) - _v(x, g) < v_set - 1e-9
+
+    def init_history(self, x):
+        if self.has_en:
+            self.enabled = self._en(x)
+
+    def accept(self, t, x):
+        if self.has_en:
+            self.enabled = self._en(x)
 
     def stamp_nl(self, x, G, f, x_old=None):
-        i_n, o, g = self.ix
+        i_n, o, g = self.ix[:3]
         k = self.br[0]
+        if self.has_en and not self._en(x):
+            self.region = "disabled"
+            G.add(i_n, k, 1.0)
+            G.add(o, k, -1.0)
+            G.add(k, k, 1.0)  # branch row: i = 0
+            return
+        if self.i_limit is not None and self._limited(x):
+            self.region = "limited"
+            G.add(i_n, k, 1.0)
+            G.add(o, k, -1.0)
+            if i_n >= 0:
+                f[i_n] += self.i_q
+            if g >= 0:
+                f[g] -= self.i_q
+            G.add(k, k, 1.0)  # branch row: i = i_limit
+            f[k] -= self.i_limit
+            return
         head = _v(x, i_n) - _v(x, g) - self.v_drop
         self.region = ("regulating" if head >= self.vnom else "dropout" if head > 0
                        else "off")
@@ -493,6 +544,9 @@ class Regulator(Element):
             f[k] += self.v_drop
 
     def spice(self, nm):
+        if self.has_en or self.i_limit is not None:
+            raise NotImplementedError(f"{self.name}: a regulator's enable and current limit "
+                                      "have no SPICE form yet")
         i_n, o, g = (nm(n) for n in self.nodes)
         a, b = nm(self.name + "_set"), nm(self.name + "_sense")
         return [f"B{self.name} {a} {g} V=min({self.vnom:.15g}, max(0, V({i_n},{g})-{self.v_drop:.15g}))",

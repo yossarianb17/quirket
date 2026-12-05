@@ -226,6 +226,31 @@ for _v, _code in ((3.3, "33"),):
                   aliases=[f"microne.ME6211A{_code}"]))
 
 
+# generic power-entry and protection types: no part number to match; a project picks them with
+# [blocks] U3 = { part = "LDO", pins = { VIN = "1", ... }, params = { vout = 3.3, ... } }
+def _generic(cls_name):
+    def make(ref, pins, pin_map=None, **kw):
+        from quirket.parts import generic
+
+        return bind_by_number(getattr(generic, cls_name), ref, pins, pin_map=pin_map, **kw)
+    make.takes_pins = True
+    return make
+
+
+register(Part("LDO", [], _generic("LDO"),
+              "generic linear regulator from its data sheet figures (vout +- tol, dropout, "
+              "i_q, EN thresholds and pull, current limit); typ / low / high corners",
+              aliases=["generic.LDO"]))
+register(Part("TVS", [], _generic("TVS"),
+              "generic TVS diode from its data sheet figures (v_rwm, v_br min / max at i_t, "
+              "v_c at i_pp, i_r, c_j); uni- or bidirectional; typ / low / high corners",
+              aliases=["generic.TVS"]))
+register(Part("ESD", [], _generic("ESD"),
+              "generic ESD protection for one line (c_io, breakdown and clamp figures); IO to "
+              "GND, or steering diodes to VCC; typ / low / high corners",
+              aliases=["generic.ESD"]))
+
+
 # hand-wound coils: no part number to match; picked with [blocks] L1 = { part = "AirCoil", ... }
 register(Part("AirCoil", [], lambda ref, pins, **kw: [AirCoil(ref, pins.get("1"), pins.get("2"), **kw)],
               "single-layer air-cored coil from its winding (turns, former, wire, pitch)",

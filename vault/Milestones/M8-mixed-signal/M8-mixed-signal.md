@@ -31,7 +31,7 @@ one carrier per run; frequency-domain elements quasi-static in slow time.
 ## Design today
 - Logic events that change nothing analog do not stop the analog step ([[Engine - digital scale]]).
 - `Bus` pins carry whole transfers between blocks; transactors bridge to pins.
-- Generic ADC/DAC types ([[Parts - converters]]).
+- Generic ADC/DAC, LDO, TVS, ESD types ([[Parts - converters]]).
 - Protocol registry: transactor, monitor, decoder, bench drive ([[Digital - protocols]]).
 - Small-signal noise analysis ([[Engine - noise]]), matches ngspice `.noise`.
 - Setup/hold and eye-mask checks ([[SI - timing checks]]).

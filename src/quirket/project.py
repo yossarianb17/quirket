@@ -226,7 +226,9 @@ def project_block_rules(root: Path, table: dict, params: dict, jumpers=()) -> li
       (a project file or ``module:Class``), pins wired by the number each pin declares, or by
       ``pins = { P1 = "3", ... }`` (block pin name = board pin number) for a generic block;
     - ``U5 = { part = "AM26C31" }``: an entry of Quirket's part library, whatever its value
-      field says;
+      field says; a generic type (``LDO``, ``TVS``, ``ESD``) takes ``params`` from the part's
+      data sheet and ``pins = { VIN = "1", ... }`` (block pin = board pin number) for its
+      package;
     - ``U5 = { touchstone = "u5.s2p", ports = { "1" = "3", "2" = "6" } }``: an S-parameter
       block, port k on the part pin given (referenced to GND). Without ``ports``, the pin-out
       the file's header states ("PORT-1= PIN 4"), else port k on pin k;
@@ -268,7 +270,13 @@ def project_block_rules(root: Path, table: dict, params: dict, jumpers=()) -> li
         lib = LIBRARY.get(str(ent["part"]).upper())
         if lib is None:
             raise ValueError(f"no part {ent['part']!r} in the part library")
-        return lib.make(comp.ref, pins, **{**ent.get("params", {}), **params.get(comp.ref, {})})
+        kw = {**ent.get("params", {}), **params.get(comp.ref, {})}
+        if "pins" in ent:  # a generic type's pins on this package's numbers
+            if not getattr(lib.make, "takes_pins", False):
+                raise ValueError(f"{comp.ref}: part {ent['part']!r} has fixed pin numbers; "
+                                 "pins = {...} is for generic types (LDO, TVS, ESD)")
+            kw["pin_map"] = ent["pins"]
+        return lib.make(comp.ref, pins, **kw)
 
     def sparams(comp, pins):
         from quirket.rf import SParams, touchstone

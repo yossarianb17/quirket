@@ -115,10 +115,14 @@ class Builder:
             value = E.PWL(value)
         return self._add(E.ISource(name or self._name("I"), self._n(p), self._n(n), value))
 
-    def regulator(self, vin, out, gnd, vnom, v_drop, r_out=0.0, i_q=0.0, name=None):
-        """Linear regulator (see :class:`quirket.core.elements.Regulator`)."""
+    def regulator(self, vin, out, gnd, vnom, v_drop, r_out=0.0, i_q=0.0, name=None, en=None,
+                  v_on=None, v_off=None, i_limit=None):
+        """Linear regulator (see :class:`quirket.core.elements.Regulator`); ``en`` an enable
+        input (on above ``v_on``, off below ``v_off``), ``i_limit`` a current limit."""
         return self._add(E.Regulator(name or self._name("U"), self._n(vin), self._n(out),
-                                     self._n(gnd), vnom, v_drop, r_out, i_q))
+                                     self._n(gnd), vnom, v_drop, r_out, i_q,
+                                     en=self._n(en) if en is not None else None, v_on=v_on,
+                                     v_off=v_off, i_limit=i_limit))
 
     def diode(self, a, k, i_s=1e-14, n=1.0, cj=0.0, name=None):
         return self._add(E.Diode(name or self._name("D"), self._n(a), self._n(k), i_s, n, cj))
