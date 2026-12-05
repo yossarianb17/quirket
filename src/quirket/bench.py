@@ -25,6 +25,9 @@ before a frequency-domain test reads its state. Nothing here knows a board. Exam
     OUT = {load = 50}                                       # a matched load, in ohms
     AUDIO = {r = 10e3}                                      # a resistor to ground (any analog net)
 
+    [bench.band_L.supply.V5]           # a [[supply]]'s voltage for this bench (by its name
+    volts = 4.5                        # or net): volts, or pwl = [[t, V], ...] (a ramp)
+
     [bench.band_L.params.U5]           # part settings for this bench only
     gain_db = 12
 
@@ -55,7 +58,11 @@ the transactor of a registered protocol (:mod:`quirket.digital.protocols`: uart,
 rgmii, or the project's own) sending ``data`` (hex bytes, transactions split by ``;``) from
 ``delay``, ``gap`` apart; ``pins`` maps its roles to nets, and the drive's own net is its first
 output role unless ``pins`` names that; every other key is a protocol setting.
-Decision: vault/Milestones/M7-app/Decisions/App - RF board import.md (test benches).
+A drive on a net an ideal voltage source already holds (a ``[[supply]]``) is an error: set a
+supply's voltage with ``[bench.NAME.supply.SUPPLY]``, or from a test (``t.run(supply=...)``,
+``--set supply.SUPPLY=V``, ``--sweep supply.SUPPLY=V1,V2``), which keeps its name and current.
+Decision: vault/Milestones/M7-app/Decisions/App - RF board import.md (test benches);
+vault/Milestones/M8-mixed-signal/Decisions/Parts - supply behaviour.md (supplies).
 """
 
 from __future__ import annotations
@@ -160,7 +167,7 @@ def strongest_sine(drive: dict) -> float | None:
 
 
 BENCH_KEYS = {"drive", "params", "fixture", "stimulus", "settle", "stop", "doc", "test",
-              "blocks", "run", "envelope"}
+              "blocks", "run", "envelope", "supply"}
 
 
 @dataclass
@@ -177,6 +184,7 @@ class Bench:
     blocks: dict = field(default_factory=dict)  # [bench.NAME.blocks]: [blocks] entries replaced
     run: dict = field(default_factory=dict)  # [bench.NAME.run]: solver settings over [run]'s
     envelope: dict = field(default_factory=dict)  # [bench.NAME.envelope]: run as an envelope
+    supply: dict = field(default_factory=dict)  # [bench.NAME.supply.S]: a [[supply]]'s voltage
 
     @classmethod
     def from_config(cls, name: str, cfg: dict) -> Bench:
@@ -186,6 +194,9 @@ class Bench:
                              f"known: {sorted(BENCH_KEYS)}")
         for net, spec in cfg.get("drive", {}).items():
             waveform(spec, 1e-6, where=f"bench {name!r}, drive {net}")  # fail on load, not run
+        supply = dict(cfg.get("supply", {}))
+        for key, spec in supply.items():
+            supply_points(spec, f"bench {name!r}, supply {key}")
         tests = cfg.get("test", [])
         if not isinstance(tests, list) or not all(isinstance(t, dict) and isinstance(t.get("type"), str)
                                                   for t in tests):
@@ -196,7 +207,7 @@ class Bench:
                    float(cfg.get("settle", 20e-6)), None if stop in (None, "auto") else float(stop),
                    str(cfg.get("doc", "")), [dict(t) for t in tests],
                    dict(cfg.get("blocks", {})), _solver(name, cfg.get("run", {})),
-                   _envelope(name, cfg.get("envelope", {})))
+                   _envelope(name, cfg.get("envelope", {})), supply)
 
     def last_event(self) -> float:
         """Time of the last scheduled change across the drives (clocks count as none)."""
@@ -260,6 +271,50 @@ def pick(config: dict, name: str | None) -> Bench | None:
     if name not in all_:
         raise ValueError(f"no bench {name!r} in quirket.toml; benches: {sorted(all_) or 'none'}")
     return all_[name]
+
+
+def supply_points(spec, where: str = "supply") -> list[tuple[float, float]]:
+    """(t, V) points of a supply setting: volts, ``{volts = V}`` or ``{pwl = [[t, V], ...]}``."""
+    if isinstance(spec, dict) and set(spec) == {"volts"}:
+        spec = spec["volts"]
+    if isinstance(spec, bool) or not (isinstance(spec, (int, float, str))
+                                      or (isinstance(spec, dict) and set(spec) == {"pwl"})):
+        raise ValueError(f"{where}: give volts, {{volts = V}} or {{pwl = [[t, V], ...]}}")
+    if isinstance(spec, str):
+        spec = _f(spec, where)
+    return waveform(spec, 0.0, where)
+
+
+def apply_supplies(supplies: list[dict], settings: dict, where: str) -> list[dict]:
+    """``[[supply]]`` entries with ``settings`` ({supply name or net: setting}) applied: each
+    gets ``pts``, its (t, V) points. A setting that names no supply is an error."""
+    out, used = [], set()
+    for s in supplies:
+        hit = next((k for k in (s["name"], s["net"]) if k in settings), None)
+        if hit is None:
+            pts = [(0.0, float(s["volts"]))]
+        else:
+            pts = supply_points(settings[hit], f"{where}, supply {hit}")
+            used.add(hit)
+        out.append({**s, "pts": pts})
+    extra = set(settings) - used
+    if extra:
+        names = sorted(f"{s['name']} ({s['net']})" for s in supplies) or ["none"]
+        raise ValueError(f"{where}: no [[supply]] {', '.join(sorted(extra))}; supplies: "
+                         f"{', '.join(names)}")
+    return out
+
+
+def held_by(circuit, net: str):
+    """The ideal voltage source to ground that holds ``net``, if any (a supply)."""
+    from quirket.blocks import VSource
+    from quirket.core.elements import GROUND
+
+    for blk in circuit.blocks.values():
+        if isinstance(blk, VSource) and blk._nets.get("p") == net and \
+                blk._nets.get("n", "GND") in GROUND:
+            return blk
+    return None
 
 
 def _f(x, what):
@@ -536,6 +591,12 @@ def apply_drives(circuit, bench: Bench, stop: float, copper=None, pins=None) -> 
             doms.setdefault(net, set()).add("analog")  # copper: an analog node
         if net not in doms:
             raise ValueError(f"{where}: no net {net!r} in the circuit")
+        src = held_by(circuit, net)
+        if src is not None:
+            raise ValueError(f"{where}: {net} is held by the voltage source {src.name} (a "
+                             "[[supply]]); a drive would fight it. Set the supply for this "
+                             f"bench with [bench.{bench.name}.supply.{src.name}] volts = ... "
+                             "(or pwl = ...)")
         name = "BENCH_" + re.sub(r"\W", "_", net0)
         if isinstance(spec, dict) and "i2c" in spec:
             from quirket.digital.i2c import I2CScript, parse_script

@@ -423,6 +423,7 @@ class Project:
     layout: object = None  # LayoutReport when routed traces were inserted (M5 stage C)
     layout_override: object = None  # dict replacing [layout] (CLI --layout), {} turns it off
     bench_name: str | None = None  # the test bench to build with (blank: [run] bench, else none)
+    supply_settings: dict = field(default_factory=dict)  # {supply name or net: volts or {pwl}}: over the bench's, one run
     bench: object = None  # the Bench the last build used
     fixture_types: object = None  # keep only these fixture types (a system's links replace the rest)
     fixtures: list = field(default_factory=list)  # the fixtures the last build attached
@@ -552,9 +553,14 @@ class Project:
                 from quirket.rf.board import distribute  # M6 stage D: RF nets as lines
 
                 distribute(circuit, self.layout, pcb, cache=cache)
-        for s in cfg.get("supply", []):
+        from quirket.bench import apply_supplies
+
+        settings = {**(bench.supply if bench else {}), **self.supply_settings}
+        where = f"bench {bench.name!r}" if bench is not None and bench.supply else "supply"
+        for s in apply_supplies(cfg.get("supply", []), settings, where):
+            pts = s["pts"]
             circuit.add(VSource(s["name"], p=s["net"], n=s.get("ref", "GND"),
-                                dc=float(s["volts"])))
+                                **({"dc": pts[0][1]} if len(pts) == 1 else {"pwl": pts})))
         for fx in fixtures:
             kw = dict(fx)
             kind = kw.pop("type")

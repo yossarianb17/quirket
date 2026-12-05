@@ -236,10 +236,10 @@ class System:
 
         self.bench = bench = pick(self.config, self.bench_name)
         if bench is not None:
-            if bench.params or bench.fixture or bench.stimulus:
+            if bench.params or bench.fixture or bench.stimulus or bench.supply:
                 raise ValueError(f"bench {bench.name!r}: a system bench drives nets "
-                                 "(board/NET) only; put params, fixtures and stimulus in a "
-                                 "board's own bench")
+                                 "(board/NET) only; put params, fixtures, stimulus and supply "
+                                 "settings in a board's own bench")
             if stop == "auto" and bench.stop:
                 self.stop = bench.stop
             elif stop == "auto":

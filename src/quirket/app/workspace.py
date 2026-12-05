@@ -66,7 +66,7 @@ def check_bench_tests(bench: str, tests, project_path=None) -> None:
 
 def render_bench(name: str, b: dict) -> str:
     """One test bench as TOML text: its values, then [bench.NAME.drive] (inline drive tables),
-    part settings, fixtures, stimulus and tests as their own tables."""
+    supply settings, part settings, fixtures, stimulus and tests as their own tables."""
     out = [f"[bench.{toml_key(name)}]"]
     for k in ("doc", "settle", "stop"):
         if b.get(k) not in (None, ""):
@@ -74,6 +74,9 @@ def render_bench(name: str, b: dict) -> str:
     if b.get("drive"):
         out += ["", f"[bench.{toml_key(name)}.drive]"]
         out += [f"{toml_key(n)} = {toml_value(v)}" for n, v in b["drive"].items()]
+    if b.get("supply"):  # [[supply]] settings for this bench: volts or {volts}/{pwl} each
+        out += ["", f"[bench.{toml_key(name)}.supply]"]
+        out += [f"{toml_key(n)} = {toml_value(v)}" for n, v in b["supply"].items()]
     for ref, vals in (b.get("params") or {}).items():
         out += ["", f"[bench.{toml_key(name)}.params.{toml_key(ref)}]"]
         out += [f"{toml_key(k)} = {toml_value(v)}" for k, v in vals.items()]

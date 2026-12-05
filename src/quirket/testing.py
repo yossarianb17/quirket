@@ -346,12 +346,13 @@ class Test:
 
     __test__ = False  # not a pytest class
 
-    def __init__(self, project_path, out, bench="", layout="project"):
+    def __init__(self, project_path, out, bench="", layout="project", supply=None):
         self.project_path = Path(project_path)
         self.root = self.project_path.parent
         self.out = Path(out)
         self.bench = bench or ""
         self.layout = layout or "project"
+        self.supply = dict(supply or {})  # {supply name or net: volts}: over the bench's
         self.items: list[dict] = []
         self.files: list[str] = []
         self.warnings: list[str] = []
@@ -365,15 +366,19 @@ class Test:
 
         return list(benches(qp.load(self.project_path).config))
 
-    def run(self, bench=None, stop=None, setup=None, layout=None) -> Board:
+    def run(self, bench=None, stop=None, setup=None, layout=None, supply=None) -> Board:
         """Run the board in time and give it back. ``bench``: another bench than the test's;
         ``setup(circuit, node)``: adds blocks before the run (an RF source, a load), ``node(net)``
-        being the circuit's name for a net. The first run is saved, so the viewer can open it."""
+        being the circuit's name for a net; ``supply``: ``{supply name or net: volts}`` (or
+        ``{"pwl": [[t, V], ...]}``) over the bench's and the run's ``supply.NAME`` settings, so
+        a test can corner or sweep a ``[[supply]]``. The first run is saved, so the viewer can
+        open it."""
         from quirket import project as qp
         from quirket.app.runs import copper_warnings, layout_json
 
         pr = qp.load(self.project_path)
         pr.bench_name = (self.bench if bench is None else bench) or None
+        pr.supply_settings = {**self.supply, **(supply or {})}
         if stop is not None:
             pr.config = {**pr.config, "run": {**pr.config.get("run", {}), "stop": float(stop)}}
         pr.set_copper(layout or self.layout)
@@ -492,6 +497,19 @@ def thin(x, y, n: int = MAX_POINTS):
     return x[k], y[k]
 
 
+def supply_params(params: dict) -> dict:
+    """A run's ``supply.NAME = volts`` settings (``--set``, ``--sweep``) as {NAME: volts}."""
+    out = {}
+    for k, v in params.items():
+        if k.startswith("supply."):
+            name = k[len("supply."):]
+            try:
+                out[name] = float(v)
+            except (TypeError, ValueError):
+                raise ValueError(f"{k}: expected volts, got {v!r}") from None
+    return out
+
+
 def run(project_path, out, test: str, params: dict) -> dict:
     """Run one of the project's tests (``tests/file.py:function``)."""
     from quirket.project import load_block_class
@@ -503,7 +521,8 @@ def run(project_path, out, test: str, params: dict) -> dict:
     if d.get("error"):
         raise ValueError(d["error"])
     kw = values(d, params)
-    t = Test(project_path, out, str(params.get("bench") or "").strip(), str(params.get("layout") or "project"))
+    t = Test(project_path, out, str(params.get("bench") or "").strip(),
+             str(params.get("layout") or "project"), supply_params(params))
     load_block_class(root, test)(t, **kw)
     if not t.items:
         t.note("The test reported nothing. Use t.number, t.check, t.table or t.curve to show what it found.")
