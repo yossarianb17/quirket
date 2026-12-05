@@ -59,7 +59,22 @@ class PDNReport:
 
     @property
     def passed(self) -> bool:
-        return not self.bands_over()
+        return self.target is None or not self.bands_over()
+
+    def summary(self) -> dict:
+        worst = int(np.argmax(self.mag))
+        out = {"max_ohm": float(self.mag[worst]), "f_max_hz": float(self.f[worst])}
+        if self.target is not None:
+            out["target_ohm"] = float(self.target)
+            out["bands_over"] = len(self.bands_over())
+        return out
+
+    def curves(self) -> dict:
+        series = {"|Z|": (self.f, self.mag)}
+        if self.target is not None:
+            series["target"] = (self.f, np.full(self.f.size, float(self.target)))
+        return {"Impedance": {"series": series, "x": "frequency (Hz)", "y": "ohm",
+                              "logx": True, "logy": True}}
 
     def peaks(self, min_ratio: float = 1.05) -> list[tuple[float, float]]:
         """(f, |Z|) of the anti-resonances: local maxima at least ``min_ratio`` above both

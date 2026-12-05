@@ -12,6 +12,8 @@ before a frequency-domain test reads its state. Nothing here knows a board. Exam
     BAND0 = 3.3                                            # DC volts
     BAND1 = {pwl = [[0, 0], [5e-6, 0], [5.1e-6, 3.3]]}     # (t, V) points
     CLK = {clock = 10e6, high = 3.3}                        # square wave
+    ADC_CLK = {clock = 100e6, jitter = 1e-12}               # white edge jitter, s rms (or
+                                                            # phase_noise = [[1e3, -120], ...])
     DATA = {bits = "1011 0010", rate = 1e6, high = 3.3}     # NRZ bits (or prbs = n)
     RXD = {uart = "48 65 6c", baud = 115200, high = 3.3}    # 8N1 bytes, hex (or prbs = n)
     SCL = {i2c = "38: 03 7F; 50: 00 10 / 4", sda = "SDA", rate = 100e3}  # an I2C controller
@@ -62,6 +64,8 @@ import math
 import re
 from dataclasses import dataclass, field
 from itertools import pairwise
+
+import numpy as np
 
 from quirket.digital.uart import prbs_bytes, uart_frame
 
@@ -323,11 +327,16 @@ def waveform(spec, stop: float, where: str = "drive") -> list[tuple[float, float
         n = int(max(0.0, stop - delay) / per) + 1
         if n > 200_000:
             raise ValueError(f"{where}: {n} clock cycles to the stop time; give a shorter stop")
+        tie_r, tie_f = _clock_jitter(spec, f, n, where)
+        if n and max(np.max(np.abs(tie_r)), np.max(np.abs(tie_f))) * 2 + rise >= min(duty, 1 - duty) * per:
+            raise ValueError(f"{where}: the jitter moves edges past each other; it must stay "
+                             "well under half the shorter of the high and low times")
         pts = [(0.0, low)]
         for k in range(n):
             t0 = delay + k * per
-            pts += [(t0, low), (t0 + rise, high), (t0 + duty * per, high),
-                    (t0 + duty * per + rise, low)]
+            t1 = t0 + tie_r[k]
+            t2 = t0 + duty * per + tie_f[k]
+            pts += [(max(t1, 0.0), low), (max(t1, 0.0) + rise, high), (t2, high), (t2 + rise, low)]
         return pts
     rate_key = "rate" if kind == "bits" else "baud"
     if rate_key not in spec:
@@ -346,6 +355,29 @@ def waveform(spec, stop: float, where: str = "drive") -> list[tuple[float, float
     idle = 2 if "idle_bits" not in spec else int(spec["idle_bits"])
     bits = [1] * idle + [b for byte in data for b in uart_frame(byte)] + [1]
     return _nrz(bits, rate, high, low, delay, rise)
+
+
+def _clock_jitter(spec, f, n, where):
+    """Time interval error of a clock's rising and falling edges: ``jitter`` (s rms, white)
+    and ``phase_noise`` ((offset Hz, dBc/Hz) points), drawn with ``seed``
+    (:func:`quirket.phasenoise.tie`)."""
+    jit = _f(spec.get("jitter", 0.0), f"{where} jitter")
+    pn = spec.get("phase_noise")
+    if jit < 0:
+        raise ValueError(f"{where}: jitter is an rms time, 0 or more")
+    if not jit and pn is None:
+        return np.zeros(n), np.zeros(n)
+    from quirket.phasenoise import PhaseNoise, tie
+
+    if pn is not None:
+        try:
+            pn = PhaseNoise([(_f(a, where), _f(b, where)) for a, b in pn])
+        except (TypeError, ValueError) as e:
+            raise ValueError(f"{where}: phase_noise is a list of [offset Hz, dBc/Hz] "
+                             f"points ({e})") from None
+    seed = int(_f(spec.get("seed", 1), f"{where} seed"))
+    both = tie(2 * n, 2 * f, f, jit, pn, seed)
+    return both[0::2], both[1::2]
 
 
 def _rf_points(spec, kind, where) -> list[tuple[float, float]]:

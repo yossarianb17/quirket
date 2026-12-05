@@ -422,6 +422,29 @@ class Test:
         self.items.append({"kind": "curve", "name": str(name), "series": out, "x": str(x), "y": str(y),
                            "logx": bool(logx), "logy": bool(logy)})
 
+    def report(self, name: str, report, curves: bool = True) -> bool:
+        """Show a check's report (phase noise, jitter, ACLR, spectral mask, PDN, timing, eye:
+        anything with ``passed`` and ``summary()``): its figures as numbers, a check named
+        ``name``, and its plots (``curves()``) unless ``curves`` is False. Returns the verdict."""
+        summary = report.summary() if hasattr(report, "summary") else {}
+        for key, v in summary.items():
+            if isinstance(v, (bool, np.bool_)) or v is None:
+                continue
+            if isinstance(v, (int, float, np.integer, np.floating)):
+                label, unit = _unit_of(key)
+                self.number(f"{name}: {label}", v, unit)
+        rows = getattr(report, "rows", None)
+        if callable(rows):
+            cols, data = rows()
+            if data:
+                self.table(f"{name}: details", cols, data)
+        if curves and hasattr(report, "curves"):
+            for title, c in report.curves().items():
+                self.curve(f"{name}: {title}", c["series"], c.get("x", ""), c.get("y", ""),
+                           c.get("logx", False), c.get("logy", False))
+        detail = report.detail() if hasattr(report, "detail") else ""
+        return self.check(name, report.passed, detail)
+
     def note(self, text: str) -> None:
         self.items.append({"kind": "note", "text": str(text)})
 
@@ -440,6 +463,18 @@ class Test:
                 **({"data_warnings": self.data_notes.messages(),
                     "data_outside": self.data_notes.to_dict()} if self.data_notes.parts else {}),
                 **({"pass": all(checks)} if checks else {})}
+
+
+_UNITS = (("_dbm", "dBm"), ("_dbc", "dBc"), ("_db", "dB"), ("_hz", "Hz"), ("_s", "s"),
+          ("_ohm", "ohm"), ("_rad", "rad"), ("_deg", "deg"), ("_v", "V"))
+
+
+def _unit_of(key: str) -> tuple[str, str]:
+    """A summary key's label and unit (``jitter_s`` -> ("jitter", "s"))."""
+    for suffix, unit in _UNITS:
+        if key.endswith(suffix):
+            return key[: -len(suffix)].replace("_", " "), unit
+    return key.replace("_", " "), ""
 
 
 def thin(x, y, n: int = MAX_POINTS):
