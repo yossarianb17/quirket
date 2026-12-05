@@ -93,6 +93,10 @@ class TimingReport:
         out += [(float(t), "hold", float(h)) for t, h in zip(self.edges, self.hold) if h < 0]
         return sorted(out)
 
+    @property
+    def passed(self) -> bool:
+        return not self.violations
+
     def summary(self) -> dict:
         return {"edges": int(self.edges.size), "worst_setup": self.worst_setup,
                 "worst_hold": self.worst_hold, "violations": len(self.violations),
@@ -150,6 +154,9 @@ class MaskReport:
     @property
     def passed(self) -> bool:
         return not self.hits
+
+    def summary(self) -> dict:
+        return {"edges": int(self.edges.size), "hits": len(self.hits)}
 
 
 def rect_mask(t0, t1, v_lo, v_hi) -> list[tuple[float, float]]:

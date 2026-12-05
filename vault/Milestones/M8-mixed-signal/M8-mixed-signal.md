@@ -16,6 +16,7 @@ front end. The board is a target shape, not a board in the repo; every feature i
 ## Requirements (Sam's words, dated)
 - 2026-12-04: "use the remaining usage we have this week to start tackling those big engine
   gaps that would make that board possible."
+- 2026-12-05: "start a pr on the features for bullet two" (gaps K-N below).
 
 ## Gaps, ranked (gap assessment, confirmed: no)
 1. Digital scale and multirate: logic events stop the analog solve; transaction level.
@@ -40,6 +41,8 @@ one carrier per run; frequency-domain elements quasi-static in slow time.
 - PDN impedance vs target ([[PDN - impedance]]).
 - Lossy lines in the transient ([[SI - lossy lines]]).
 - IBIS buffer import ([[SI - IBIS buffers]]), matches ngspice on its B-source form.
+- [[Noise - phase noise and jitter]], [[Noise - ACLR and masks]], [[SI - coupled lines]],
+  [[PDN - plane cavity]].
 
 ## Stages and gates (proposed, confirmed: no)
 | Stage | Scope | Gate (reference, tolerance) | Status |
@@ -54,3 +57,7 @@ one carrier per run; frequency-domain elements quasi-static in slow time.
 | H | PDN impedance | closed form 1e-6, ngspice AC 1e-4 | done |
 | I | IBIS buffers | table load line 10 uV; [Ramp] dt 0.5 %; ngspice 5 mV | done (tests) |
 | J | Lossy lines in transient | exact two-port 1 %; ngspice 0.5 mV | done (tests) |
+| K | Phase noise, jitter | closed forms; jittered ADC 1 dB | done (tests) |
+| L | ACLR, masks | closed form 0.02 dB; ngspice 0.2 dB | done (tests) |
+| M | Coupled lines | exact MTL 1-10 mV; ngspice CPL | done (tests) |
+| N | Plane cavity | modes 0.5 %; ngspice AC 1e-4 | done (tests) |

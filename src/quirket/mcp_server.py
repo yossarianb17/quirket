@@ -207,6 +207,21 @@ def _topic_text(topic: str) -> str:
         return ("# Tests\n\n" + _doc(testing) + "\n\n" + _methods(testing.Test, "What a test gets as `t`")
                 + "\n\n" + _methods(testing.Board, "What `t.run()` gives back")
                 + "\n\n### Tests every project has\n" + built)
+    if topic == "checks":
+        from quirket import pdn, phasenoise, si, spectrum
+        from quirket.core import mtline
+        from quirket.layout import cavity
+
+        parts = [("Phase noise and jitter (quirket.phasenoise)", phasenoise),
+                 ("Spectra, ACLR and emission masks (quirket.spectrum)", spectrum),
+                 ("Timing and eye masks (quirket.si)", si),
+                 ("PDN impedance (quirket.pdn)", pdn),
+                 ("Planes as cavities ([layout] plane_ac, quirket.layout.cavity)", cavity),
+                 ("Coupled lines (CoupledLines block, quirket.core.mtline)", mtline)]
+        return ("# Design-review checks for project tests\n\nEach check gives a report with "
+                "`passed`, `summary()` and `curves()`; in a project test, `t.report(name, "
+                "report)` shows its figures, plots and one pass/fail check.\n\n"
+                + "\n\n".join(f"## {title}\n\n{_doc(mod)}" for title, mod in parts))
     if topic == "results":
         from quirket import results
 
@@ -221,6 +236,7 @@ TOPICS = {"start": "How to use Quirket from an agent: projects, tests, runs, res
           "benches": "Test benches: drives, stimulus, part settings for a run",
           "systems": "Systems of boards: [[board]], [[link]]",
           "tests": "Writing a project's own tests (tests/*.py) and the tests every project has",
+          "checks": "Checks for tests: phase noise, jitter, ACLR, masks, timing, PDN, planes, coupled lines",
           "results": "Reading a .qres result file from Python"}
 
 
@@ -249,7 +265,8 @@ RUN_ID = {"type": "string", "description": "A run's id (its folder name in the p
 
 
 @tool("Quirket's guide for agents. Topic 'start' (default) first; then 'project', 'benches', "
-      "'systems', 'tests', 'results' or 'cli' for the reference made from Quirket's own code.",
+      "'systems', 'tests', 'checks', 'results' or 'cli' for the reference made from Quirket's "
+      "own code.",
       {"topic": {"type": "string", "enum": list(TOPICS)}}, name="guide")
 def _guide_tool(topic: str = "start"):
     return guide(topic)

@@ -126,6 +126,9 @@ def test_every_guide_topic_reads_as_a_resource_and_a_tool():
         assert word in text
     assert "drive" in ok("guide", topic="benches") and "[[link]]" in ok("guide", topic="systems")
     assert "def number" not in ok("guide", topic="tests") and "`number(" in ok("guide", topic="tests")
+    checks = ok("guide", topic="checks")
+    assert all(k in checks for k in ("aclr(", "jitter", "plane_ac", "CoupledLines", "t.report"))
+    assert "`report(" in ok("guide", topic="tests")
     _, err = call("guide", topic="nope")
     assert err
 
