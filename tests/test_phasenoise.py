@@ -38,10 +38,11 @@ def test_power_law_integral_is_exact():
     # a -10 dB/decade piece integrates to a logarithm
     pn = PhaseNoise([(1e3, -100), (1e5, -120)])
     assert pn.integrated(1e3, 1e5) == pytest.approx(1e-10 * 1e3 * math.log(100), rel=1e-12)
-    # flat floor beyond the last point, first slope continued below the first
+    # levels held beyond the points: a flat floor, and the first level below the first point
     flat = PhaseNoise([(1e3, -150)])
     assert flat.integrated(10, 1e7) == pytest.approx(1e-15 * (1e7 - 10), rel=1e-12)
-    assert float(pn(100)) == pytest.approx(-90.0)
+    assert float(pn(100)) == pytest.approx(-100.0)
+    assert pn.integrated(100, 1e3) == pytest.approx(1e-10 * 900, rel=1e-12)
 
 
 def test_jitter_of_a_flat_profile():

@@ -29,30 +29,28 @@ predict the residual phase error.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from itertools import pairwise
 
 import numpy as np
 
 from quirket.comms.ber import Link, LinkResult, _frac, ber_theory, q_func
+from quirket.phasenoise import PhaseNoise as _PhaseNoise
 
 
 # phase noise ---------------------------------------------------------------------------------
-class PhaseNoise:
+class PhaseNoise(_PhaseNoise):
     """Oscillator phase noise from a mask ``[(offset_hz, dBc_per_hz), ...]`` (increasing
-    offsets). Below the first offset the level is held; above the last it is held (a floor)."""
+    offsets): :class:`quirket.phasenoise.PhaseNoise` (levels held beyond the points) with the
+    link simulations' names and its own sampler."""
 
     def __init__(self, mask, name: str = ""):
-        m = sorted((float(f), float(l)) for f, l in mask)
-        if len(m) < 1 or m[0][0] <= 0:
-            raise ValueError("phase noise mask: positive offsets, at least one point")
-        self.f = np.array([p[0] for p in m])
-        self.l_db = np.array([p[1] for p in m])
-        self.name = name
+        try:
+            super().__init__(mask, None, name)
+        except ValueError:
+            raise ValueError("phase noise mask: positive offsets, at least one point") from None
 
     def l_dbc(self, f) -> np.ndarray:
         """L(f) in dBc/Hz at offsets ``f`` (Hz, |f| used)."""
-        lf = np.log10(np.maximum(np.abs(np.asarray(f, dtype=float)), 1e-300))
-        return np.interp(lf, np.log10(self.f), self.l_db)
+        return self(f)
 
     def psd(self, f) -> np.ndarray:
         """Two-sided phase spectrum S_phi(f) = L(|f|) in rad^2/Hz."""
@@ -61,17 +59,7 @@ class PhaseNoise:
     def variance(self, f_lo: float, f_hi: float) -> float:
         """Phase variance (rad^2) from offsets f_lo to f_hi, both sidebands: 2 int L(f) df,
         exact for the piecewise power law of the mask."""
-        inner = self.f[(self.f > f_lo) & (self.f < f_hi)]
-        edges = np.unique(np.concatenate([[f_lo, f_hi], inner]))
-        total = 0.0
-        for a, b in pairwise(edges):
-            la, lb = self.psd(a), self.psd(b)
-            k = np.log(lb / la) / np.log(b / a)  # L ~ f^k on this piece
-            if abs(k + 1.0) < 1e-12:
-                total += la * a * np.log(b / a)
-            else:
-                total += la * a / (k + 1.0) * ((b / a) ** (k + 1.0) - 1.0)
-        return float(2.0 * total)
+        return float(2.0 * self.integrated(f_lo, f_hi))
 
     def rms_deg(self, f_lo: float, f_hi: float) -> float:
         return float(np.degrees(np.sqrt(self.variance(f_lo, f_hi))))

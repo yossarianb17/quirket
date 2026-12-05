@@ -10,8 +10,10 @@ as data sheets give it::
     xo.scaled(24)                    # the same oscillator multiplied by 24 (+27.6 dB)
 
 Between points L(f) is a straight line in dB against log f (a power law, as the slopes of an
-oscillator are), so integrals are exact sums of power-law pieces. Below the first point the first
-slope continues; above the last point the level stays at the last point (the noise floor).
+oscillator are), so integrals are exact sums of power-law pieces. Outside the points the level
+is held: the last point is the noise floor, and below the first point the first level stays
+(give a point at the lowest offset a band reaches; :class:`quirket.comms.sync.PhaseNoise`, the
+link simulations' mask, is this class with the same rule).
 ``PhaseNoise.leeson(...)`` builds a profile from Leeson's model; ``pll(ref, vco, ...)`` shapes a
 reference and a VCO by a second-order type-2 loop. Integrated phase is ``2 * integral of L``
 (both sidebands), jitter is that phase over ``2 pi f0``.
@@ -81,21 +83,17 @@ class PhaseNoise:
 
     # the profile ---------------------------------------------------------------------------
     def __call__(self, f):
-        """L(f) in dBc/Hz (the module notes say how it runs between and beyond the points)."""
-        f = np.asarray(f, dtype=float)
-        lf = np.log(np.maximum(f, 1e-300))
-        x = np.log(self.f)
-        out = np.interp(lf, x, self.l_db)
-        slope0 = (self.l_db[1] - self.l_db[0]) / (x[1] - x[0])
-        return np.where(f < self.f[0], self.l_db[0] + slope0 * (lf - x[0]), out)
+        """L(f) in dBc/Hz at offsets ``f`` (|f|; held beyond the points: module notes)."""
+        lf = np.log(np.maximum(np.abs(np.asarray(f, dtype=float)), 1e-300))
+        return np.interp(lf, np.log(self.f), self.l_db)
 
     def _table(self, f1, f2):
-        """Breakpoints covering f1..f2, with the extensions of the module notes."""
+        """Breakpoints covering f1..f2, levels held beyond the points."""
         f = list(self.f)
         l_db = list(self.l_db)
         if f1 < f[0]:
             f.insert(0, f1)
-            l_db.insert(0, float(self(f1)))
+            l_db.insert(0, l_db[0])
         if f2 > f[-1]:
             f.append(f2)
             l_db.append(l_db[-1])

@@ -45,6 +45,7 @@ parameters for the run; every app test picks one.
     power = ["+5V"]                          # plane + tracks as DC resistance between pins
     coupling = true                          # side-by-side traces as coupled cells (stage D)
     vias = true                              # vias as barrel R, L and pad capacitance (stage D)
+    plane_ac = true                          # power planes as cavities over GND in AC (PDN)
 
     [rf]                                     # optional (M6 stage D)
     board_lines = true                       # RF-only [layout] nets as distributed lines

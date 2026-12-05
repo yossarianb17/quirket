@@ -5,8 +5,8 @@ a board is a netlist of blocks, and one engine runs digital, analog and RF on on
 KiCad board and a Python board are the same thing to it.
 
 This guide is what the `guide` tool and the `quirket://guide/start` resource return. The other
-topics (`project`, `benches`, `systems`, `tests`, `results`, `cli`) are made from Quirket's own
-docstrings, so they match the installed code.
+topics (`project`, `benches`, `systems`, `tests`, `checks`, `results`, `cli`) are made from
+Quirket's own docstrings, so they match the installed code.
 
 ## The usual path
 
@@ -94,6 +94,36 @@ A test reports numbers, checks, tables, curves and notes; it passes when every c
 `board.sparams`, `board.dc`, `board.gain_db`, `board.rf` and more cover the frequency domain
 (topic `tests`). Write test files with your own file tools, then `list_tests` to see that
 Quirket reads them (a file it cannot use carries `error`).
+
+### Design-review checks
+
+Quirket's checks read a run and give a report; `t.report(name, report)` shows its figures,
+plots and one pass/fail check (topic `checks` has every argument):
+
+```python
+from quirket.phasenoise import PhaseNoise, measure_jitter
+from quirket.spectrum import aclr, mask, spectrum
+
+def tx_emissions(t, carrier=10.7e6, bw=3.84e6):
+    board = t.run()
+    sp = spectrum(board.v("PA_OUT"), z=50, rbw=10e3, start=2e-6)
+    t.report("ACLR", aclr(sp, carrier, bw, offsets=[5e6, 10e6], limit_dbc=[-45, -50]))
+    t.report("Mask", mask(sp, [(2.5e6, -30), (12.5e6, -60)], carrier=carrier,
+                          channel_bw=bw, rbw=100e3))
+    t.report("ADC clock", measure_jitter(board.v("ADC_CLK"), max_rms=1e-12))
+    xo = PhaseNoise([(1e3, -120), (1e5, -150), (1e7, -160)], f0=100e6)
+    t.report("XO jitter", xo.report(12e3, 20e6, max_jitter=0.3e-12))
+```
+
+- Phase noise and jitter: `quirket.phasenoise` (profiles, integrated jitter, PLL shaping,
+  reciprocal mixing, ADC jitter SNR, TIE measured on a run's clock). A bench clock takes
+  `jitter = 1e-12` (s rms) or `phase_noise = [[1e3, -120], ...]` so the run itself carries it.
+- ACLR and emission masks: `quirket.spectrum` on any transient waveform or RF envelope.
+- Timing and eyes: `quirket.si`; rail impedance: `quirket.pdn.impedance` (with
+  `[layout] power = [...]` and `plane_ac = true` it includes the planes' cavity resonances;
+  `pdn.plane_resonances(board.circuit, net)` lists them).
+- Coupled lines: the `CoupledLines` block (l and c matrices, or `CoupledLines.pair(...)` from
+  odd and even impedances) for crosstalk and diff pairs in a transient, AC or S-parameters.
 
 Settings go to `run_test` as `{"name": "value"}`; values are read as the form would read text.
 The key of a project test is `tests/FILE.py:FUNCTION`; the function name alone works when it
