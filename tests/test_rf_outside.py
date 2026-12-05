@@ -135,6 +135,19 @@ def test_cli_prints_the_warnings(tmp_path, capsys):
     assert man["summary"]["data_warnings"]
 
 
+def test_cli_run_warns_about_held_data(tmp_path, capsys):
+    """A run whose carrier lies past a part's data (an RF drive at 4 GHz on a 3 GHz file)
+    completes and says what it held."""
+    from quirket.cli import main
+
+    toml = board(tmp_path / "b", fl1_ghz=3.0)
+    toml.write_text(toml.read_text() + 'bench = "tone"\n[bench.tone]\n[bench.tone.drive]\n'
+                    'RF_IN = { rf = 4e9, dbm = -10 }\n')
+    main(["run", str(toml), "-o", str(tmp_path / "r.qres")])
+    out = capsys.readouterr().out
+    assert "warning: FL1: S-parameters asked for at 4 GHz" in out
+
+
 BOARD_PY = '''
 from quirket.rf import Network, SParams
 import numpy as np

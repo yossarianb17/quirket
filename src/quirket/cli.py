@@ -113,6 +113,10 @@ def cmd_run(a) -> int:
         print(f"layout: {len(pr.layout.models)} net(s) with routed traces, "
               f"{len(pr.layout.skipped)} left as single nodes")
         print(pr.layout.table())
+    from quirket.rf.outside import messages
+
+    for w in messages(circuit):  # S-parameter data the run held past its range
+        print(f"warning: {w}")
     rows = [x[1] if isinstance(x, tuple) else x for x in pr.rows]
     unmapped = [x.ref for x in rows if not x.blocks and not x.flag]
     return 1 if unmapped else 0
