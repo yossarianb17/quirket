@@ -13,6 +13,10 @@
                              (--set NAME=VALUE, --bench, --sweep NAME=V1,V2); saved in the
                              project's runs/ for the app to show, or in -o OUT; independent
                              runs share --jobs N cores (default 1; 'auto' = all but two)
+    quirket trust [FOLDER]   let the app and the MCP server run FOLDER's own Python (no FOLDER:
+                             list the folders trusted on this computer)
+    quirket mcp              serve Quirket to an agent over MCP (stdin/stdout): import boards,
+                             list and run tests, read results; see quirket.mcp_server
 
 Exit status: 0 on success, 1 when a check fails or a part is unmapped without a flag, 2 on bad
 input. Meant for CI jobs in board repositories as well as for people.
@@ -286,6 +290,23 @@ def cmd_test(a) -> int:
     return status
 
 
+def cmd_trust(a) -> int:
+    from quirket import trust
+
+    if not a.folder:
+        for f in trust.folders():
+            print(f)
+        return 0
+    print(f"trusted {trust.add(a.folder)}")
+    return 0
+
+
+def cmd_mcp(a) -> int:
+    from quirket.mcp_server import main as serve
+
+    return serve()
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="quirket", description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -330,6 +351,11 @@ def main(argv=None) -> int:
     p.add_argument("--bench", help="the bench to run under (default: the project's)")
     p.add_argument("-o", "--out", help="folder for the run's files (default: a new run in the project's runs/)")
     p.set_defaults(fn=cmd_test)
+    p = sub.add_parser("trust", help="let the app and the MCP server run a folder's own Python")
+    p.add_argument("folder", nargs="?", default="", help="a project or workspace folder; none lists them")
+    p.set_defaults(fn=cmd_trust)
+    p = sub.add_parser("mcp", help="serve Quirket to an agent over MCP (standard input and output)")
+    p.set_defaults(fn=cmd_mcp)
     a = ap.parse_args(argv)
     try:
         return a.fn(a)
