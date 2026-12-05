@@ -125,8 +125,21 @@ def renormalize_s(s, z_old, z_new):
 
 
 # Network -----------------------------------------------------------------------------------------
+OUTSIDE = ("error", "hold")
+"""What a network does when it is asked for S outside its data (:attr:`Network.outside`)."""
+
+
 class Network:
-    """S-parameters of an N-port over frequency, with real reference impedances per port."""
+    """S-parameters of an N-port over frequency, with real reference impedances per port.
+
+    :attr:`outside` says what :meth:`interp` does at a frequency outside the data: ``"error"``
+    (the default) raises; ``"hold"`` gives the edge point's S there and records the span it was
+    asked for in :attr:`held_span`, so an analysis can flag what depends on it (a project sets
+    it with ``[rf] outside`` or per part in ``[blocks]``).
+    """
+
+    outside = "error"
+    held_span: tuple[float, float] | None = None
 
     def __init__(self, f, s, z0=50.0, name: str = "", comments: str = "", data_range=None):
         f = np.asarray(f, dtype=float).ravel()
@@ -205,13 +218,27 @@ class Network:
         return Network(self.f, renormalize_s(self.s, self.z0, z_new), z_new, self.name,
                        self.comments, data_range=self.data_range)
 
-    def interp(self, f, kind: str = "linear") -> Network:
-        """Resample by interpolating real and imaginary parts (no extrapolation)."""
+    def interp(self, f, kind: str = "linear", outside: str | None = None) -> Network:
+        """Resample by interpolating real and imaginary parts. No extrapolation: outside the
+        data it raises, or with ``outside`` (default :attr:`outside`) ``"hold"`` holds the edge
+        points there and widens :attr:`held_span`."""
         f = np.atleast_1d(np.asarray(f, dtype=float))
         lo, hi = self.f[0], self.f[-1]
         tol = 1e-9 * max(abs(hi), 1.0)
-        if np.any(f < lo - tol) or np.any(f > hi + tol):
-            raise ValueError(f"{self.name or 'network'}: frequencies outside {lo:g}..{hi:g} Hz")
+        out = (f < lo - tol) | (f > hi + tol)
+        if np.any(out):
+            how = self.outside if outside is None else outside
+            if how not in OUTSIDE:
+                raise ValueError(f"outside = {how!r}: give one of {', '.join(OUTSIDE)}")
+            if how == "error":
+                raise ValueError(
+                    f"{self.name or 'network'}: frequencies outside {lo:g}..{hi:g} Hz (asked "
+                    f"for {f[out].min():g} to {f[out].max():g} Hz). To hold the edge values "
+                    f"there and flag what depends on them, set outside = \"hold\" ([rf] in "
+                    f"quirket.toml, the part's [blocks] entry, or Network.outside)")
+            span = (float(f[out].min()), float(f[out].max()))
+            old = self.held_span
+            self.held_span = span if old is None else (min(old[0], span[0]), max(old[1], span[1]))
         if kind != "linear":
             raise ValueError("only linear interpolation is implemented")
         fc = np.clip(f, lo, hi)
@@ -221,7 +248,7 @@ class Network:
         for k in range(n * n):
             out[:, k] = (np.interp(fc, self.f, flat[:, k].real)
                          + 1j * np.interp(fc, self.f, flat[:, k].imag))
-        return Network(fc, out.reshape(fc.size, n, n), self.z0, self.name, self.comments,
+        return Network(f, out.reshape(fc.size, n, n), self.z0, self.name, self.comments,
                        data_range=self.data_range)
 
     def cascade(self, other: Network) -> Network:

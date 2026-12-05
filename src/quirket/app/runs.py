@@ -460,7 +460,11 @@ def _hold_outside(c, freqs, params) -> dict:
     if how not in ("flag", "error"):
         raise ValueError("outside: flag or error")
     held = {}
-    if how == "error":
+    if how == "error":  # whatever the project's own [rf] outside says
+        from quirket.rf.outside import networks
+
+        for _name, net in networks(c):
+            net.outside = "error"
         return held
     lo, hi = float(np.min(freqs)), float(np.max(freqs))
     for b in c.blocks.values():

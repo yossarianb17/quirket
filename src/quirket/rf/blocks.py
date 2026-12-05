@@ -331,7 +331,8 @@ class RFAmp(Block):
     """Amplifier from S-parameters whose gain follows its supply.
 
     ``RFAmp("U2", "lna.s2p", inp="A", out="B", vdd="VDD_LNA")``. Transient side: the supply
-    draws ``idd`` at ``v_on`` (a resistor from vdd to gnd). RF side: S11, S12, S22 from the data;
+    draws ``idd`` at ``v_on`` (a resistor from vdd to gnd, transient only). ``vdd`` may be the
+    output net itself, for a part biased through its output (a bias choke from a held rail). RF side: S11, S12, S22 from the data;
     S21 moves linearly (complex) from ``s21_off_db`` (with the on phase) at ``v_off`` and below
     to the data at ``v_on`` and above. Linear (no compression) until stage C.
     """
@@ -354,7 +355,9 @@ class RFAmp(Block):
         super().__init__(name, gnd=gnd, **kw)
 
     def build(self, b):
-        b.resistor(self.vdd, self.gnd, self.v_on / self.idd)
+        # the supply draw, transient side only: vdd may be the RF output itself (a part biased
+        # through its output choke), where the S-parameters already hold the bias network
+        b.resistor(self.vdd, self.gnd, self.v_on / self.idd).dc_only = True
         self._k = self.__dict__.get("rf_initial", 1.0)  # a settled run's supply level, if set
         off = 10 ** (self.s21_off_db / 20.0)
 

@@ -115,10 +115,14 @@ class Builder:
             value = E.PWL(value)
         return self._add(E.ISource(name or self._name("I"), self._n(p), self._n(n), value))
 
-    def regulator(self, vin, out, gnd, vnom, v_drop, r_out=0.0, i_q=0.0, name=None):
-        """Linear regulator (see :class:`quirket.core.elements.Regulator`)."""
+    def regulator(self, vin, out, gnd, vnom, v_drop, r_out=0.0, i_q=0.0, name=None, en=None,
+                  v_on=None, v_off=None, i_limit=None):
+        """Linear regulator (see :class:`quirket.core.elements.Regulator`); ``en`` an enable
+        input (on above ``v_on``, off below ``v_off``), ``i_limit`` a current limit."""
         return self._add(E.Regulator(name or self._name("U"), self._n(vin), self._n(out),
-                                     self._n(gnd), vnom, v_drop, r_out, i_q))
+                                     self._n(gnd), vnom, v_drop, r_out, i_q,
+                                     en=self._n(en) if en is not None else None, v_on=v_on,
+                                     v_off=v_off, i_limit=i_limit))
 
     def diode(self, a, k, i_s=1e-14, n=1.0, cj=0.0, name=None):
         return self._add(E.Diode(name or self._name("D"), self._n(a), self._n(k), i_s, n, cj))
@@ -310,6 +314,29 @@ def floating_nets(elements) -> list[str]:
     return sorted({n for n in nodes if n != "GND" and find(n) != root})
 
 
+def held_nets(elements) -> dict:
+    """{net: [elements]} for nets a supply holds against ground: an ideal voltage source to
+    ground (or to a net already held), a regulator's output referred to ground. At RF such a net
+    is an AC ground (see ``Circuit._partition``)."""
+    held: dict[str, list] = {}
+    grew = True
+    while grew:
+        grew = False
+        for e in elements:
+            if isinstance(e, E.VSource):
+                p, n = e.nodes[0], e.nodes[1]
+                for a, b in ((p, n), (n, p)):
+                    if a not in E.GROUND and (b in E.GROUND or b in held) and e not in held.get(a, []):
+                        held.setdefault(a, []).append(e)
+                        grew = True
+            elif isinstance(e, E.Regulator) and e.nodes[2] in E.GROUND:
+                out = e.nodes[1]
+                if e not in held.get(out, []):
+                    held.setdefault(out, []).append(e)
+                    grew = True
+    return held
+
+
 class Circuit:
     def __init__(self, name: str = "circuit"):
         self.name = name
@@ -375,52 +402,120 @@ class Circuit:
     def _partition(self):
         """Split elements into the transient side and the RF (envelope) side.
 
-        Decision: vault/Milestones/M6-rf/Decisions/RF - envelope.md. An element whose nets are all
-        RF (or ground) belongs to the RF side; one with no RF net to the transient side; one
-        that spans both is an error.
+        Decisions: vault/Milestones/M6-rf/Decisions/RF - envelope.md (the split) and
+        "RF - bias feeds" in the same folder (DC on RF nets). The RF domain is every RF pin's
+        net and every net joined to one through passives. It does not grow past a net a
+        supply holds (a voltage source to ground, a regulator's output): at the carrier that
+        net is an AC ground, the far end of a bias choke. Then, by superposition (the passives
+        are linear):
+
+        - RF blocks (S-parameter N-ports, RF sources and loads): RF side only;
+        - an element whose nets are all in the RF domain: RF side, and also the transient side
+          when its part of the domain is DC-fed (a held net or a DC element in it), so the
+          transient solves the bias on those nets; a nonlinear one (a diode on an RF net) is
+          linearised on the RF side at the transient's operating point;
+        - an element that touches the RF domain only at held nets (a logic part's supply pin,
+          the regulator holding the rail): transient side, and the held net gets an AC short
+          to ground on the RF side;
+        - an element marked ``dc_only`` (an RF block's own supply draw): transient side only;
+        - any other element that spans RF and non-RF nets is an error.
         """
         rf = set(self.rf_nets)
-        # Lumped and distributed passives carry the RF domain onto their other nets (matching
-        # networks, filters); sources, drivers and junctions stop it.
         passive = (E.Resistor, E.Capacitor, E.Inductor, E.CoupledInductors, E.IdealTransformer,
-                   E.SeriesRLC,
-                   E.TLine)
+                   E.SeriesRLC, E.TLine)
+        rf_only = (E.RFPort, E.SParamElement)
+
+        def nets_of(e):
+            return {n for n in e.nodes if n not in E.GROUND}
+
+        held = held_nets(self._elements)
+        held_set = set(held)
+        # Lumped and distributed passives carry the RF domain onto their other nets (matching
+        # networks, filters, bias chokes); a held net joins it but carries it no further.
         grew = True
         while grew:
             grew = False
             for e in self._elements:
-                if isinstance(e, passive):
-                    nets = {n for n in e.nodes if n not in E.GROUND}
-                    if nets & rf and not nets <= rf:
+                if isinstance(e, passive) and not e.dc_only:
+                    nets = nets_of(e)
+                    if (nets & rf) - held_set and not nets <= rf:
                         rf |= nets
                         grew = True
+        # a block's own internal nodes (a diode's node behind its RS) follow its element into
+        # the domain when every pin net of the element is in it
+        pin_nets = {n for blk in self.blocks.values() for n in blk._nets.values()}
+        grew = True
+        while grew:
+            grew = False
+            for e in self._elements:
+                nets = nets_of(e)
+                ext = nets & pin_nets
+                if ext and ext <= rf and not nets <= rf and not (nets - ext) & pin_nets:
+                    rf |= nets
+                    grew = True
         self.rf_nets_all = rf
-        tran, rf_el = [], []
+        # parts of the RF domain joined through passives and DC elements: DC-fed when one
+        # holds a held net or a non-passive, non-RF element
+        parent = {n: n for n in rf}
+
+        def find(n):
+            while parent[n] != n:
+                parent[n] = parent[parent[n]]
+                n = parent[n]
+            return n
+
+        inside_el, fed_roots = [], set()
         for e in self._elements:
-            nets = {n for n in e.nodes if n not in E.GROUND}
+            nets = nets_of(e)
+            if not nets or not nets <= rf or isinstance(e, rf_only) or e.dc_only:
+                continue
+            inside_el.append(e)
+            ns = sorted(nets)
+            for a in ns[1:]:
+                parent[find(a)] = find(ns[0])
+        for e in inside_el:
+            if not isinstance(e, passive):
+                fed_roots.add(find(min(nets_of(e))))
+        fed_roots |= {find(n) for n in held_set & rf}
+        tran, rf_el, both, grounded = [], [], [], set()
+        for e in self._elements:
+            nets = nets_of(e)
             inside = nets & rf
-            if not inside:
+            if not inside or (e.dc_only and not isinstance(e, rf_only)):
                 tran.append(e)
             elif inside == nets:
-                rf_el.append(e)
+                if isinstance(e, rf_only):
+                    rf_el.append(e)
+                elif find(min(nets)) in fed_roots:
+                    tran.append(e)
+                    rf_el.append(e)
+                    both.append(e)
+                else:
+                    rf_el.append(e)
+            elif not isinstance(e, rf_only) and inside <= held_set:
+                tran.append(e)  # behind the AC ground of a held net
+                grounded |= inside
             else:
                 raise ValueError(
                     f"{e.name} (block {getattr(e, 'block', '?')}) joins RF nets "
-                    f"{sorted(inside)} and non-RF nets {sorted(nets - inside)}. RF nets (an RF pin's net and "
-                    f"every net joined to it through R, L, C or lines) carry an envelope in "
-                    f"transient; DC feeds onto them (bias tees) are not modelled yet.")
-        allowed = (*passive, E.RFPort, E.SParamElement)
-        bad = [e for e in rf_el if not isinstance(e, allowed)]
-        if bad:
-            e = bad[0]
-            raise ValueError(
-                f"{e.name} (block {getattr(e, 'block', '?')}, {type(e).__name__}) sits on RF "
-                f"nets {sorted(n for n in e.nodes if n not in E.GROUND)}. Only passives and "
-                f"RF blocks may: DC feeds onto RF nets (bias tees), sources and junctions on "
-                f"them are not modelled yet.")
+                    f"{sorted(inside)} and non-RF nets {sorted(nets - inside)}. RF nets (an RF "
+                    f"pin's net and every net joined to it through R, L, C or lines) carry an "
+                    f"envelope in transient; a DC feed reaches them through a passive (a bias "
+                    f"choke or resistor) from a net a supply or regulator holds.")
+        # a held net whose holder stays on the transient side is an AC short on the RF side
+        on_rf = {id(e) for e in rf_el}
+        for n in sorted(grounded):
+            if not any(id(h) in on_rf for h in held[n]):
+                g = E.VSource(f"ACGND:{n}", n, "GND", 0.0)
+                g.block = f"ACGND:{n}"
+                rf_el.append(g)
+        self._rf_both = both
+        dc_nets = {n for e in tran for n in nets_of(e)}
         for p, n, *_rest, name in self._watches:
-            if p in rf or n in rf:
-                raise ValueError(f"{name}: a watch on RF net {p if p in rf else n!r}")
+            for x in (p, n):
+                if x in rf and x not in dc_nets:
+                    raise ValueError(f"{name}: a watch on RF net {x!r}, which carries no DC "
+                                     f"(only an envelope)")
         return tran, rf_el
 
     def nodes(self, elements=None) -> list[str]:
@@ -555,6 +650,9 @@ class Circuit:
                     net = blk._nets.get(pname)
                     if pin.domain == "analog" and net in index and net not in rec_nets:
                         rec_nets.append(net)
+        for e in getattr(self, "_rf_both", []):  # the RF side linearises these at the run's bias
+            if e.nonlinear or e.has_charge:
+                rec_nets += [n for n in e.nodes if n in index and n not in rec_nets]
         cols = [index[n] for n in rec_nets]
         names = list(rec_nets)
         for e in self._elements:

@@ -1,5 +1,37 @@
 # Decisions: RF / AC and S-parameter analysis
 
+## 2026-12-05: data asked for outside its range is held and flagged, not a stop (project default)
+
+- **What:** each `Network` has an `outside` policy: `"error"` raises (the Python API default,
+  now with a message naming the fix), `"hold"` gives the edge point's S there and records the
+  span asked for (`held_span`). A project sets it for every S-parameter data set of the
+  circuit it builds, KiCad or Python board alike (`quirket.rf.outside.apply` walks the built
+  blocks): `[rf] outside`, default `"hold"`, and per part `[blocks] FL1 = { ..., outside =
+  "error" }` (the part wins); a system of boards applies its own `[rf] outside` to boards that
+  set none. `Board.sparams` / `gain_db` in a test re-solve with `unknown_tol_db = 0.5` when a
+  held part lacks data in the sweep, and the test reports once, in `data_warnings` (CLI, run
+  report) and `data_outside` (manifest): each part held with its data range and span asked
+  for, and each result entry that depends on held data by more than 0.5 dB, per bench and
+  frequency. The app's S-parameter test keeps its own `outside` choice ("error" now overrides
+  the project's hold). Also fixed on the way: a second `Board.sparams` call on a run with an
+  RF side took the no-RF branch and failed.
+- **Why:** PCB team trial (2026-12-05): a filter file ending at 3 GHz on an unselected path
+  stopped a whole sweep of a private trial board. Holding is needed to
+  solve any sweep wider than one vendor file; flagging (2026-12-02 entry below) keeps a held
+  value from passing as a result. Extrapolating the trend was rejected: vendor files end where
+  filters change behaviour (second passbands), so a trend is no better than a held edge and
+  looks more certain than it is.
+- **Evidence:** `src/quirket/rf/network.py`, `src/quirket/rf/outside.py`,
+  `tests/test_rf_outside.py` (held S equals the edge data exactly; a path part held flags
+  S21 only above its data; an isolated held part does not flag S21; error per project and per
+  part; Python board in a system gets the same policy; CLI and manifest carry the warnings).
+  A local re-run of the private trial board that hit the gap now completes its sweep; its
+  results stay in the project files, not in the repo.
+- **Who decided:** Sam asked for the gap to be closed ("A filter file that's shorter than the
+  sweep stops the whole run"); hold-and-flag as the default, Claude, confirmed: no.
+- **Supersedes:** the clause "`Network.interp` still refuses to extrapolate" of the
+  2026-12-02 entry (it now holds under the "hold" policy); the rest of that entry stands.
+
 ## 2026-12-02: data ranges travel with networks; results past the data are flagged unknown
 
 - **What:** `Network.data_range` is the measured range (kept by `interp`, `renormalized`,
@@ -42,3 +74,4 @@
 ## History
 | date | decision | replaced because | who |
 |---|---|---|---|
+| 2026-12-02 | `Network.interp` always refuses data outside the range | a short vendor file stopped whole sweeps (trial, 2026-12-05) | Claude |

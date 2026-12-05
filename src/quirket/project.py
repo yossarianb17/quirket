@@ -48,6 +48,9 @@ parameters for the run; every app test picks one.
 
     [rf]                                     # optional (M6 stage D)
     board_lines = true                       # RF-only [layout] nets as distributed lines
+    outside = "hold"                         # S-parameter data asked for outside its range:
+                                             # "hold" its edge values and flag (default) or "error";
+                                             # per part: [blocks] FL1 = { ..., outside = "error" }
 
 ``load(path)`` returns a :class:`Project`; ``Project.build()`` the circuit, ``Project.run()`` the
 result (and saves it with ``quirket.results.save`` when given a path).
@@ -223,10 +226,17 @@ def project_block_rules(root: Path, table: dict, params: dict, jumpers=()) -> li
       (a project file or ``module:Class``), pins wired by the number each pin declares, or by
       ``pins = { P1 = "3", ... }`` (block pin name = board pin number) for a generic block;
     - ``U5 = { part = "AM26C31" }``: an entry of Quirket's part library, whatever its value
-      field says;
+      field says; a generic type (``LDO``, ``TVS``, ``ESD``) takes ``params`` from the part's
+      data sheet and ``pins = { VIN = "1", ... }`` (block pin = board pin number) for its
+      package;
     - ``U5 = { touchstone = "u5.s2p", ports = { "1" = "3", "2" = "6" } }``: an S-parameter
       block, port k on the part pin given (referenced to GND). Without ``ports``, the pin-out
-      the file's header states ("PORT-1= PIN 4"), else port k on pin k;
+      the file's header states ("PORT-1= PIN 4"), else port k on pin k. A two-port
+      amplifier takes ``bias = { pin = "8", idd = 0.06, v_on = 4.5, v_off = 2.0 }``: its gain
+      follows the DC on that pin (which may be its RF output, fed through a bias choke) and it
+      draws ``idd`` there (:class:`~quirket.rf.RFAmp`); ``net = "+5V"`` instead of ``pin``
+      when the data already holds the bias network (an eval board's choke) and the board's
+      rail feeds it;
     - ``U5 = { hdl = { top = "rx_top", sources = ["rtl/*.sv"] }, io = {...}, pins = {...} }``:
       an FPGA or CPLD run from its HDL (:mod:`quirket.hdl`; the ``hdl`` table takes
       :class:`~quirket.hdl.HDLModel`'s settings, ``sim`` default ``"verilator"``), ports on
@@ -265,7 +275,13 @@ def project_block_rules(root: Path, table: dict, params: dict, jumpers=()) -> li
         lib = LIBRARY.get(str(ent["part"]).upper())
         if lib is None:
             raise ValueError(f"no part {ent['part']!r} in the part library")
-        return lib.make(comp.ref, pins, **{**ent.get("params", {}), **params.get(comp.ref, {})})
+        kw = {**ent.get("params", {}), **params.get(comp.ref, {})}
+        if "pins" in ent:  # a generic type's pins on this package's numbers
+            if not getattr(lib.make, "takes_pins", False):
+                raise ValueError(f"{comp.ref}: part {ent['part']!r} has fixed pin numbers; "
+                                 "pins = {...} is for generic types (LDO, TVS, ESD)")
+            kw["pin_map"] = ent["pins"]
+        return lib.make(comp.ref, pins, **kw)
 
     def sparams(comp, pins):
         from quirket.rf import SParams, touchstone
@@ -284,6 +300,21 @@ def project_block_rules(root: Path, table: dict, params: dict, jumpers=()) -> li
         bad = [p for p in ports.values() if p not in pins or not pins[p]]
         if bad:
             raise ValueError(f"pin {bad[0]} of {comp.ref} is not on a net")
+        if "bias" in ent:  # an amplifier whose gain follows the DC on its supply pin
+            from quirket.rf import RFAmp
+
+            bias = {k: v for k, v in dict(ent["bias"]).items()}
+            pin, on_net = str(bias.pop("pin", "")), bias.pop("net", None)
+            if n != 2:
+                raise ValueError(f"{comp.ref}: bias = {{...}} is for a two-port amplifier")
+            if on_net is not None:  # the bias network is inside the data: the board's rail
+                vdd = str(on_net)
+            elif pins.get(pin):
+                vdd = pins[pin]
+            else:
+                raise ValueError(f"{comp.ref}: bias needs pin = (a pin on a net) or net = ...")
+            return [RFAmp(comp.ref, net, inp=pins[ports["1"]], out=pins[ports["2"]],
+                          vdd=vdd, **bias)]
         return [SParams(comp.ref, net, **{f"port{k}": pins[p] for k, p in ports.items()})]
 
     def hdl_part(comp, pins):
@@ -564,6 +595,11 @@ class Project:
             if row.ref in self.pulls:
                 row.rule = "pull (digital)"
         self.stop_auto = start_end + 20e-6
+        from quirket.rf import outside as rf_outside
+
+        rf_outside.apply(circuit, (cfg.get("rf") or {}).get("outside", rf_outside.PROJECT_DEFAULT),
+                         {ref: _entry(e)["outside"] for ref, e in table.items()
+                          if "outside" in _entry(e)})
         circuit.data = self.data
         return circuit
 

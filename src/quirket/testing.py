@@ -28,6 +28,8 @@ from pathlib import Path
 
 import numpy as np
 
+from quirket.rf.outside import Notes
+
 FOLDER = "tests"
 _UNSET = object()
 MAX_POINTS = 2000  # of one curve in a result: what a screen can show
@@ -170,11 +172,20 @@ class Board:
     """The board after a run under a bench: its signals, and its RF behaviour in the state it
     had at a time of the run."""
 
-    def __init__(self, project, circuit, result):
+    def __init__(self, project, circuit, result, notes=None):
         self.project = project
         self.circuit = circuit
         self.result = result
         self.bench = getattr(project, "bench", None)
+        # S-parameter data used outside its range: the test's notes, gathered over its runs
+        self.notes = Notes() if notes is None else notes
+        # whether the run had an RF side, read now: a frequency-domain analysis of the circuit
+        # sets it up again without one (Circuit._setup), and the next call must still know
+        self._rf_side = bool(getattr(circuit, "_rf_elements", None))
+        self._note_held()
+
+    def _note_held(self) -> None:
+        self.notes.add_held(self.circuit)
 
     def node(self, net: str) -> str:
         """The circuit's name for a net of the board (``board/NET`` in a system)."""
@@ -223,18 +234,32 @@ class Board:
 
     def sparams(self, freqs, ports, at=None, z0=50.0):
         """S-parameters between nets, with every switch and amplifier in the state it has at
-        time ``at`` (default: :meth:`settled`). A Network: ``.f``, ``.s[k, i, j]``."""
+        time ``at`` (default: :meth:`settled`). A Network: ``.f``, ``.s[k, i, j]``.
+
+        A part whose S-parameter data stops short of ``freqs`` holds its edge values there
+        when its policy is "hold" (``[rf] outside``, the project default): ``.unknown`` then
+        marks the entries that depend on it, and the test's warnings say so."""
+        from quirket.rf import outside
+
+        freqs = np.atleast_1d(np.asarray(freqs, dtype=float))
+        # parts whose data a sweep leaves, held at their edge values: flag what depends on them
+        tol = outside.UNKNOWN_TOL_DB if outside.holds_within(self.circuit, freqs) else None
+        net = self._sparams(freqs, ports, at, z0, tol)
+        self._note_held()
+        name = getattr(self.bench, "name", "") if self.bench is not None else ""
+        self.notes.add_flags(net, ports, f" under bench {name}" if name else "")
+        return net
+
+    def _sparams(self, freqs, ports, at, z0, tol):
         from quirket.rf.envelope import Probe, _stateful
 
         at = self.settled() if at is None else float(at)
         if not 0 <= at <= self.result.stop:
             raise ValueError(f"at = {at:g} s is outside the run (0 to {self.result.stop:g} s)")
-        if getattr(self.circuit, "engine", None) is not None and not getattr(
-                self.circuit, "_rf_elements", None):
+        if getattr(self.circuit, "engine", None) is not None and not self._rf_side:
             # no RF side: linearise the run itself at ``at`` (switches, drivers, transistors)
-            return self.circuit.sparams(np.atleast_1d(np.asarray(freqs, dtype=float)),
-                                        [self.node(p) for p in ports], z0=z0, at=at,
-                                        result=self.result)
+            return self.circuit.sparams(freqs, [self.node(p) for p in ports], z0=z0, at=at,
+                                        result=self.result, unknown_tol_db=tol)
         blocks = _stateful(self.circuit)
         probe = Probe(self.result, at)
         kept = {b.name: b.__dict__.get("rf_initial", _UNSET) for b in blocks}
@@ -242,8 +267,8 @@ class Board:
         try:
             for b in blocks:
                 b.rf_initial = states[b.name]
-            return self.circuit.sparams(np.atleast_1d(np.asarray(freqs, dtype=float)),
-                                        [self.node(p) for p in ports], z0=z0)
+            return self.circuit.sparams(freqs, [self.node(p) for p in ports], z0=z0,
+                                        unknown_tol_db=tol)
         finally:
             for b in blocks:
                 if kept[b.name] is _UNSET:
@@ -330,6 +355,7 @@ class Test:
         self.items: list[dict] = []
         self.files: list[str] = []
         self.warnings: list[str] = []
+        self.data_notes = Notes()  # S-parameter data used outside its range, over all runs
 
     # running
     def benches(self) -> list[str]:
@@ -363,7 +389,7 @@ class Test:
                 (self.out / "layout.json").write_text(json.dumps(lay))
                 self.files.append("layout.json")
         self.warnings += [w for w in copper_warnings(pr) if w not in self.warnings]
-        return Board(pr, circuit, r)
+        return Board(pr, circuit, r, self.data_notes)
 
     # reporting
     def number(self, name: str, value, unit: str = "") -> None:
@@ -411,6 +437,8 @@ class Test:
     def summary(self) -> dict:
         checks = [i["ok"] for i in self.items if i["kind"] == "check"]
         return {"results": self.items, "bench": self.bench or None, "copper_warnings": self.warnings,
+                **({"data_warnings": self.data_notes.messages(),
+                    "data_outside": self.data_notes.to_dict()} if self.data_notes.parts else {}),
                 **({"pass": all(checks)} if checks else {})}
 
 
