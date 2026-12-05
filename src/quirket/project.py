@@ -235,7 +235,8 @@ def project_block_rules(root: Path, table: dict, params: dict, jumpers=()) -> li
       the file's header states ("PORT-1= PIN 4"), else port k on pin k. A two-port
       amplifier takes ``bias = { pin = "8", idd = 0.06, v_on = 4.5, v_off = 2.0 }``: its gain
       follows the DC on that pin (which may be its RF output, fed through a bias choke) and it
-      draws ``idd`` there (:class:`~quirket.rf.RFAmp`); ``net = "+5V"`` instead of ``pin``
+      draws ``idd`` there, at ``v_idd`` (the sheet's operating VDD) with an optional slope
+      ``didd_dv`` and ``tc_idd`` (:class:`~quirket.rf.RFAmp`); ``net = "+5V"`` instead of ``pin``
       when the data already holds the bias network (an eval board's choke) and the board's
       rail feeds it;
     - ``U5 = { hdl = { top = "rx_top", sources = ["rtl/*.sv"] }, io = {...}, pins = {...} }``:

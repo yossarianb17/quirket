@@ -124,6 +124,12 @@ class Builder:
                                      en=self._n(en) if en is not None else None, v_on=v_on,
                                      v_off=v_off, i_limit=i_limit))
 
+    def iv_load(self, a, k, v, i, name=None):
+        """A load drawing ``i(v)`` from ``a`` to ``k``: rows ``(v, i)``, linear between them and
+        past both ends (:class:`~quirket.core.elements.IVLoad`)."""
+        return self._add(E.IVLoad(name or self._name("B"), self._n(a), self._n(k),
+                                  E.IVTable(v, i)))
+
     def diode(self, a, k, i_s=1e-14, n=1.0, cj=0.0, name=None):
         return self._add(E.Diode(name or self._name("D"), self._n(a), self._n(k), i_s, n, cj))
 
