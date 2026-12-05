@@ -305,11 +305,25 @@ class Workspace:
         return relative(p, self.root)
 
     def add_board(self, source, name: str | None = None) -> dict:
-        """Import a board: a project folder or quirket.toml, a .kicad_pro, a .net, or a
-        Touchstone file. Creates the system file if the folder has none."""
+        """Import a board: a project folder or quirket.toml, a .kicad_pro, a .net, a
+        Touchstone file, or a Python board (``file.py:function`` or ``module:function``,
+        called as ``function(circuit, **params) -> ports``; nothing is run here). Creates the
+        system file if the folder has none."""
         if self.kind() == "project":
             raise ValueError(f"{self.path} describes one board. Open or create a workspace "
                              "folder to combine boards (each board keeps its own folder).")
+        py = _python_board(source)
+        if py is not None:
+            where, fn = py
+            if where.endswith(".py"):
+                f = Path(where).expanduser()
+                f = (f if f.is_absolute() else self.root / f).resolve()
+                if not f.is_file():
+                    raise ValueError(f"{f} does not exist")
+                entry, stem = {"block": f"{self._rel(f)}:{fn}"}, fn
+            else:
+                entry, stem = {"block": f"{where}:{fn}"}, fn
+            return self._add_entry(entry, name or stem)
         src = Path(source).expanduser().resolve()
         if src.is_dir():
             if (src / "quirket.toml").exists():
@@ -341,10 +355,15 @@ class Workspace:
         elif re.fullmatch(r"\.s\d+p", suf):
             entry = {"touchstone": self._rel(src)}
         else:
-            raise ValueError(f"{src.name}: expected a project folder, quirket.toml, .kicad_pro, .net or .sNp")
+            raise ValueError(f"{src.name}: expected a project folder, quirket.toml, .kicad_pro, .net, "
+                             ".sNp, or file.py:function / module:function for a Python board")
+        return self._add_entry(entry, name or (src.parent.name if src.name in ("quirket.toml",) else src.stem))
+
+    def _add_entry(self, entry: dict, name: str) -> dict:
+        """A ``[[board]]`` table for ``entry``, under ``name`` made unique and valid."""
         cfg = self.config()
         used = {b["name"] for b in cfg.get("board", [])}
-        base = re.sub(r"[^A-Za-z0-9_]", "_", name or (src.parent.name if src.name in ("quirket.toml",) else src.stem))
+        base = re.sub(r"[^A-Za-z0-9_]", "_", name)
         base = base if _NAME.match(base) else "b_" + base
         nm, k = base, 2
         while nm in used:
@@ -739,6 +758,19 @@ class Workspace:
             raise ValueError(f"{file} does not exist")
         f.write_text(code, encoding="utf-8")
         return {"file": self._rel(f)}
+
+
+def _python_board(source) -> tuple[str, str] | None:
+    """``(file or module, function)`` when ``source`` names a Python board, else None (a path:
+    a Windows drive letter is not a module)."""
+    where, sep, fn = str(source).rpartition(":")
+    if not sep or not re.fullmatch(r"[A-Za-z_]\w*", fn):
+        return None
+    if where.endswith(".py"):
+        return where, fn
+    if re.fullmatch(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)*", where) and len(where) > 1:
+        return where, fn
+    return None
 
 
 def _check_keys(ref, keys, blocks):

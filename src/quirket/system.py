@@ -14,7 +14,8 @@ Decision: vault/Milestones/M7-app/Decisions/App - system.md. Example::
     project = "../../boards/rs422_uart_revC"
     fixtures = ["arduino_mega"]     # keep only these fixture types (links replace the rest)
 
-    [[board]]                       # a Python board: module:function(circuit, **params) -> ports
+    [[board]]                       # a Python board: function(circuit, **params) -> ports,
+                                    # as module:function or file.py:function (beside this file)
     name = "far1"
     block = "quirket.boards.rs422_far:far_end"
     params = { channel = 1 }
@@ -162,7 +163,9 @@ class System:
             return c, ports, info
         if "block" in spec:
             c = Circuit(name)
-            ports = load_module_attr(spec["block"], self.root)(c, **spec.get("params", {}))
+            from quirket.project import load_block_class  # file.py:function or module:function
+
+            ports = load_block_class(self.root, spec["block"])(c, **spec.get("params", {}))
             info["kind"], info["source"] = "python", spec["block"]
             return c, ports, info
         if "touchstone" in spec:

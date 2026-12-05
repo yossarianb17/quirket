@@ -39,15 +39,16 @@ that grow the tools and block library.
 | I | [[App - components]], [[App - RF board import]], [[App - test benches]], [[App - outside board trial]], [[App - part types and confidence]] | tests | pytest |
 
 ## Design today
-- Workflow, answers, technology: [[App - plan]]
+- Workflow, technology: [[App - plan]]
 - Systems, links, hierarchy: [[App - system]]
 - Stage A gate (A2 failed as written; A2b accepted by Sam): [[App - stage A gate]]
 - App page, actions, files it writes: [[App - shell]]
 - Tests, runs, results: [[App - tests and results]]
 - Verify (ngspice, CSV, Touchstone) and Compare: [[App - verification]]
-- Settings forms, raw TOML, undo, cancel, UX pass: [[App - editing and UX]]
+- Forms, raw TOML, undo, cancel, UX: [[App - editing and UX]]
 - Part models in [blocks], BER test, run report: [[App - parts and results]]
 - Copper views: [[App - layout views]]; [[App - project code and trust]], [[App - user tests]]
+- Agents: [[App - agent server]]
 
 ## Open items
 - [x] Sam accepted A2b (1e-5 V) as the stage A voltage check (2026-12-02)

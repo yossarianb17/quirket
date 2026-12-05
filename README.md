@@ -30,6 +30,21 @@ quirket test my_board                        # list the project's own tests (tes
 quirket test my_board claims --set limit=3   # run one, print its numbers and checks
 ```
 
+### Agents (MCP)
+
+`quirket mcp` serves Quirket to any agent over the Model Context Protocol (standard input and
+output): import boards, describe a project's parts and models, list and run its tests, read
+runs and `.qres` results. Add it to the agent's MCP settings as the command `quirket` with the
+argument `mcp`, for example:
+
+```json
+{"mcpServers": {"quirket": {"command": "quirket", "args": ["mcp"]}}}
+```
+
+The server's `guide` tool explains projects, tests and result files
+(`src/quirket/agent_guide.md`, plus reference topics made from the code's docstrings). A
+project's own Python runs only in folders the user has trusted: `quirket trust FOLDER`.
+
 ### RF and microwave (M6 stage A: frequency domain)
 
 ```python
