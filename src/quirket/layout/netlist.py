@@ -56,6 +56,9 @@ class LayoutOptions:
     mutual C and L (`quirket.layout.coupling`) when their edge gap is at most ``couple_gap`` mm
     (default three times the trace's height over its nearest plane). ``vias``: signal vias as
     barrel R and L with pad capacitance (`quirket.layout.via`) instead of ideal joins.
+    ``plane_ac``: the power nets' planes also as cavities over their ``plane_ref`` plane in AC
+    (`quirket.layout.cavity`: plane capacitance, spreading inductance, resonances), on a grid
+    of ``plane_ac_cell`` mm; DC and transient keep the DC network.
     """
 
     nets: list[str] | str = field(default_factory=list)
@@ -67,13 +70,16 @@ class LayoutOptions:
     coupling: bool = False
     vias: bool = False
     couple_gap: float | None = None  # mm; default 3 times the trace's height over its plane
+    plane_ac: bool = False
+    plane_ref: str = "GND"
+    plane_ac_cell: float = 1.0
 
     @classmethod
     def from_config(cls, cfg: dict | None) -> LayoutOptions | None:
         if not cfg:
             return None
         known = {"nets", "cell_delay", "z_tol", "enabled", "power", "plane_cell",
-                 "coupling", "couple_gap", "vias"}
+                 "coupling", "couple_gap", "vias", "plane_ac", "plane_ref", "plane_ac_cell"}
         bad = set(cfg) - known
         if bad:
             raise ValueError(f"[layout]: unknown keys {sorted(bad)}; known: {sorted(known)}")
@@ -81,7 +87,10 @@ class LayoutOptions:
                   z_tol=float(cfg.get("z_tol", 0.05)), enabled=bool(cfg.get("enabled", True)),
                   power=cfg.get("power", []), plane_cell=float(cfg.get("plane_cell", 0.1)),
                   coupling=bool(cfg.get("coupling", False)), vias=bool(cfg.get("vias", False)),
-                  couple_gap=None if cfg.get("couple_gap") is None else float(cfg["couple_gap"]))
+                  couple_gap=None if cfg.get("couple_gap") is None else float(cfg["couple_gap"]),
+                  plane_ac=bool(cfg.get("plane_ac", False)),
+                  plane_ref=str(cfg.get("plane_ref", "GND")),
+                  plane_ac_cell=float(cfg.get("plane_ac_cell", 1.0)))
         if not out.enabled or not (out.nets or out.power):
             return None
         return out
@@ -579,6 +588,7 @@ class LayoutReport:
     clusters: list = field(default_factory=list)  # coupled stretches (stage D)
     findings: list = field(default_factory=list)  # return-path findings (stage D)
     unfilled: list = field(default_factory=list)  # zones the PCB file has not filled
+    cavities: dict = field(default_factory=dict)  # net -> PlaneCavity ([layout] plane_ac)
 
     def warnings(self) -> list[str]:
         """What a result on this copper should say: zones missing from the file, nets the
@@ -710,7 +720,16 @@ def apply_layout(circuit, rows, nl: Netlist, pcb, chosen: list[str],
             _base, pp = blk._nets[pname].split(SEP, 1)
             ref, pin = pp.split(".", 1)
             blk._nets[pname] = pm.pin_nodes.get((ref, pin), q)
-        circuit.add(ResistorNetwork(f"plane:{q}", pm))
+        if opts.plane_ac:
+            from quirket.layout.cavity import PlaneNetwork, extract_cavity
+
+            cav = extract_cavity(pcb, st, g, q, pins, home, ref_net=opts.plane_ref,
+                                 h=opts.plane_ac_cell)
+            pm.notes += [f"AC: {n}" for n in cav.notes]
+            report.cavities[q] = cav
+            circuit.add(PlaneNetwork(f"plane:{q}", pm, cav, opts.plane_ref))
+        else:
+            circuit.add(ResistorNetwork(f"plane:{q}", pm))
         report.power[q] = pm
 
     ready = {}

@@ -125,6 +125,12 @@ class _System:
     cell_to: np.ndarray  # cell -> system node
     cells: np.ndarray  # per cell: x, y, w, h (mm)
     cell_layer: list[str]  # per cell
+    # every conductance of G: system nodes, siemens, and the cell (a end) for a plane link
+    # (-1 for a track); the AC plane model (`quirket.layout.cavity`) adds L and C to them
+    edge_a: np.ndarray = None
+    edge_b: np.ndarray = None
+    edge_g: np.ndarray = None
+    edge_cell: np.ndarray = None
 
 
 def extract_power(pcb, st, graph, net: str, pins: list[tuple[str, str]],
@@ -309,8 +315,9 @@ def _assemble(pcb, st, graph, net, pins, home, h) -> _System:
     ea = np.concatenate([np.array(rows, int), ca])
     eb = np.concatenate([np.array(cols, int), cb])
     eg = np.concatenate([np.array(vals, float), cg])
+    ec = np.concatenate([np.full(len(rows), -1, int), raw_a])
     m = ea != eb
-    ea, eb, eg = ea[m], eb[m], eg[m]
+    ea, eb, eg, ec = ea[m], eb[m], eg[m], ec[m]
     rows = np.concatenate([ea, eb, ea, eb])
     cols = np.concatenate([ea, eb, eb, ea])
     vals = np.concatenate([eg, eg, -eg, -eg])
@@ -327,7 +334,7 @@ def _assemble(pcb, st, graph, net, pins, home, h) -> _System:
         notes.append(f"not connected in copper: {pieces} pieces (each reduced on its own)")
     cells = np.concatenate(geo) if geo else np.zeros((0, 4))
     return _System(G, ports, port_name, keep, pin_nodes, notes, n_cells, cell_to, cells,
-                   geo_layer)
+                   geo_layer, ea, eb, eg, ec)
 
 
 _MAP_CACHE: dict = {}

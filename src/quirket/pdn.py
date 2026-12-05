@@ -8,10 +8,13 @@ decoupling capacitor with its ESR and ESL as the parts give them) and returns
 ``v_rail x ripple / i_step``. A report lists the bands above target and the anti-resonance
 peaks (local maxima of |Z|), the usual places a decap bank fails.
 
-Not modelled here: spreading inductance of planes and vias (give them as elements, or use
-the board copper from :mod:`quirket.layout`), the regulator's control-loop bandwidth beyond
-what its block models, and the load's own current spectrum (run a transient with a current
-step for that).
+Planes: with ``[layout] power = [...]`` and ``plane_ac = true`` a power net's plane is a cavity
+over its reference plane in AC (:mod:`quirket.layout.cavity`), so the impedance at a rail
+includes the plane's capacitance, its spreading inductance between pins and its resonances;
+``plane_resonances(circuit, net)`` lists the plane's own modes. Not modelled here: via barrel
+inductance on power nets (vias join layers ideally), the regulator's control-loop bandwidth
+beyond what its block models, and the load's own current spectrum (run a transient with a
+current step for that).
 Decision: vault/Milestones/M8-mixed-signal/Decisions/PDN - impedance.md.
 """
 
@@ -88,6 +91,18 @@ class PDNReport:
                 if m[k] >= min_ratio * max(lo_l, lo_r):
                     out.append((float(self.f[k]), float(m[k])))
         return out
+
+
+def plane_resonances(circuit, net: str, count: int = 6) -> list[float]:
+    """The lowest ``count`` cavity modes (Hz) of ``net``'s plane in a circuit built with
+    ``[layout] plane_ac = true`` (ports open, no loss)."""
+    from quirket.layout.cavity import PlaneNetwork
+
+    for blk in circuit.blocks.values():
+        if isinstance(blk, PlaneNetwork) and blk.cavity.net == net:
+            return [float(x) for x in blk.cavity.resonances(count)]
+    raise ValueError(f"no plane model of {net!r} in this circuit (set [layout] power to "
+                     "include it and plane_ac = true)")
 
 
 def impedance(circuit, rail: str, freqs, ref: str = "GND", target: float | None = None,
