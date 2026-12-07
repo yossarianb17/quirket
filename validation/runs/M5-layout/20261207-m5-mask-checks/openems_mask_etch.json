@@ -1,0 +1,184 @@
+{
+ "openems": "from source, thliebig/openEMS-Project",
+ "f_band_hz": [
+  500000000.0,
+  2000000000.0
+ ],
+ "stackup_mm": {
+  "h": 0.1,
+  "t": 0.035,
+  "er": 4.2,
+  "mask": 0.02,
+  "er_mask": 3.8
+ },
+ "cases": {
+  "single, conformal mask": {
+   "w_mm": 0.1647,
+   "gap_mm": null,
+   "mask_fill": 0.0,
+   "etch": 0.0,
+   "mode": "single",
+   "coarse": {
+    "z0": 48.97431057341661,
+    "z0_spread": 0.7635413271487792,
+    "delay_s_per_m": 6.113535810365216e-09,
+    "cells": 406221,
+    "seconds": 70.6,
+    "hmin_um": 4.0
+   },
+   "fine": {
+    "z0": 48.91908850931189,
+    "z0_spread": 0.8916724830673317,
+    "delay_s_per_m": 6.112027887845057e-09,
+    "cells": 873747,
+    "seconds": 312.6,
+    "hmin_um": 2.5
+   },
+   "mesh_change_z0": 0.0011275720568222347
+  },
+  "single, filled mask": {
+   "w_mm": 0.1647,
+   "gap_mm": null,
+   "mask_fill": 1.0,
+   "etch": 0.0,
+   "mode": "single",
+   "coarse": {
+    "z0": 47.77635759293304,
+    "z0_spread": 0.4129563653010493,
+    "delay_s_per_m": 6.265216244598921e-09,
+    "cells": 397578,
+    "seconds": 62.0,
+    "hmin_um": 4.0
+   },
+   "fine": {
+    "z0": 47.536175994715066,
+    "z0_spread": 0.8546489381621498,
+    "delay_s_per_m": 6.289571700050113e-09,
+    "cells": 861084,
+    "seconds": 201.0,
+    "hmin_um": 2.5
+   },
+   "mesh_change_z0": 0.005027206139580187
+  },
+  "single, etch 0.5, no mask": {
+   "w_mm": 0.1647,
+   "gap_mm": null,
+   "mask_fill": null,
+   "etch": 0.5,
+   "mode": "single",
+   "coarse": {
+    "z0": 53.15377263793862,
+    "z0_spread": 1.0884813982593826,
+    "delay_s_per_m": 5.823445481082614e-09,
+    "cells": 354564,
+    "seconds": 228.1,
+    "hmin_um": 4.0
+   },
+   "fine": {
+    "z0": 53.108342338109274,
+    "z0_spread": 0.9500457372061888,
+    "delay_s_per_m": 5.821557296691281e-09,
+    "cells": 760182,
+    "seconds": 213.3,
+    "hmin_um": 2.5
+   },
+   "mesh_change_z0": 0.0008546956796237071
+  },
+  "pair, conformal mask: odd": {
+   "w_mm": 0.1011,
+   "gap_mm": 0.1,
+   "mask_fill": 0.0,
+   "etch": 0.0,
+   "mode": "odd",
+   "coarse": {
+    "z0": 45.64500094868229,
+    "z0_spread": 0.9189983539872131,
+    "delay_s_per_m": 5.728495810739163e-09,
+    "cells": 510138,
+    "seconds": 81.3,
+    "hmin_um": 4.0
+   },
+   "fine": {
+    "z0": 45.86193898774145,
+    "z0_spread": 1.0024891676318646,
+    "delay_s_per_m": 5.724789744841674e-09,
+    "cells": 1067913,
+    "seconds": 273.1,
+    "hmin_um": 2.5
+   },
+   "mesh_change_z0": 0.004752722851360414
+  },
+  "pair, conformal mask: even": {
+   "w_mm": 0.1011,
+   "gap_mm": 0.1,
+   "mask_fill": 0.0,
+   "etch": 0.0,
+   "mode": "even",
+   "coarse": {
+    "z0": 72.90403431960341,
+    "z0_spread": 1.904366204895112,
+    "delay_s_per_m": 6.165627860247644e-09,
+    "cells": 510138,
+    "seconds": 75.2,
+    "hmin_um": 4.0
+   },
+   "fine": {
+    "z0": 72.94840260638767,
+    "z0_spread": 1.9648447049703464,
+    "delay_s_per_m": 6.1623612906922984e-09,
+    "cells": 1067913,
+    "seconds": 279.9,
+    "hmin_um": 2.5
+   },
+   "mesh_change_z0": 0.0006085847950438872
+  },
+  "pair, filled mask: odd": {
+   "w_mm": 0.1011,
+   "gap_mm": 0.1,
+   "mask_fill": 1.0,
+   "etch": 0.0,
+   "mode": "odd",
+   "coarse": {
+    "z0": 43.1986296574534,
+    "z0_spread": 0.6108862288775754,
+    "delay_s_per_m": 6.056494122437726e-09,
+    "cells": 499284,
+    "seconds": 79.0,
+    "hmin_um": 4.0
+   },
+   "fine": {
+    "z0": 43.460112208613296,
+    "z0_spread": 0.9184990046026797,
+    "delay_s_per_m": 6.041121314527963e-09,
+    "cells": 1052436,
+    "seconds": 249.7,
+    "hmin_um": 2.5
+   },
+   "mesh_change_z0": 0.006053028839880792
+  },
+  "pair, etch 0.5 and conformal mask: odd": {
+   "w_mm": 0.1011,
+   "gap_mm": 0.1,
+   "mask_fill": 0.0,
+   "etch": 0.5,
+   "mode": "odd",
+   "coarse": {
+    "z0": 48.54955663981053,
+    "z0_spread": 1.0617289938832286,
+    "delay_s_per_m": 5.871270241469363e-09,
+    "cells": 557373,
+    "seconds": 322.5,
+    "hmin_um": 4.0
+   },
+   "fine": {
+    "z0": 48.77862341446862,
+    "z0_spread": 1.1322408697533106,
+    "delay_s_per_m": 5.855211362970101e-09,
+    "cells": 1178865,
+    "seconds": 299.2,
+    "hmin_um": 2.5
+   },
+   "mesh_change_z0": 0.004718205283676058
+  }
+ }
+}

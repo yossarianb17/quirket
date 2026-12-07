@@ -17,7 +17,8 @@ Run with openEMS's own Python (built from source into /opt/openEMS):
 
     /opt/openEMS/venv/bin/python validation/benches/openems_mask_etch.py OUT.json
 
-`validation/m5_mask_checks.py` compares OUT.json with the 2D solver.
+`tests/test_mask_etch.py::test_against_openems` compares the recorded result
+(validation/runs/M5-layout/20261207-m5-mask-checks/openems_mask_etch.json) with the 2D solver, 3 %.
 """
 
 from __future__ import annotations

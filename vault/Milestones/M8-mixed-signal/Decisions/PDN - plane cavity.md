@@ -1,5 +1,28 @@
 # Decisions: PDN / plane cavity from the layout
 
+## 2026-12-07: Power-net tracks and vias carry their inductance in AC (mounting inductance)
+
+- **What:** With `plane_ac`, `extract_cavity(..., inductance=True)` (the default; `[layout]
+  power_inductance = false` keeps the earlier model): each track of the power net carries its
+  inductance over the reference plane the 2D solver finds (`plane.track_inductance`: the
+  cross-section's L per metre times length; a flat bar's partial self inductance, Grover,
+  with no plane), and each via is split into a node per copper layer it crosses, joined by
+  its barrel R and L between the layers' mid-planes (`plane.split_vias`; Johnson and Graham).
+  Tracks, pads and zones join a via on their own layer. DC and transient keep the DC model.
+- **Why:** Issue #65 from the PCB trial: power tracks were resistive and vias ideal, so a
+  decap 18.7 mm from a pin looked the same as one 3 mm away. Line inductance from the same
+  solver the signal traces use keeps one path for any stackup.
+- **Evidence:** `tests/test_pdn_mounting.py`: L at a pin (cap pad shorted) at 1, 3, 10 and
+  20 mm of 0.3 mm track over a plane 0.2 mm down is linear in distance, +1.0 % from
+  Hammerstad and Jensen's microstrip in air (3 % stated); the assembled R-L network in ngspice
+  AC within 1e-6; a via's barrel adds to the loop.
+- **Not yet:** the via barrel L is Johnson and Graham's closed form, not gated against a field
+  solve (an openEMS via-loop bench would do it); mutual inductance between a pair of power
+  vias or between a power track and its neighbours; current crowding in the pad.
+- **Who decided:** Sam asked for the issues fixed ("send it"); design Claude, confirmed: no.
+- **Supersedes:** none (adds to the entry below; its "not yet" on via barrel L is closed
+  except for the gate)
+
 ## 2026-12-05: Power planes as cavities in AC, from the DC plane grid
 
 - **What:** `quirket.layout.cavity`: the DC grid of a power net (`plane._assemble`, now
