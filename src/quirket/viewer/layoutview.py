@@ -34,7 +34,7 @@ def project_root_of(pcb_source: str | None) -> Path | None:
 
 
 def _stackup_key(st) -> str:  # the same key as quirket.project.Project._line_cache
-    return repr([(x.name, x.kind, x.t, x.er, x.tan_d) for x in st.layers])
+    return st.key()
 
 
 def _cache_file(root: Path) -> Path:

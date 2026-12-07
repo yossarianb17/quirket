@@ -11,8 +11,9 @@ peaks (local maxima of |Z|), the usual places a decap bank fails.
 Planes: with ``[layout] power = [...]`` and ``plane_ac = true`` a power net's plane is a cavity
 over its reference plane in AC (:mod:`quirket.layout.cavity`), so the impedance at a rail
 includes the plane's capacitance, its spreading inductance between pins and its resonances;
-``plane_resonances(circuit, net)`` lists the plane's own modes. Not modelled here: via barrel
-inductance on power nets (vias join layers ideally), the regulator's control-loop bandwidth
+``plane_resonances(circuit, net)`` lists the plane's own modes. The power nets' tracks and vias
+carry their inductance there too (``[layout] power_inductance``, default on), so the distance
+from a decoupling capacitor to a pin shows. Not modelled here: the regulator's control-loop bandwidth
 beyond what its block models, and the load's own current spectrum (run a transient with a
 current step for that).
 Decision: vault/Milestones/M8-mixed-signal/Decisions/PDN - impedance.md.

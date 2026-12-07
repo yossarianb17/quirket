@@ -5,8 +5,9 @@ island's bounding box) whose centres lie in the fill;
 neighbouring cells are joined by the sheet conductance t / rho. A pad or via touching the island
 ties every cell centre inside its copper together with its own node, or the nearest cell when
 none is inside (small vias, thermal-relief pads that reach the fill by spokes). Tracks are
-rho L / (w t) between their ends. Vias are ideal joins between layers here (their barrel R and L
-come in stage D).
+rho L / (w t) between their ends. Vias are ideal joins between layers here; the AC plane model
+(``inductance``, :mod:`quirket.layout.cavity`) splits them by layer with their barrel R and L
+and gives each track its inductance over the reference plane.
 
 The whole network is reduced (Kron) to the nodes that carry netlist pins: an exact DC
 equivalent as resistors between every pair of pins. That keeps the circuit small however fine
@@ -17,6 +18,7 @@ Decision: vault/Milestones/M5-layout/Decisions/Layout - power nets.md.
 
 from __future__ import annotations
 
+import itertools
 import math
 from dataclasses import dataclass, field
 
@@ -131,6 +133,79 @@ class _System:
     edge_b: np.ndarray = None
     edge_g: np.ndarray = None
     edge_cell: np.ndarray = None
+    edge_l: np.ndarray = None  # H of each track or via edge (``inductance``), 0 for the rest
+
+
+def track_inductance(pcb, st, seg, cache: dict | None = None) -> float:
+    """H of one track: its line inductance over the reference plane the 2D solver finds
+    (:func:`quirket.layout.stackup.line_params`) times its length; with no plane, the partial
+    self inductance of a flat bar (Grover: 2e-7 l (ln(2 l / (w + t)) + 1/2 + 0.2235 (w + t) / l))."""
+    from quirket.layout.stackup import cross_section, line_params
+
+    length = seg.length * 1e-3
+    if length <= 0:
+        return 0.0
+    xs = cross_section(pcb, st, seg)
+    lp = line_params(st, xs, cache) if xs.kind != "none" else None
+    if lp is not None:
+        return lp.l * length
+    wt = (seg.width + st.copper(seg.layer).t) * 1e-3
+    return 2e-7 * length * (math.log(2 * length / wt) + 0.5 + 0.2235 * wt / length)
+
+
+def split_vias(pcb, st, graph):
+    """A copy of ``graph`` with each via a node per copper layer it crosses
+    (``via3@In1.Cu``), joined layer to layer by its barrel: (node, node, ohm, H) edges from
+    :func:`quirket.layout.via.via_resistance` and ``via_inductance`` (Johnson and Graham) over
+    the distance between the layers' mid-planes. Tracks, pads and zones join a via on their
+    own layer (a through-hole pad on the via's top-most layer it shares)."""
+    import copy
+
+    from quirket.layout.graph import Node
+    from quirket.layout.via import via_inductance, via_resistance
+
+    cu = st.copper_names()
+    vias = [v for v in pcb.vias if v.net == graph.net]
+    g = copy.copy(graph)
+    g.nodes = dict(graph.nodes)
+    edges: list[tuple[str, str, float, float]] = []
+    span: dict[str, list[str]] = {}
+    for vid, n in graph.nodes.items():
+        if n.kind != "via":
+            continue
+        idx = sorted(cu.index(x) for x in n.layers if x in cu)
+        if not idx:
+            continue
+        layers = cu[idx[0]: idx[-1] + 1]
+        span[vid] = layers
+        del g.nodes[vid]
+        for x in layers:
+            g.nodes[f"{vid}@{x}"] = Node(f"{vid}@{x}", "via", n.x, n.y, (x,))
+        v = vias[int(vid[3:])]
+        for a, b in itertools.pairwise(layers):
+            la, lb = st.copper(a), st.copper(b)
+            hh = abs((lb.z_top + lb.z_bot) / 2 - (la.z_top + la.z_bot) / 2)
+            edges.append((f"{vid}@{a}", f"{vid}@{b}", via_resistance(hh, v.drill),
+                          via_inductance(hh, v.drill)))
+
+    def at(vid, other):
+        layers = span[vid]
+        o = graph.nodes[other]
+        hit = [x for x in layers if x in o.layers]
+        return f"{vid}@{hit[0] if hit else layers[0]}"
+
+    g.links = []
+    for a, b in graph.links:
+        if a in span and b in span:
+            g.links.append((at(a, b), at(b, a)))
+        elif a in span:
+            g.links.append((at(a, b), b))
+        elif b in span:
+            g.links.append((a, at(b, a)))
+        else:
+            g.links.append((a, b))
+    g.via_edges = edges
+    return g
 
 
 def extract_power(pcb, st, graph, net: str, pins: list[tuple[str, str]],
@@ -160,7 +235,12 @@ def extract_power(pcb, st, graph, net: str, pins: list[tuple[str, str]],
     return PowerModel(net, sy.pin_nodes, resistors, sy.notes, sy.n_cells)
 
 
-def _assemble(pcb, st, graph, net, pins, home, h) -> _System:
+def _assemble(pcb, st, graph, net, pins, home, h, inductance: bool = False,
+              cache: dict | None = None) -> _System:
+    """The full network. ``inductance``: vias split by layer with their barrels
+    (:func:`split_vias`), and each track and via edge's inductance in ``edge_l``."""
+    if inductance and st.layers:
+        graph = split_vias(pcb, st, graph)
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
 
@@ -178,9 +258,14 @@ def _assemble(pcb, st, graph, net, pins, home, h) -> _System:
             uf.union(a, b)
 
     seg_edges: list[tuple[str, str, float]] = []  # (node, node, conductance)
+    seg_l: list[float] = []  # H, with ``inductance``
     for s in graph.segments:
         t = st.copper(s.layer).t if st.layers else 0.035
         seg_edges.append((s.a, s.b, s.width * t * 1e-3 / (RHO_CU * s.length)))
+        seg_l.append(track_inductance(pcb, st, s, cache) if inductance and st.layers else 0.0)
+    for a, b, r, ind in getattr(graph, "via_edges", ()):
+        seg_edges.append((a, b, 1.0 / r))
+        seg_l.append(ind)
 
     # Zone islands as grids: cell edges as integer arrays, cells tied to pads and vias.
     pads = {f"{p.ref}.{p.number}": p for f in pcb.footprints.values() for p in f.pads
@@ -235,7 +320,7 @@ def _assemble(pcb, st, graph, net, pins, home, h) -> _System:
                 hit = near[[_in_pad(p, cx[i], cy[i]) for i in near]] if p is not None and \
                     len(near) else np.array([], int)
             else:
-                v = vias[int(node[3:])]
+                v = vias[int(node[3:].split("@")[0])]
                 hit = np.flatnonzero(np.hypot(cx - v.x, cy - v.y) <= v.size / 2)
             if len(hit):
                 edge_cells.update(n_cells + int(i) for i in hit)
@@ -316,8 +401,9 @@ def _assemble(pcb, st, graph, net, pins, home, h) -> _System:
     eb = np.concatenate([np.array(cols, int), cb])
     eg = np.concatenate([np.array(vals, float), cg])
     ec = np.concatenate([np.full(len(rows), -1, int), raw_a])
+    el = np.concatenate([np.array(seg_l, float), np.zeros(len(cg))])
     m = ea != eb
-    ea, eb, eg, ec = ea[m], eb[m], eg[m], ec[m]
+    ea, eb, eg, ec, el = ea[m], eb[m], eg[m], ec[m], el[m]
     rows = np.concatenate([ea, eb, ea, eb])
     cols = np.concatenate([ea, eb, eb, ea])
     vals = np.concatenate([eg, eg, -eg, -eg])
@@ -334,7 +420,7 @@ def _assemble(pcb, st, graph, net, pins, home, h) -> _System:
         notes.append(f"not connected in copper: {pieces} pieces (each reduced on its own)")
     cells = np.concatenate(geo) if geo else np.zeros((0, 4))
     return _System(G, ports, port_name, keep, pin_nodes, notes, n_cells, cell_to, cells,
-                   geo_layer, ea, eb, eg, ec)
+                   geo_layer, ea, eb, eg, ec, el)
 
 
 _MAP_CACHE: dict = {}

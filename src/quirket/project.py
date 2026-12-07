@@ -622,8 +622,7 @@ class Project:
 
         from quirket.layout.stackup import LineParams, Stackup
 
-        self._stackup_key = repr([(x.name, x.kind, x.t, x.er, x.tan_d)
-                                  for x in Stackup.from_pcb(pcb).layers])
+        self._stackup_key = Stackup.from_pcb(pcb).key()
         try:
             d = json.loads(self._line_cache_path().read_text())
         except (OSError, ValueError):
@@ -682,11 +681,19 @@ class Project:
         from quirket.io.kicad_pcb import read_pcb
 
         pcb = read_pcb(pcb_path)
-        if opts.stackup:  # the stackup the fab confirmed, over the board file's
-            from quirket.layout.stackup import read_stackup_file
+        from quirket.layout.stackup import (
+            read_stackup_file,
+            read_stackup_options,
+            stackup_options,
+        )
 
+        shape = {}
+        if opts.stackup:  # the stackup the fab confirmed, over the board file's
             pcb.stackup = read_stackup_file(self.root / opts.stackup)
             pcb.stackup_source = opts.stackup
+            shape = read_stackup_options(self.root / opts.stackup)
+        shape.update(stackup_options(cfg, "[layout]"))  # mask_fill, etch: [layout] over the file
+        pcb.mask_fill, pcb.etch = shape.get("mask_fill"), shape.get("etch", 0.0)
         routed = sorted({net_name(t.net) for t in pcb.tracks if t.net})
         supplies = {s["net"] for s in self.config.get("supply", [])}
         planes = {net_name(z.net) for z in pcb.zones if z.net}

@@ -58,10 +58,13 @@ class LayoutOptions:
     barrel R and L with pad capacitance (`quirket.layout.via`) instead of ideal joins.
     ``plane_ac``: the power nets' planes also as cavities over their ``plane_ref`` plane in AC
     (`quirket.layout.cavity`: plane capacitance, spreading inductance, resonances), on a grid
-    of ``plane_ac_cell`` mm; DC and transient keep the DC network. ``stackup``: a stackup
+    of ``plane_ac_cell`` mm, with the power nets' tracks and vias carrying their inductance
+    (``power_inductance``, default true: a far decoupling capacitor shows its mounting
+    inductance); DC and transient keep the DC network. ``stackup``: a stackup
     file (:func:`quirket.layout.stackup.read_stackup_file`, relative to the project) used
     instead of the board file's (the one the fab confirmed; a board with none gets KiCad's
-    default and a warning).
+    default and a warning). ``mask_fill`` (conformal, fill or a fraction) and ``etch`` shape
+    the solder mask and the tracks in cross-sections (:mod:`quirket.layout.stackup`).
     """
 
     nets: list[str] | str = field(default_factory=list)
@@ -77,6 +80,7 @@ class LayoutOptions:
     plane_ref: str = "GND"
     plane_ac_cell: float = 1.0
     stackup: str | None = None  # a stackup file, over the board file's
+    power_inductance: bool = True  # plane_ac: tracks and vias of power nets carry their L
 
     @classmethod
     def from_config(cls, cfg: dict | None) -> LayoutOptions | None:
@@ -84,7 +88,7 @@ class LayoutOptions:
             return None
         known = {"nets", "cell_delay", "z_tol", "enabled", "power", "plane_cell",
                  "coupling", "couple_gap", "vias", "plane_ac", "plane_ref", "plane_ac_cell",
-                 "stackup"}
+                 "stackup", "mask_fill", "etch", "power_inductance"}
         bad = set(cfg) - known
         if bad:
             raise ValueError(f"[layout]: unknown keys {sorted(bad)}; known: {sorted(known)}")
@@ -96,7 +100,8 @@ class LayoutOptions:
                   plane_ac=bool(cfg.get("plane_ac", False)),
                   plane_ref=str(cfg.get("plane_ref", "GND")),
                   plane_ac_cell=float(cfg.get("plane_ac_cell", 1.0)),
-                  stackup=None if cfg.get("stackup") in (None, "") else str(cfg["stackup"]))
+                  stackup=None if cfg.get("stackup") in (None, "") else str(cfg["stackup"]),
+                  power_inductance=bool(cfg.get("power_inductance", True)))
         if not out.enabled or not (out.nets or out.power):
             return None
         return out
@@ -734,7 +739,8 @@ def apply_layout(circuit, rows, nl: Netlist, pcb, chosen: list[str],
             from quirket.layout.cavity import PlaneNetwork, extract_cavity
 
             cav = extract_cavity(pcb, st, g, q, pins, home, ref_net=opts.plane_ref,
-                                 h=opts.plane_ac_cell)
+                                 h=opts.plane_ac_cell, inductance=opts.power_inductance,
+                                 cache=cache)
             pm.notes += [f"AC: {n}" for n in cav.notes]
             report.cavities[q] = cav
             circuit.add(PlaneNetwork(f"plane:{q}", pm, cav, opts.plane_ref))
