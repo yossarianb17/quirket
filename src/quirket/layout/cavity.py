@@ -12,8 +12,12 @@ below whose fill of ``ref_net`` covers the cell's centre):
   ``rho k coth(k t)`` with ``k = (1 + j) / delta``: the DC sheet resistance at low frequency and
   the skin effect above it (``skin=False``: DC sheet resistance only).
 
-Tracks keep their resistance (no inductance); the reference plane is the ground node (its own
-spreading is in the per-square impedance, not as a second grid). Cells with no reference plane
+Tracks carry their resistance and their inductance over the reference plane the 2D solver finds
+(:func:`quirket.layout.plane.track_inductance`), and vias are split by layer, joined by their
+barrel resistance and inductance (:func:`quirket.layout.plane.split_vias`), so a decoupling
+capacitor's mounting (pad, track, via) shows at a pin and grows with its distance
+(``inductance=False``: tracks resistive and vias ideal, the earlier model). The reference plane
+is the ground node (its own spreading is in the per-square impedance, not as a second grid). Cells with no reference plane
 carry no capacitance and no plane inductance. At every frequency the network is reduced to the
 pin nodes (sparse LU, cached per frequency): :class:`PlaneCavity` gives that admittance
 (``y``), the impedance between pins (``z``), and the lossless cavity modes (``resonances``,
@@ -118,6 +122,7 @@ class PlaneCavity:
     keep: np.ndarray
     skin: bool = True
     notes: list[str] = field(default_factory=list)
+    l_edge: np.ndarray | None = None  # H of each track or via edge (0: none)
     _cache: dict = field(default_factory=dict, repr=False)
 
     def _series(self, f):
@@ -128,6 +133,8 @@ class PlaneCavity:
         plane = self.sq > 0
         z = np.zeros(self.edge_g.size, dtype=complex)
         z[~plane] = 1.0 / self.edge_g[~plane]
+        if self.l_edge is not None:
+            z[~plane] += 1j * w * self.l_edge[~plane]
         if plane.any():
             sq, t1 = self.sq[plane], self.t_cu[plane]
             if self.skin:
@@ -232,8 +239,9 @@ class PlaneCavity:
             if not (self.keep[a] and self.keep[b]):
                 continue
             r = 1.0 / self.edge_g[e]
-            if self.l_link[e] > 0:
-                lines += [f"R{e} {nm(a)} m{e} {r:.15g}", f"L{e} m{e} {nm(b)} {self.l_link[e]:.15g}"]
+            ind = self.l_link[e] + (self.l_edge[e] if self.l_edge is not None else 0.0)
+            if ind > 0:
+                lines += [f"R{e} {nm(a)} m{e} {r:.15g}", f"L{e} m{e} {nm(b)} {ind:.15g}"]
             else:
                 lines.append(f"R{e} {nm(a)} {nm(b)} {r:.15g}")
         for i in range(self.n):
@@ -245,12 +253,14 @@ class PlaneCavity:
 
 
 def extract_cavity(pcb, st, graph, net: str, pins, home, ref_net: str = "GND",
-                   h: float = 0.25, skin: bool = True) -> PlaneCavity:
+                   h: float = 0.25, skin: bool = True, inductance: bool = True,
+                   cache: dict | None = None) -> PlaneCavity:
     """The AC model of a power net (module notes): the DC model of
-    :func:`quirket.layout.plane.extract_power` on the same grid, plus L and C."""
+    :func:`quirket.layout.plane.extract_power` on the same grid, plus L and C (``cache``:
+    solved cross-sections, for the tracks' inductance)."""
     from quirket.layout.plane import _assemble
 
-    sy = _assemble(pcb, st, graph, net, pins, home, h)
+    sy = _assemble(pcb, st, graph, net, pins, home, h, inductance=inductance, cache=cache)
     n = sy.G.shape[0]
     cells = sy.cells
     d, d_er, tand, t_ref = _ref_planes(pcb, st, sy.cell_layer, cells, ref_net)
@@ -281,7 +291,7 @@ def extract_cavity(pcb, st, graph, net: str, pins, home, ref_net: str = "GND",
     port_names = [sy.port_name[p] for p in sy.ports]
     return PlaneCavity(net, ref_net, port_names, n, list(sy.ports), sy.edge_a, sy.edge_b,
                        sy.edge_g, sq, t_cu, l_link, t_ref_link, c_node, g_tand, sy.keep, skin,
-                       notes)
+                       notes, l_edge=sy.edge_l)
 
 
 def conductance_matrix(names: list[str], resistors) -> np.ndarray:

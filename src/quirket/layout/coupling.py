@@ -212,8 +212,7 @@ def find_couplings(graphs: dict, max_gap, min_len: float = MIN_LEN) -> list[Clus
 
 def cluster_geometry(pcb, st, cl: Cluster):
     """Solver geometry of a cluster: its traces side by side over member 0's planes."""
-    from quirket.layout.stackup import MM, CrossSection, cross_section, geometry
-    from quirket.layout.xsection import Rect
+    from quirket.layout.stackup import CrossSection, cross_section, geometry
 
     xss = [cross_section(pcb, st, p) for _n, p in cl.members]
     base = xss[0]
@@ -222,16 +221,11 @@ def cluster_geometry(pcb, st, cl: Cluster):
     span = cl.offsets[0] - cl.offsets[-1] + (cl.widths[0] + cl.widths[-1]) / 2
     one = CrossSection(base.layer, span, base.kind, base.plane_above, base.plane_below,
                        left, right, base.coverage)
-    geo = geometry(st, one)
-    # replace the single wide strip by the traces; solver x runs opposite to the left normal
-    strip = next(c for c in geo.conductors if c.v > 0)
+    # the traces side by side; solver x runs opposite to the left normal
     centre = (cl.offsets[0] + cl.widths[0] / 2 + cl.offsets[-1] - cl.widths[-1] / 2) / 2
-    conds = [c for c in geo.conductors if c.v == 0]
-    for i, (off, w) in enumerate(zip(cl.offsets, cl.widths, strict=True)):
-        xc = -(off - centre)
-        conds.append(Rect((xc - w / 2) * MM, strip.y0, (xc + w / 2) * MM, strip.y1, 1.0, i))
-    geo.conductors = conds
-    return geo, xss
+    traces = [(-(off - centre), w, i)
+              for i, (off, w) in enumerate(zip(cl.offsets, cl.widths, strict=True))]
+    return geometry(st, one, traces=traces), xss
 
 
 def cluster_ok(pcb, st, cl: Cluster) -> bool:

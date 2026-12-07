@@ -9,6 +9,10 @@ dielectrics and once in air (C0). Then
 
 All lengths are in metres. The box's side walls are magnetic (zero normal field); its top and
 bottom are either ground planes or, for open structures, far magnetic walls.
+
+Dielectrics are horizontal slabs, with rectangles of their own drawn over them (a solder mask
+that follows the traces); a conductor may be a trapezoid (an etched track: ``inset_top`` /
+``inset_bottom`` narrow its top or bottom edge on each side), which the grid steps along.
 """
 
 from __future__ import annotations
@@ -33,6 +37,25 @@ class Rect:
     y1: float
     v: float  # 1.0 for the signal, 0.0 for a reference
     group: int | None = None  # signal rectangles with one group are one conductor (matrix solve)
+    inset_top: float = 0.0  # the top edge is this much narrower on each side (an etched track)
+    inset_bottom: float = 0.0  # likewise the bottom edge
+
+    def inside(self, xs: np.ndarray, ys: np.ndarray, tol: float = 1e-15) -> np.ndarray:
+        """Mask [len(ys), len(xs)] of grid nodes in the conductor (its trapezoid)."""
+        my = (ys >= self.y0 - tol) & (ys <= self.y1 + tol)
+        if not (self.inset_top or self.inset_bottom):
+            mx = (xs >= self.x0 - tol) & (xs <= self.x1 + tol)
+            return my[:, None] & mx[None, :]
+        f = np.clip((ys - self.y0) / ((self.y1 - self.y0) or 1.0), 0.0, 1.0)
+        inset = self.inset_bottom + f * (self.inset_top - self.inset_bottom)
+        a, b = (self.x0 + inset)[:, None], (self.x1 - inset)[:, None]
+        return my[:, None] & (xs[None, :] >= a - tol) & (xs[None, :] <= b + tol)
+
+    def keys(self) -> tuple[list[float], list[float]]:
+        """Grid lines it needs: x at its corners, y at its top and bottom."""
+        xs = {self.x0, self.x1, self.x0 + self.inset_top, self.x1 - self.inset_top,
+              self.x0 + self.inset_bottom, self.x1 - self.inset_bottom}
+        return sorted(xs), [self.y0, self.y1]
 
 
 @dataclass
@@ -47,6 +70,8 @@ class Geometry:
     conductors: list[Rect] = field(default_factory=list)
     ground_bottom: bool = False
     ground_top: bool = False
+    # dielectric rectangles (x0, y0, x1, y1, er) over the slabs, later ones on top
+    regions: list[tuple[float, float, float, float, float]] = field(default_factory=list)
 
     def er_at(self, y: float) -> float:
         for ya, yb, er in self.slabs:
@@ -104,19 +129,68 @@ def _axis(keys, fine: set[float], hmin: float, hmax: float, ratio: float) -> np.
     return np.array(sorted(set(np.round(pts, 15))))
 
 
+def _grid(geo: Geometry, hmin: float, hmax: float, ratio: float):
+    """Grid lines: through every conductor corner, slab and region edge; fine (``hmin``) at
+    the conductors' edges and the dielectric boundaries, growing by ``ratio`` to ``hmax``."""
+    cx, cy = set(), set()
+    for c in geo.conductors:
+        kx, ky = c.keys()
+        cx |= set(kx)
+        cy |= set(ky)
+    rx = {v for r in geo.regions for v in (r[0], r[2])}
+    ry = {v for r in geo.regions for v in (r[1], r[3])}
+    sy = {v for sl in geo.slabs for v in sl[:2]}
+    xk = [x for x in {geo.x0, geo.x1} | cx | rx if geo.x0 <= x <= geo.x1]
+    yk = [y for y in {geo.y0, geo.y1} | cy | ry | sy if geo.y0 <= y <= geo.y1]
+    xs = _axis(xk, (cx | rx) - {geo.x0, geo.x1}, hmin, hmax, ratio)
+    ys = _axis(yk, cy | ry | sy, hmin, hmax, ratio)
+    return xs, ys
+
+
+def _er_cells(geo: Geometry, xs, ys, dielectric: bool) -> np.ndarray:
+    """er of each grid cell [row, column]: the slabs, then the regions over them."""
+    ym, xm = 0.5 * (ys[:-1] + ys[1:]), 0.5 * (xs[:-1] + xs[1:])
+    if not dielectric:
+        return np.ones((len(ym), len(xm)))
+    er = np.repeat(np.array([geo.er_at(y) for y in ym])[:, None], len(xm), axis=1)
+    for x0, y0, x1, y1, e in geo.regions:
+        er[np.ix_((ym > y0) & (ym < y1), (xm > x0) & (xm < x1))] = e
+    return er
+
+
+def _fixed(geo: Geometry, xs, ys, volts) -> np.ndarray:
+    fixed = np.full((len(ys), len(xs)), np.nan)
+    for c, v in zip(geo.conductors, volts, strict=True):
+        fixed[c.inside(xs, ys)] = v
+    if geo.ground_bottom:
+        fixed[0, :] = 0.0
+    if geo.ground_top:
+        fixed[-1, :] = 0.0
+    return fixed
+
+
+def _edges(geo: Geometry, xs, ys, dielectric: bool):
+    """Grid edges (a, b) and their conductances eps_r * face / length (finite volumes)."""
+    nx, ny = len(xs), len(ys)
+    hx, hy = np.diff(xs), np.diff(ys)
+    er = _er_cells(geo, xs, ys, dielectric)
+    idx = np.arange(nx * ny).reshape(ny, nx)
+    # x-directed edges between (j, i) and (j, i+1): half of cell rows j-1 and j each
+    ex_g = np.zeros((ny, nx - 1))
+    ex_g[:-1, :] += er * (hy[:, None] / 2) / hx[None, :]
+    ex_g[1:, :] += er * (hy[:, None] / 2) / hx[None, :]
+    # y-directed edges between (j, i) and (j+1, i): half of cell columns i-1 and i each
+    ey_g = np.zeros((ny - 1, nx))
+    ey_g[:, :-1] += er * (hx[None, :] / 2) / hy[:, None]
+    ey_g[:, 1:] += er * (hx[None, :] / 2) / hy[:, None]
+    ea = np.concatenate([idx[:, :-1].ravel(), idx[:-1, :].ravel()])
+    eb = np.concatenate([idx[:, 1:].ravel(), idx[1:, :].ravel()])
+    eg = np.concatenate([ex_g.ravel(), ey_g.ravel()])
+    return ea, eb, eg
+
+
 def solve(geo: Geometry, hmin: float, hmax: float, ratio: float = 1.2) -> Result:
-    xk = [geo.x0, geo.x1] + [c.x0 for c in geo.conductors] + [c.x1 for c in geo.conductors]
-    yk = [geo.y0, geo.y1] + [c.y0 for c in geo.conductors] + [c.y1 for c in geo.conductors]
-    yk += [s[0] for s in geo.slabs] + [s[1] for s in geo.slabs]
-    xk = [x for x in xk if geo.x0 <= x <= geo.x1]
-    yk = [y for y in yk if geo.y0 <= y <= geo.y1]
-    # fine grid at every conductor edge inside the box (the signal and fill edges facing it)
-    inner = [c for c in geo.conductors]
-    xf = ({c.x0 for c in inner} | {c.x1 for c in inner}) - {geo.x0, geo.x1}
-    yf = {c.y0 for c in inner} | {c.y1 for c in inner}
-    xs = _axis(xk, xf, hmin, hmax, ratio)
-    ys = _axis(yk, yf | {s[0] for s in geo.slabs} | {s[1] for s in geo.slabs}, hmin, hmax,
-               ratio)
+    xs, ys = _grid(geo, hmin, hmax, ratio)
     return Result(_cap(geo, xs, ys, True), _cap(geo, xs, ys, False), len(xs) * len(ys))
 
 
@@ -153,16 +227,7 @@ def _signals(geo: Geometry) -> list[list[int]]:
 
 def solve_matrix(geo: Geometry, hmin: float, hmax: float, ratio: float = 1.2) -> MatrixResult:
     """Like `solve`, for every signal conductor at once (each driven in turn, others at 0 V)."""
-    xk = [geo.x0, geo.x1] + [c.x0 for c in geo.conductors] + [c.x1 for c in geo.conductors]
-    yk = [geo.y0, geo.y1] + [c.y0 for c in geo.conductors] + [c.y1 for c in geo.conductors]
-    yk += [s[0] for s in geo.slabs] + [s[1] for s in geo.slabs]
-    xk = [x for x in xk if geo.x0 <= x <= geo.x1]
-    yk = [y for y in yk if geo.y0 <= y <= geo.y1]
-    xf = ({c.x0 for c in geo.conductors} | {c.x1 for c in geo.conductors}) - {geo.x0, geo.x1}
-    yf = {c.y0 for c in geo.conductors} | {c.y1 for c in geo.conductors}
-    xs = _axis(xk, xf, hmin, hmax, ratio)
-    ys = _axis(yk, yf | {s[0] for s in geo.slabs} | {s[1] for s in geo.slabs}, hmin, hmax,
-               ratio)
+    xs, ys = _grid(geo, hmin, hmax, ratio)
     sig = _signals(geo)
     return MatrixResult(_cap_matrix(geo, xs, ys, True, sig), _cap_matrix(geo, xs, ys, False, sig),
                         len(xs) * len(ys))
@@ -183,35 +248,12 @@ def _cap_matrix(geo, xs, ys, dielectric, sig) -> np.ndarray:
 
 def _potential(geo, xs, ys, dielectric, volts, lu=None):
     """Potential on the grid with conductor k at ``volts[k]``; reuses a factorisation ``lu``."""
-    nx, ny = len(xs), len(ys)
-    hx, hy = np.diff(xs), np.diff(ys)
-    ym = 0.5 * (ys[:-1] + ys[1:])
-    er_row = np.array([geo.er_at(y) if dielectric else 1.0 for y in ym])
-    idx = np.arange(nx * ny).reshape(ny, nx)
-    fixed = np.full((ny, nx), np.nan)
-    tol = 1e-15
-    for c, v in zip(geo.conductors, volts, strict=True):
-        mx = (xs >= c.x0 - tol) & (xs <= c.x1 + tol)
-        my = (ys >= c.y0 - tol) & (ys <= c.y1 + tol)
-        fixed[np.ix_(my, mx)] = v
-    if geo.ground_bottom:
-        fixed[0, :] = 0.0
-    if geo.ground_top:
-        fixed[-1, :] = 0.0
-    ex_g = np.zeros((ny, nx - 1))
-    ex_g[:-1, :] += (er_row[:, None] * hy[:, None] / 2) / hx[None, :]
-    ex_g[1:, :] += (er_row[:, None] * hy[:, None] / 2) / hx[None, :]
-    ey_g = np.zeros((ny - 1, nx))
-    ey_g[:, :-1] += er_row[:, None] * (hx[None, :] / 2) / hy[:, None]
-    ey_g[:, 1:] += er_row[:, None] * (hx[None, :] / 2) / hy[:, None]
-    ea = np.concatenate([idx[:, :-1].ravel(), idx[:-1, :].ravel()])
-    eb = np.concatenate([idx[:, 1:].ravel(), idx[1:, :].ravel()])
-    eg = np.concatenate([ex_g.ravel(), ey_g.ravel()])
-    n = nx * ny
+    ea, eb, eg = _edges(geo, xs, ys, dielectric)
+    n = len(xs) * len(ys)
     k = sp.csr_matrix((np.concatenate([eg, eg, -eg, -eg]),
                        (np.concatenate([ea, eb, ea, eb]), np.concatenate([ea, eb, eb, ea]))),
                       shape=(n, n))
-    fv = fixed.ravel()
+    fv = _fixed(geo, xs, ys, volts).ravel()
     isfix = ~np.isnan(fv)
     free = np.where(~isfix)[0]
     fx = np.where(isfix)[0]
@@ -235,57 +277,7 @@ def cohn_coupled_z0(w: float, s: float, b: float, er: float) -> dict:
 
 
 def _cap(geo: Geometry, xs, ys, dielectric: bool) -> float:
-    nx, ny = len(xs), len(ys)
-    hx, hy = np.diff(xs), np.diff(ys)
-    ym = 0.5 * (ys[:-1] + ys[1:])
-    er_row = np.array([geo.er_at(y) if dielectric else 1.0 for y in ym])  # per cell row
-    idx = np.arange(nx * ny).reshape(ny, nx)
-
-    fixed = np.full((ny, nx), np.nan)
-    tol = 1e-15
-    for c in geo.conductors:
-        mx = (xs >= c.x0 - tol) & (xs <= c.x1 + tol)
-        my = (ys >= c.y0 - tol) & (ys <= c.y1 + tol)
-        fixed[np.ix_(my, mx)] = c.v
-    if geo.ground_bottom:
-        fixed[0, :] = 0.0
-    if geo.ground_top:
-        fixed[-1, :] = 0.0
-
-    rows, cols, vals = [], [], []
-    # x-directed edges: between (j, i) and (j, i+1); face height from cell rows j-1 and j
-    ex_g = np.zeros((ny, nx - 1))
-    ex_g[:-1, :] += (er_row[:, None] * hy[:, None] / 2) / hx[None, :]
-    ex_g[1:, :] += (er_row[:, None] * hy[:, None] / 2) / hx[None, :]
-    # y-directed edges: between (j, i) and (j+1, i); face width from cell columns i-1 and i
-    ey_g = np.zeros((ny - 1, nx))
-    ey_g[:, :-1] += er_row[:, None] * (hx[None, :] / 2) / hy[:, None]
-    ey_g[:, 1:] += er_row[:, None] * (hx[None, :] / 2) / hy[:, None]
-
-    a = idx[:, :-1].ravel()
-    b = idx[:, 1:].ravel()
-    g = ex_g.ravel()
-    a2 = idx[:-1, :].ravel()
-    b2 = idx[1:, :].ravel()
-    g2 = ey_g.ravel()
-    ea = np.concatenate([a, a2])
-    eb = np.concatenate([b, b2])
-    eg = np.concatenate([g, g2])
-
-    n = nx * ny
-    rows = np.concatenate([ea, eb, ea, eb])
-    cols = np.concatenate([ea, eb, eb, ea])
-    vals = np.concatenate([eg, eg, -eg, -eg])
-    k = sp.csr_matrix((vals, (rows, cols)), shape=(n, n))
-
-    fv = fixed.ravel()
-    isfix = ~np.isnan(fv)
-    free = np.where(~isfix)[0]
-    fx = np.where(isfix)[0]
-    phi = np.zeros(n)
-    phi[fx] = fv[fx]
-    rhs = -k[free][:, fx] @ phi[fx]
-    phi[free] = spla.spsolve(k[free][:, free].tocsc(), rhs)
+    phi, ea, eb, eg, _lu = _potential(geo, xs, ys, dielectric, [c.v for c in geo.conductors])
     d = phi[ea] - phi[eb]
     return EPS0 * float(np.sum(eg * d * d))
 
@@ -306,19 +298,37 @@ def stripline(w: float, b: float, er: float, t: float = 0.0, offset: float = 0.0
     return solve(geo, hmin, b / 20, 1.15)
 
 
+def mask_regions(strips: list[Rect], x0: float, x1: float, y_sub: float, up: bool, t: float,
+                 mask: float, er_mask: float, fill: float) -> list[tuple]:
+    """Solder mask over traces on a substrate surface at ``y_sub`` (traces on the ``up`` side
+    of it, ``t`` thick): ``mask`` thick on the substrate and around each trace (a conformal
+    coat), and between traces up to ``fill`` of the trace thickness more (0: conformal, 1:
+    the gaps filled to the trace tops, then ``mask`` over all)."""
+    if mask <= 0:
+        return []
+    s = 1.0 if up else -1.0
+    surf = y_sub + s * (mask + min(max(fill, 0.0), 1.0) * t)
+    out = [(x0, min(y_sub, surf), x1, max(y_sub, surf), er_mask)]
+    for c in strips:
+        far = y_sub + s * (t + mask)
+        out.append((c.x0 - mask, min(y_sub, far), c.x1 + mask, max(y_sub, far), er_mask))
+    return out
+
+
 def microstrip(w: float, h: float, er: float, t: float = 0.0, mask: float = 0.0,
                er_mask: float = 1.0, side: float | None = None, top: float | None = None,
-               hmin: float | None = None) -> Result:
-    """Strip of width w and thickness t on a substrate h thick, optional conformal-free mask
-    layer of thickness ``mask`` covering the whole top surface (above the substrate).
+               hmin: float | None = None, mask_fill: float = 1.0, etch: float = 0.0) -> Result:
+    """Strip of width w and thickness t on a substrate h thick, with an optional solder mask
+    ``mask`` thick (:func:`mask_regions`: ``mask_fill`` 1 fills to the strip's top, the
+    earlier model; 0 is a conformal coat). ``etch``: the top edge is ``etch * t`` narrower on
+    each side (top width ``w - 2 etch t``).
     """
     side = side if side is not None else w / 2 + 15 * h
     top = top if top is not None else 30 * h
-    strip = Rect(-w / 2, h, w / 2, h + t, 1.0)
-    slabs = [(0.0, h, er)]
-    if mask > 0:
-        slabs.append((h, h + mask + t, er_mask))
-    geo = Geometry(-side, side, 0.0, top, slabs, [strip], ground_bottom=True)
+    strip = Rect(-w / 2, h, w / 2, h + t, 1.0, inset_top=etch * t)
+    regions = mask_regions([strip], -side, side, h, True, t, mask, er_mask, mask_fill)
+    geo = Geometry(-side, side, 0.0, top, [(0.0, h, er)], [strip], ground_bottom=True,
+                   regions=regions)
     hmin = hmin if hmin is not None else min(w, h) / 1000
     return solve(geo, hmin, h / 4, 1.15)
 

@@ -169,11 +169,18 @@ class Kernel:
     def listen(self, net: str, fn: Callable):
         self._listeners[net].append(fn)
 
-    def drive(self, net: str, driver, level, after: float = 0.0, r: float | None = None):
-        """``r``: for a weak level, the pull's resistance (see :func:`resolve_weak`)."""
+    def drive(self, net: str, driver, level, after: float = 0.0, r: float | None = None,
+              gate=None):
+        """``r``: for a weak level, the pull's resistance (see :func:`resolve_weak`).
+        ``gate(level, r)``: asked when the drive lands; False holds it back (a part whose
+        supply is below its operating range, :class:`quirket.core.block.Powered`)."""
         if level not in (0, 1, "Z", "X", "L", "H"):
             level = 1 if level else 0
-        self.schedule(self.now + after, lambda: self._apply(net, driver, level, r))
+
+        def land():
+            if gate is None or gate(level, r):
+                self._apply(net, driver, level, r)
+        self.schedule(self.now + after, land)
 
     def _apply(self, net, driver, level, r=None):
         self._drivers[net][driver] = level

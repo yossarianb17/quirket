@@ -128,7 +128,9 @@ class BoundPin:
             raise RuntimeError("set() is only valid while the circuit runs")
         if not self.connected:
             return
-        kernel.drive(self.net, (self.block.name, self.name), level, after, r=r)
+        gate = getattr(self.block, "_power_gate", None)
+        kernel.drive(self.net, (self.block.name, self.name), level, after, r=r,
+                     gate=None if gate is None else (lambda lv, rr: gate(self.name, lv, rr)))
 
     # transaction-level side (Bus pins) ----------------------------------------------------
     def send(self, data=None, kind: str = "", after: float = 0.0, duration: float = 0.0,
@@ -264,6 +266,10 @@ class Block:
 
         return deco
 
+    def setup_power(self, b) -> None:
+        """Called by the circuit after :meth:`build`: a part that declares a supply
+        (:class:`Powered`) watches it here. Nothing for other parts."""
+
     def handlers(self):
         for klass in type(self).__mro__:
             for attr, fn in vars(klass).items():
@@ -302,3 +308,64 @@ class Block:
 
     def __repr__(self):
         return f"<{type(self).__name__} {self.name}>"
+
+
+class Powered:
+    """Mixin for a part whose logic needs its supply: list it before :class:`Block`
+    (``class SN74LVC1G14(Powered, Block)``). ``POWER`` names the supply pin and its reference.
+
+    With ``vcc_min`` set (the data sheet's lowest operating supply), the part watches
+    ``V(supply) - V(reference)``: below ``vcc_min`` its digital outputs show ``unpowered``
+    (``"X"`` unknown, ``0`` low or ``"Z"`` off) and what its logic drives meanwhile is held
+    back; when the supply comes back above ``vcc_min + vcc_hyst`` each output takes the level
+    its logic last asked for (unknown if it asked for none). A part whose state does not
+    survive losing power (a flip-flop) overrides :meth:`on_power`. With ``vcc_min`` None, the
+    supply pin unconnected or on a net no analog element touches (no voltage to read), the part
+    is always powered (the behaviour before this existed).
+    Decision: vault/Milestones/M8-mixed-signal/Decisions/Parts - supply behaviour.md."""
+
+    POWER: tuple = ("VCC", "GND")
+    vcc_min = Param(None, "V", "lowest supply the logic works at (None: not modelled)")
+    vcc_hyst = Param(0.0, "V", "supply hysteresis: powered again above vcc_min + vcc_hyst")
+    unpowered = Param("X", "", "what the outputs show below vcc_min: X, 0 or Z")
+
+    def setup_power(self, b) -> None:
+        self._power_gate = None
+        if self.vcc_min is None:
+            return
+        sup, ref = (self.pin(n) for n in self.POWER)
+        if not sup.connected:
+            return
+        if str(self.unpowered) not in ("X", "0", "Z"):
+            raise ValueError(f"{self.name}: unpowered is X, 0 or Z (got {self.unpowered!r})")
+        self.powered, self._wanted = True, {}
+        self._power_gate = self._gate
+        lo = float(self.vcc_min)
+        def change(level, t):
+            self._power_change(bool(level), t)
+        change.optional = True  # a supply net nothing analog touches: no voltage, powered
+        b.watch(sup - ref if ref.connected else sup, lo + float(self.vcc_hyst), lo, change,
+                init=1)
+
+    def _gate(self, pin, level, r):
+        """At the moment an output's drive lands: note it, and let it through when powered."""
+        self._wanted[pin] = (level, r)
+        return self.powered
+
+    def _outputs(self):
+        return [n for n, p in self.pins().items() if p.domain == "digital" and p.out
+                and self.pin(n).connected]
+
+    def _power_change(self, powered, t):
+        if powered != self.powered:
+            self.powered = powered
+            self.on_power(powered, t)
+
+    def on_power(self, powered: bool, t: float) -> None:
+        """The supply crossed ``vcc_min``: outputs to ``unpowered``, or back to what the logic
+        last asked for."""
+        k = self._kernel
+        off = {"X": "X", "0": 0, "Z": "Z"}[str(self.unpowered)]
+        for n in self._outputs():
+            level, r = (off, None) if not powered else self._wanted.get(n, ("X", None))
+            k.drive(self.pin(n).net, (self.name, n), level, 0.0, r=r)

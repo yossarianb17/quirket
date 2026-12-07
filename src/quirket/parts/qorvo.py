@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from quirket.core.block import RF, Digital
+from quirket.core.block import RF, Analog, Digital, Param
 from quirket.rf.blocks import SPnT
 from quirket.rf.network import Network
 
@@ -79,8 +79,9 @@ class QPC6044(SPnT):
     """Qorvo QPC6044 absorptive SP4T, 2-pin control (V3 grounded), QFN-24 pad numbers (p. 9).
 
     S per state from :func:`qpc6044_state`; switching time 150 ns typ (50 % control to 10/90 %
-    RF, p. 3). Controls are logic inputs (VIL 0.63 V max, VIH 1.1 V min, p. 3). VDD (16), V3
-    (19), VSS (20) and the supply current (100 uA) are not modelled.
+    RF, p. 3). Controls are logic inputs (VIL 0.63 V max, VIH 1.1 V min, p. 3). With VDD (16)
+    on a net, the switch is unpowered (every throw off) below 2.7 V, the bottom of its VDD
+    range (p. 3). V3 (19), VSS (20) and the supply current (100 uA) are not modelled.
     """
 
     rfc = RF(number="22")
@@ -90,6 +91,8 @@ class QPC6044(SPnT):
     rf4 = RF(number="5")
     c1 = Digital(number="17")
     c2 = Digital(number="18")
+    vdd = Analog(number="16")
+    vdd_min = Param(2.7, "V", "VDD min, 2.7-5.5 V (Rev. J p. 3)")
 
     def __init__(self, name, **kw):
         kw.setdefault("t_switch", 150e-9)

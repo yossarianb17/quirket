@@ -235,7 +235,8 @@ def project_block_rules(root: Path, table: dict, params: dict, jumpers=()) -> li
       the file's header states ("PORT-1= PIN 4"), else port k on pin k. A two-port
       amplifier takes ``bias = { pin = "8", idd = 0.06, v_on = 4.5, v_off = 2.0 }``: its gain
       follows the DC on that pin (which may be its RF output, fed through a bias choke) and it
-      draws ``idd`` there (:class:`~quirket.rf.RFAmp`); ``net = "+5V"`` instead of ``pin``
+      draws ``idd`` there, at ``v_idd`` (the sheet's operating VDD) with an optional slope
+      ``didd_dv`` and ``tc_idd`` (:class:`~quirket.rf.RFAmp`); ``net = "+5V"`` instead of ``pin``
       when the data already holds the bias network (an eval board's choke) and the board's
       rail feeds it;
     - ``U5 = { hdl = { top = "rx_top", sources = ["rtl/*.sv"] }, io = {...}, pins = {...} }``:
@@ -422,6 +423,7 @@ class Project:
     layout: object = None  # LayoutReport when routed traces were inserted (M5 stage C)
     layout_override: object = None  # dict replacing [layout] (CLI --layout), {} turns it off
     bench_name: str | None = None  # the test bench to build with (blank: [run] bench, else none)
+    supply_settings: dict = field(default_factory=dict)  # {supply name or net: volts or {pwl}}: over the bench's, one run
     bench: object = None  # the Bench the last build used
     fixture_types: object = None  # keep only these fixture types (a system's links replace the rest)
     fixtures: list = field(default_factory=list)  # the fixtures the last build attached
@@ -551,9 +553,14 @@ class Project:
                 from quirket.rf.board import distribute  # M6 stage D: RF nets as lines
 
                 distribute(circuit, self.layout, pcb, cache=cache)
-        for s in cfg.get("supply", []):
+        from quirket.bench import apply_supplies
+
+        settings = {**(bench.supply if bench else {}), **self.supply_settings}
+        where = f"bench {bench.name!r}" if bench is not None and bench.supply else "supply"
+        for s in apply_supplies(cfg.get("supply", []), settings, where):
+            pts = s["pts"]
             circuit.add(VSource(s["name"], p=s["net"], n=s.get("ref", "GND"),
-                                dc=float(s["volts"])))
+                                **({"dc": pts[0][1]} if len(pts) == 1 else {"pwl": pts})))
         for fx in fixtures:
             kw = dict(fx)
             kind = kw.pop("type")
@@ -615,8 +622,7 @@ class Project:
 
         from quirket.layout.stackup import LineParams, Stackup
 
-        self._stackup_key = repr([(x.name, x.kind, x.t, x.er, x.tan_d)
-                                  for x in Stackup.from_pcb(pcb).layers])
+        self._stackup_key = Stackup.from_pcb(pcb).key()
         try:
             d = json.loads(self._line_cache_path().read_text())
         except (OSError, ValueError):
@@ -675,6 +681,19 @@ class Project:
         from quirket.io.kicad_pcb import read_pcb
 
         pcb = read_pcb(pcb_path)
+        from quirket.layout.stackup import (
+            read_stackup_file,
+            read_stackup_options,
+            stackup_options,
+        )
+
+        shape = {}
+        if opts.stackup:  # the stackup the fab confirmed, over the board file's
+            pcb.stackup = read_stackup_file(self.root / opts.stackup)
+            pcb.stackup_source = opts.stackup
+            shape = read_stackup_options(self.root / opts.stackup)
+        shape.update(stackup_options(cfg, "[layout]"))  # mask_fill, etch: [layout] over the file
+        pcb.mask_fill, pcb.etch = shape.get("mask_fill"), shape.get("etch", 0.0)
         routed = sorted({net_name(t.net) for t in pcb.tracks if t.net})
         supplies = {s["net"] for s in self.config.get("supply", [])}
         planes = {net_name(z.net) for z in pcb.zones if z.net}

@@ -723,6 +723,35 @@ class IVTable:
         return f"pwl({arg}, {pts})"
 
 
+class IVLoad(Element):
+    """Two-terminal load whose current ``a -> k`` is a tabulated function of ``V(a, k)``
+    (:class:`IVTable`: linear between rows, end slopes carried on). A supply draw that is not
+    a plain resistor: a data sheet's current at its operating voltage with its slope. In SPICE:
+    a B source with ``pwl()`` of the branch voltage."""
+
+    nonlinear = True
+
+    def __init__(self, name, a, k, table: IVTable):
+        super().__init__(name, [a, k])
+        self.table = table
+
+    def stamp_nl(self, x, G, f, x_old=None):
+        a, k = self.ix
+        v = _v(x, a) - _v(x, k)
+        i, g = self.table(v)
+        g += 1e-12
+        ieq = i - g * v
+        G.conductance(a, k, g)
+        if a >= 0:
+            f[a] += ieq
+        if k >= 0:
+            f[k] -= ieq
+
+    def spice(self, nm):
+        a, k = (nm(n) for n in self.nodes)
+        return [f"B{self.name} {a} {k} I={self.table.spice(f'V({a},{k})')}"]
+
+
 class TableStage(SwitchedStage):
     """Behavioural I/O buffer from I-V tables (IBIS): between ``hi`` (pull-up reference),
     ``out`` (the pad) and ``lo`` (pull-down reference), the current into the pad is::

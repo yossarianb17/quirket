@@ -9,8 +9,19 @@ its midpoint:
   plain dielectric;
 * same-layer fill beside the trace (coplanar ground), found by casting rays square to the
   segment to the nearest fill edge of another net, up to ``COPLANAR_MAX`` away;
-* solder mask over an outer layer, as a uniform layer of its thickness (KiCad gives no er for
-  mask here, so ``ER_MASK`` is used).
+* solder mask over an outer layer: by default a uniform layer of its thickness above the copper
+  level, air beside the traces (the earlier model). With ``mask_fill`` set, the mask follows
+  the traces instead (:func:`quirket.layout.xsection.mask_regions`: 0 a conformal coat, 1 the
+  gaps filled to the trace tops, between the two a part of the trace height). KiCad gives no
+  er for mask here, so ``ER_MASK`` is used unless the stackup says;
+* etched tracks (``etch``): the edge away from the dielectric the copper was laminated to is
+  ``etch * t`` narrower on each side (top width ``w - 2 etch t`` on an outer layer; on an inner
+  layer the foot is on the thicker neighbouring dielectric, usually the core).
+
+A board with no stackup in its file (common for boards made by script) gets KiCad's default
+for its copper count (:func:`default_stackup`), with a note saying so; a project can give the
+stackup the fab confirmed instead, from a file (:func:`read_stackup_file`, ``[layout]
+stackup = "stackup.toml"``).
 
 Other nets' tracks nearby are left out; coupling comes in stage D.
 Units: the PCB file's mm in, metres out of `geometry()` for the solver.
@@ -26,6 +37,10 @@ from quirket.layout.graph import Segment, _in_poly
 from quirket.layout.xsection import Geometry, Rect
 
 ER_MASK = 3.3  # typical LPI solder mask (KiCad's default); not given in the rev C stackup
+# KiCad's default stackup (pcbnew's BOARD_STACKUP default list): 35 um copper on every layer,
+# 10 um mask (er 3.3) both sides, FR4 (er 4.5, tan d 0.02) splitting what is left of the
+# board thickness (1.6 mm unless the file says) equally between the copper layers
+DEFAULT_CU, DEFAULT_MASK, DEFAULT_ER, DEFAULT_TAN_D, DEFAULT_THICKNESS = 0.035, 0.01, 4.5, 0.02, 1.6
 COPLANAR_MAX = 1.0  # mm: fill further than this from the trace edge is ignored
 MM = 1e-3
 
@@ -44,14 +59,147 @@ class Layer:
         return self.z_top + self.t
 
 
+def default_stackup(copper: list[str], thickness: float | None = None) -> list[dict]:
+    """KiCad's default stackup for these copper layers (top first), as the PCB file's stackup
+    entries (name, type, thickness mm, epsilon_r, loss_tangent)."""
+    if not copper:
+        return []
+    th = float(thickness or DEFAULT_THICKNESS)
+    n = len(copper)
+    diel = (th - n * DEFAULT_CU) / (n - 1) if n > 1 else th - DEFAULT_CU
+    if diel <= 0:
+        raise ValueError(f"a {th:g} mm board cannot hold {n} copper layers of {DEFAULT_CU} mm")
+    out = [{"name": "F.Mask", "type": "Top Solder Mask", "thickness": DEFAULT_MASK,
+            "epsilon_r": ER_MASK}]
+    for k, cu in enumerate(copper):
+        out.append({"name": cu, "type": "copper", "thickness": DEFAULT_CU})
+        if k < n - 1:
+            out.append({"name": f"dielectric {k + 1}", "type": "core" if k % 2 == 0 else
+                        "prepreg", "thickness": diel, "epsilon_r": DEFAULT_ER,
+                        "loss_tangent": DEFAULT_TAN_D})
+    out.append({"name": "B.Mask", "type": "Bottom Solder Mask", "thickness": DEFAULT_MASK,
+                "epsilon_r": ER_MASK})
+    return out
+
+
+STACKUP_KINDS = {"copper", "dielectric", "mask"}
+
+
+STACKUP_OPTIONS = ("mask_fill", "etch")
+
+
+def stackup_options(cfg: dict, where: str) -> dict:
+    """``mask_fill`` (0 conformal to 1 filled; absent: the layered model) and ``etch`` (etch
+    factor, top width ``w - 2 etch t``) from a stackup file or ``[layout]``, checked."""
+    out = {}
+    if cfg.get("mask_fill") is not None:
+        m = cfg["mask_fill"]
+        m = {"conformal": 0.0, "fill": 1.0}.get(m, m)
+        try:
+            m = float(m)
+        except (TypeError, ValueError):
+            m = -1.0
+        if not 0.0 <= m <= 1.0:
+            raise ValueError(f"{where}: mask_fill is conformal, fill or a fraction 0 to 1")
+        out["mask_fill"] = m
+    if cfg.get("etch") is not None:
+        e = float(cfg["etch"])
+        if not 0.0 <= e < 5.0:
+            raise ValueError(f"{where}: etch is a factor >= 0 (top width w - 2 etch t)")
+        out["etch"] = e
+    return out
+
+
+def read_stackup_options(path) -> dict:
+    """The ``mask_fill`` and ``etch`` a stackup file sets at its top level."""
+    import tomllib
+    from pathlib import Path
+
+    return stackup_options(tomllib.loads(Path(path).read_text()), str(path))
+
+
+def read_stackup_file(path) -> list[dict]:
+    """A stackup given outside the board, top first, as the PCB file's stackup entries. TOML::
+
+        [[layer]]
+        name = "F.Mask"
+        type = "mask"            # copper | dielectric | mask
+        t = 0.02                 # mm
+        er = 3.8
+        [[layer]]
+        name = "F.Cu"            # copper layers by their KiCad names
+        type = "copper"
+        t = 0.035
+        [[layer]]
+        name = "core 1"
+        type = "dielectric"
+        t = 0.10
+        er = 4.2
+        tan_d = 0.015
+
+    Before the layers the file may set ``mask_fill`` and ``etch`` (:func:`stackup_options`).
+    """
+    import tomllib
+    from pathlib import Path
+
+    path = Path(path)
+    try:
+        cfg = tomllib.loads(path.read_text())
+    except OSError as e:
+        raise ValueError(f"stackup file {path}: {e.strerror or e}") from None
+    except tomllib.TOMLDecodeError as e:
+        raise ValueError(f"stackup file {path}: {e}") from None
+    extra = set(cfg) - {"layer", *STACKUP_OPTIONS}
+    if extra:
+        raise ValueError(f"{path}: unknown keys {sorted(extra)}; give [[layer]] tables, "
+                         "mask_fill and etch")
+    rows = cfg.get("layer")
+    if not isinstance(rows, list) or not rows:
+        raise ValueError(f"{path}: give the layers top first as [[layer]] tables")
+    out = []
+    for k, r in enumerate(rows, 1):
+        where = f"{path}, layer {k}"
+        extra = set(r) - {"name", "type", "t", "er", "tan_d"}
+        if extra:
+            raise ValueError(f"{where}: unknown keys {sorted(extra)}; give name, type, t, er, tan_d")
+        kind = str(r.get("type", "")).lower()
+        if kind not in STACKUP_KINDS or "name" not in r or "t" not in r:
+            raise ValueError(f"{where}: needs name, t (mm) and type = copper, dielectric or mask")
+        t = float(r["t"])
+        if t <= 0:
+            raise ValueError(f"{where}: t must be > 0 mm")
+        d = {"name": str(r["name"]), "type": "Top Solder Mask" if kind == "mask" else kind,
+             "thickness": t}
+        if kind != "copper":
+            d["epsilon_r"] = float(r.get("er", ER_MASK if kind == "mask" else 4.5))
+            if kind == "dielectric":
+                d["loss_tangent"] = float(r.get("tan_d", 0.0))
+        out.append(d)
+    if not any(d["type"] == "copper" for d in out):
+        raise ValueError(f"{path}: no copper layer")
+    return out
+
+
 @dataclass
 class Stackup:
     layers: list[Layer]
+    note: str = ""  # where the stackup came from, when not the board file's own
+    mask_fill: float | None = None  # None: mask as a layer above the copper level
+    etch: float = 0.0  # etch factor: top width w - 2 etch t
 
     @classmethod
     def from_pcb(cls, pcb: Pcb) -> Stackup:
         out, z = [], 0.0
-        for d in pcb.stackup:
+        rows, note = pcb.stackup, ""
+        if getattr(pcb, "stackup_source", ""):
+            note = f"stackup from {pcb.stackup_source}"
+        elif not rows and pcb.copper:
+            rows = default_stackup(pcb.copper, getattr(pcb, "thickness", None))
+            note = (f"{pcb.source}: no stackup in the board file; KiCad's default is used "
+                    f"({len(pcb.copper)} x {DEFAULT_CU} mm copper, FR4 er {DEFAULT_ER}, "
+                    f"{getattr(pcb, 'thickness', None) or DEFAULT_THICKNESS:g} mm board). Give "
+                    "the fab's with [layout] stackup = \"stackup.toml\"")
+        for d in rows:
             typ = str(d.get("type", "")).lower()
             t = float(d.get("thickness", 0.0) or 0.0)
             if t <= 0:
@@ -66,10 +214,24 @@ class Stackup:
             lay.z_top = z
             z += t
             out.append(lay)
-        return cls(out)
+        return cls(out, note, getattr(pcb, "mask_fill", None),
+                   float(getattr(pcb, "etch", 0.0) or 0.0))
+
+    def key(self) -> str:
+        """What a solved cross-section depends on: a cache of them is kept per key."""
+        return repr([(x.name, x.kind, x.t, x.er, x.tan_d) for x in self.layers]
+                    + ([("mask_fill", self.mask_fill)] if self.mask_fill is not None else [])
+                    + ([("etch", self.etch)] if self.etch else []))
 
     def copper(self, name: str) -> Layer:
-        return next(x for x in self.layers if x.name == name)
+        lay = next((x for x in self.layers if x.name == name), None)
+        if lay is None:
+            raise ValueError(f"copper layer {name!r} is not in the stackup (its copper: "
+                             f"{', '.join(self.copper_names()) or 'none'})")
+        return lay
+
+    def copper_names(self) -> list[str]:
+        return [x.name for x in self.layers if x.kind == "copper"]
 
     @property
     def thickness(self) -> float:
@@ -137,7 +299,11 @@ def cross_section(pcb: Pcb, st: Stackup, seg: Segment) -> CrossSection:
         dx, dy = seg.x2 - seg.x1, seg.y2 - seg.y1
     n = math.hypot(dx, dy) or 1.0
     px, py = -dy / n, dx / n  # unit normal
-    copper = [x.name for x in st.layers if x.kind == "copper"]
+    copper = st.copper_names()
+    if seg.layer not in copper:
+        raise ValueError(f"{getattr(pcb, 'source', 'board')}: a track on {seg.layer} (net "
+                         f"{seg.net}), a layer the stackup does not have (its copper: "
+                         f"{', '.join(copper) or 'none'})")
     i = copper.index(seg.layer)
     # sample along the segment: short pieces often have their middle over a via's antipad
     pts = [(seg.x1 + f * (seg.x2 - seg.x1), seg.y1 + f * (seg.y2 - seg.y1))
@@ -165,11 +331,15 @@ def cross_section(pcb: Pcb, st: Stackup, seg: Segment) -> CrossSection:
     return CrossSection(seg.layer, seg.width, kind, above, below, gaps[0], gaps[1], coverage)
 
 
-def geometry(st: Stackup, xs: CrossSection, air: float = 20.0, side: float = 10.0) -> Geometry:
+def geometry(st: Stackup, xs: CrossSection, air: float = 20.0, side: float = 10.0,
+             traces: list[tuple[float, float, int | None]] | None = None) -> Geometry:
     """Solver geometry in metres (y up, y = 0 at the bottom of the board model).
 
     Copper between the reference planes counts only if it is the trace's own layer; a missing
     plane on one side opens the box ``air`` substrate-heights into air beyond the board surface.
+    ``traces``: (centre mm, width mm, group) of the signal traces side by side (a coupled
+    cluster); by default the one trace of ``xs``, centred. ``xs.width`` is their whole span.
+    The stackup's ``mask_fill`` and ``etch`` shape the mask and the tracks.
     """
     lay = st.copper(xs.layer)
     zt = lay.z_top
@@ -185,10 +355,20 @@ def geometry(st: Stackup, xs: CrossSection, air: float = 20.0, side: float = 10.
     def y(z):  # board depth (mm, down) to solver y (m, up)
         return (z_lo - z) * MM
 
+    k = st.layers.index(lay)
+    cus = [x for x in st.layers if x.kind == "copper"]
+    outer = lay is cus[0] or lay is cus[-1]
+    # the mask over an outer layer, and the side of the copper the substrate is on
+    mask = None
+    if outer:
+        j = k - 1 if lay is cus[0] else k + 1
+        if 0 <= j < len(st.layers) and st.layers[j].kind == "mask":
+            mask = st.layers[j]
+    follow = mask is not None and st.mask_fill is not None
     slabs = []
     for x in st.layers:
         a, b = max(x.z_top, z_hi), min(x.z_bot, z_lo)
-        if b <= a:
+        if b <= a or (follow and x is mask):
             continue
         er = x.er if x.kind in ("dielectric", "mask") else (st_dielectric_near(st, x))
         slabs.append((y(b), y(a), er))
@@ -197,15 +377,35 @@ def geometry(st: Stackup, xs: CrossSection, air: float = 20.0, side: float = 10.
                         bot_z - lay.z_bot if bot_z is not None else None) if g is not None]
     h_far = max(gaps) if gaps else h_ref
     half = w / 2 + side * h_far  # side walls `side` times the larger plane distance away
-    cond = [Rect(-w / 2 * MM, y(lay.z_bot), w / 2 * MM, y(lay.z_top), 1.0)]
+    # the foot of an etched track sits on the dielectric it was laminated to: an outer layer's
+    # substrate, an inner layer's thicker neighbour
+    if outer:
+        foot_below = lay is cus[0]  # F.Cu stands on the dielectric below it
+    else:
+        nb = [st.layers[i] for i in (k - 1, k + 1)]
+        foot_below = nb[1].t >= nb[0].t
+    inset = st.etch * lay.t * MM
+    ins = {"inset_top": inset} if foot_below else {"inset_bottom": inset}
+    y_bot, y_top = y(lay.z_bot), y(lay.z_top)
+    if traces is None:
+        traces = [(0.0, w, None)]
+    cond = [Rect((xc - tw / 2) * MM, y_bot, (xc + tw / 2) * MM, y_top, 1.0, g, **ins)
+            for xc, tw, g in traces]
     if xs.gap_left is not None:
-        cond.append(Rect(-half * MM, y(lay.z_bot), -(w / 2 + xs.gap_left) * MM, y(lay.z_top),
-                         0.0))
+        cond.append(Rect(-half * MM, y_bot, -(w / 2 + xs.gap_left) * MM, y_top, 0.0, **{
+            k2: v for k2, v in ins.items()}))
     if xs.gap_right is not None:
-        cond.append(Rect((w / 2 + xs.gap_right) * MM, y(lay.z_bot), half * MM, y(lay.z_top),
-                         0.0))
+        cond.append(Rect((w / 2 + xs.gap_right) * MM, y_bot, half * MM, y_top, 0.0, **ins))
+    regions = []
+    if follow:
+        from quirket.layout.xsection import mask_regions
+
+        y_sub = y_bot if lay is cus[0] else y_top
+        regions = mask_regions(cond, -half * MM, half * MM, y_sub, lay is cus[0], lay.t * MM,
+                               mask.t * MM, mask.er, st.mask_fill)
     return Geometry(-half * MM, half * MM, 0.0, y(z_hi), slabs, cond,
-                    ground_bottom=bot_z is not None, ground_top=top_z is not None)
+                    ground_bottom=bot_z is not None, ground_top=top_z is not None,
+                    regions=regions)
 
 
 def st_dielectric_near(st: Stackup, cu: Layer) -> float:
