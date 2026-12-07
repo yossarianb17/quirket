@@ -114,6 +114,8 @@ class Pcb:
     zones: list[Zone]
     outline: list[Track]  # Edge.Cuts lines and arcs (net "")
     unfilled: list[UnfilledZone] = field(default_factory=list)  # zones the file has not filled
+    thickness: float | None = None  # mm, (general (thickness ...)): the board's
+    stackup_source: str = ""  # where ``stackup`` came from when not the file ("" : the file)
 
     def net_items(self, net: str) -> dict[str, list]:
         """Every pad, track, via and zone of one net (the highlight set)."""
@@ -352,8 +354,14 @@ def read_pcb(path) -> Pcb:
             layers = _strings(z, "layers") or [str(_first(z, "layer", ""))]
             unfilled.append(UnfilledZone(net, layers, str(_first(z, "name", "") or "")))
     version = str(_first(tree, "version", ""))
+    thickness = None
+    for g in _find(tree, "general"):
+        try:
+            thickness = float(_first(g, "thickness", None))
+        except (TypeError, ValueError):
+            pass
     return Pcb(str(path), version, layers, copper, stackup, nets, fps, tracks, vias, zones,
-               outline, unfilled)
+               outline, unfilled, thickness)
 
 
 def _isnum(s):

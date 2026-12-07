@@ -682,6 +682,11 @@ class Project:
         from quirket.io.kicad_pcb import read_pcb
 
         pcb = read_pcb(pcb_path)
+        if opts.stackup:  # the stackup the fab confirmed, over the board file's
+            from quirket.layout.stackup import read_stackup_file
+
+            pcb.stackup = read_stackup_file(self.root / opts.stackup)
+            pcb.stackup_source = opts.stackup
         routed = sorted({net_name(t.net) for t in pcb.tracks if t.net})
         supplies = {s["net"] for s in self.config.get("supply", [])}
         planes = {net_name(z.net) for z in pcb.zones if z.net}
